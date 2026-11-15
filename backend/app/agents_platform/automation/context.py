@@ -26,6 +26,11 @@ def device_names(profile) -> Mapping[str, str]:
     return {d.device_id: d.device_name.lower() for d in profile.devices}
 
 
+def device_types(profile) -> Mapping[str, str]:
+    """Telemetry device id -> device type (`dev_water_heater` -> `water_heater`), the key the device-action workflow uses."""
+    return {d.device_id: d.device_type for d in profile.devices}
+
+
 def readings_from(records: Sequence) -> list[Reading]:
     out: list[Reading] = []
     for record in records:

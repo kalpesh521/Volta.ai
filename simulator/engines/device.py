@@ -195,9 +195,16 @@ class DeviceEngine:
         until: datetime | None = None,
         power_kw: float | None = None,
     ) -> bool:
-        """Hold a virtual device on or off until `until`. Unknown types are ignored."""
+        """
+        Hold a virtual device on or off until `until`. Unknown types are ignored.
+
+        `set_level` runs the device at `power_kw` (its rating times the level the backend checked); it is refused without a
+        power, so a level can never be read as "full power" by accident. `_forced` already caps the draw at the rating.
+        """
         kind = _TYPE_ALIASES.get(device_type, device_type)
-        action = "on" if command == "schedule" else command
+        if command == "set_level" and (power_kw is None or power_kw <= 0):
+            return False
+        action = "on" if command in {"schedule", "set_level"} else command
         if action not in {"on", "off"}:
             return False
         if not any(_TYPE_ALIASES.get(spec["device_type"], spec["device_type"]) == kind for spec in self.catalog):

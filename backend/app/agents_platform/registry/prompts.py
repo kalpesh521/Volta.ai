@@ -14,12 +14,14 @@ quietly falling back.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from langchain_core.messages import BaseMessage
 
+from app.agents_platform.registry.canary import Arm, CanaryConfig, assign_arm
 from app.ai.config import AISettings
+from app.core.metrics import PROMPT_ARM_REQUESTS
 from app.modules.assistant import prompts
 
 ANSWER = "answer"
@@ -59,10 +61,29 @@ def resolve(name: str, requested: str = "") -> str:
 
 @dataclass(frozen=True)
 class ResolvedPrompts:
-    """The prompt versions one deployment runs. Built once at startup, so a bad setting fails fast."""
+    """
+    The prompt versions one deployment runs. Built once at startup, so a bad setting fails fast.
+
+    `answer_version` is the control. With a canary configured, `for_conversation` returns the copy a request should run:
+    the candidate version for conversations in the canary, the control otherwise, with `arm` recording which. The field
+    notes that depend on the facts (for example the saved-memory rule) are added by `prompts.answer_messages` for every
+    version, so a canary arm gets them exactly as the control does.
+    """
 
     answer_version: str = prompts.PROMPT_VERSION
     router_version: str = prompts.PROMPT_VERSION
+    canary: CanaryConfig = CanaryConfig()
+    arm: str | None = None  # None: no canary is running
+
+    def for_conversation(self, conversation_id: str) -> ResolvedPrompts:
+        arm = assign_arm(conversation_id, self.canary)
+        if arm is None:
+            return self
+        chosen = replace(
+            self, answer_version=self.canary.version if arm is Arm.CANARY else self.answer_version, arm=arm.value
+        )
+        PROMPT_ARM_REQUESTS.labels(arm=arm.value, prompt_version=chosen.answer_version).inc()
+        return chosen
 
     def answer_messages(self, **kwargs: Any) -> list[BaseMessage]:
         return prompts.answer_messages(version=self.answer_version, **kwargs)
@@ -74,8 +95,23 @@ class ResolvedPrompts:
         }
 
 
+def resolve_canary(settings: AISettings, control: str) -> CanaryConfig:
+    """The canary this deployment runs, validated: an unknown version, or one equal to the control, stops startup."""
+    version, fraction = settings.AI_CANARY_PROMPT_VERSION.strip(), settings.AI_CANARY_FRACTION
+    if not version:
+        if fraction > 0:
+            raise ValueError("AI_CANARY_FRACTION is set but AI_CANARY_PROMPT_VERSION is empty: there is nothing to canary")
+        return CanaryConfig()
+    version = resolve(ANSWER, version)
+    if version == control:
+        raise ValueError(f"the canary prompt version {version!r} is the control version: nothing would be compared")
+    return CanaryConfig(version=version, fraction=fraction)
+
+
 def resolve_prompts(settings: AISettings) -> ResolvedPrompts:
+    answer = resolve(ANSWER, settings.AI_PROMPT_ANSWER_VERSION)
     return ResolvedPrompts(
-        answer_version=resolve(ANSWER, settings.AI_PROMPT_ANSWER_VERSION),
+        answer_version=answer,
         router_version=resolve(ROUTER, settings.AI_PROMPT_ROUTER_VERSION),
+        canary=resolve_canary(settings, answer),
     )

@@ -122,7 +122,7 @@ async def run(llm: JudgeLLM, cases, versions, cap: int):
 
 def test_the_committed_dataset_loads_and_covers_the_situations_that_matter():
     tags = {t for c in CASES for t in c.tags}
-    assert len(CASES) >= 15
+    assert len(CASES) >= 40  # 15 from the real HTTP pipeline + planning, compound, stale and memory snapshots (tracker 3.10b)
     assert {"battery", "stale", "document", "appliance_timing", "backup", "grid", "weather"} <= tags
     assert all(c.facts and c.expect for c in CASES), "a case with no data or no reviewer notes cannot be judged"
     assert next(c for c in CASES if c.id == "overview-stale").freshness["status"] == "stale"

@@ -1,5 +1,6 @@
 """
-Regenerates `app/agents_platform/evals/judge/judge_cases.jsonl`. Not collected by the normal run (the name does not
+Regenerates the first 15 cases of `app/agents_platform/evals/judge/judge_cases.jsonl` (the rest are owned by
+`capture_judge_synthetic.py` and are kept as they are). Not collected by the normal run (the name does not
 start with `test_`); run it by hand when a scenario changes:
 
     ./venv/bin/python -m pytest tests/capture_judge_fixtures.py -q
@@ -168,6 +169,13 @@ def captured():
     if len(ordered) != len(SCENARIOS):
         return  # a scenario failed: never write a partial dataset
     lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in ordered]
+    # Rows another script owns (`capture_judge_synthetic.py`: planning, compound, stale, memory) stay exactly as they are.
+    path = Path(DEFAULT_CASES_PATH)
+    owned = {s.id for s in SCENARIOS}
+    lines += [
+        line for line in (path.read_text(encoding="utf-8").splitlines() if path.exists() else [])
+        if line.strip() and json.loads(line)["id"] not in owned
+    ]
     parse_cases(lines)  # the file must load before it is written
     Path(DEFAULT_CASES_PATH).write_text("\n".join(lines) + "\n", encoding="utf-8")
 

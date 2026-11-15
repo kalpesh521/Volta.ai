@@ -6,6 +6,7 @@ the process at boot with a clear message, instead of failing the first request t
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from app.agents_platform.budgets.service import TokenBudget
@@ -15,6 +16,9 @@ from app.agents_platform.guardrails.input_guard import InputGuard
 from app.agents_platform.guardrails.pii.vault import InMemoryVault, RedisVault, Vault, parse_key
 from app.agents_platform.infra.redis import RedisProvider, get_redis_provider
 from app.agents_platform.locks import ConversationLock, InMemoryConversationLock, RedisConversationLock
+from app.agents_platform.online.pricing import publish_prices
+from app.agents_platform.online.queue import InMemorySampleQueue, RedisSampleQueue, SampleQueue
+from app.agents_platform.online.sampler import JudgeSampler
 from app.agents_platform.registry.entitlements import EntitlementRules
 from app.agents_platform.registry.flags import (
     FeatureFlags,
@@ -25,6 +29,8 @@ from app.agents_platform.registry.flags import (
 )
 from app.agents_platform.registry.prompts import ResolvedPrompts, resolve_prompts
 from app.ai.config import AISettings
+
+logger = logging.getLogger("volta.agents.platform")
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,8 @@ class Platform:
     prompts: ResolvedPrompts
     locks: ConversationLock
     entitlements: EntitlementRules
+    # Online judge sampling (tracker 5.4a). None unless AI_JUDGE_SAMPLE_RATE > 0.
+    judge_sampler: JudgeSampler | None = None
 
 
 def _vault(settings: AISettings, provider: RedisProvider) -> Vault:
@@ -60,6 +68,7 @@ def build_platform(settings: AISettings, provider: RedisProvider | None = None) 
     budget_store: BudgetStore = RedisBudgetStore(provider) if shared else InMemoryBudgetStore()
     abuse_store: AbuseStore = RedisAbuseStore(provider) if shared else InMemoryAbuseStore()
     flag_store: FlagStore = RedisFlagStore(provider) if shared else InMemoryFlagStore()
+    publish_prices(settings)  # validates AI_LLM_PRICES_USD_PER_MILLION: a typo stops startup
 
     return Platform(
         settings=settings,
@@ -77,4 +86,22 @@ def build_platform(settings: AISettings, provider: RedisProvider | None = None) 
         prompts=resolve_prompts(settings),
         locks=RedisConversationLock(provider) if shared else InMemoryConversationLock(),
         entitlements=EntitlementRules.from_settings(settings),  # a typo in the agent list stops startup
+        judge_sampler=_judge_sampler(settings, provider, shared),
     )
+
+
+def _judge_sampler(settings: AISettings, provider: RedisProvider, shared: bool) -> JudgeSampler | None:
+    if settings.AI_JUDGE_SAMPLE_RATE <= 0:
+        return None
+    queue: SampleQueue = (
+        RedisSampleQueue(provider, settings.AI_JUDGE_SAMPLE_QUEUE_MAX)
+        if shared
+        else InMemorySampleQueue(settings.AI_JUDGE_SAMPLE_QUEUE_MAX)
+    )
+    if not shared:
+        logger.warning(
+            "AI_JUDGE_SAMPLE_RATE=%s with AI_PLATFORM_STORE=memory: samples are queued in this process only, "
+            "so the judge worker (a separate process) will never see them. Use AI_PLATFORM_STORE=redis.",
+            settings.AI_JUDGE_SAMPLE_RATE,
+        )
+    return JudgeSampler(queue, settings)

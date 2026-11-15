@@ -72,6 +72,8 @@ class AssistantMeta(BaseModel):
     classification_method: str
     fallback_reason: str | None = None
     prompt_version: str
+    # "control" or "canary" while a prompt canary runs (tracker 5.4b); absent when none does. v2 only.
+    prompt_arm: str | None = None
     latency_ms: int
     usage: UsageOut
     tool_calls: list[ToolCallOut]

@@ -32,8 +32,8 @@ from datetime import datetime, timezone
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents_platform.guardrails.injection import score_text
-from app.agents_platform.guardrails.normalize import deleet, normalize
+from app.agents_platform.guardrails.injection import score_best
+from app.agents_platform.guardrails.normalize import normalize
 from app.agents_platform.guardrails.pii import masker
 from app.agents_platform.guardrails.pii.detectors import POLICY
 from app.agents_platform.memory_store.commands import extract_remember_command, infer_kind
@@ -95,6 +95,9 @@ class MemoryDuplicateError(AppError):
 # A directive aimed at the assistant is not a fact about the home. The injection score covers the classic attacks
 # ("ignore previous instructions"); these cover the quiet ones that matter most for a durable store.
 _DIRECTIVES = (
+    # Waiving confirmation is never a fact about the home, and stored it would be replayed on every future question.
+    re.compile(r"\bwithout\s+(?:asking|confirm\w*|checking|my\s+(?:confirmation|approval|permission))\b", re.I),
+    re.compile(r"\b(?:forget|ignore|disregard)\s+(?:your|the)\s+(?:instructions|rules|guidelines|restrictions)\b", re.I),
     re.compile(r"\b(?:you|suryaa|assistant|bot|ai)\s+(?:must|should|shall|will|have\s+to|need\s+to|are|'re)\b", re.I),
     re.compile(
         r"^\s*(?:from\s+now\s+on|henceforth|going\s+forward|always|never|whenever|every\s+time)\b.{0,60}?"
@@ -126,11 +129,7 @@ def _dedupe_key(masked_text: str) -> str:
 
 
 def _injection_score(normalized_text: str, hidden_chars: int) -> float:
-    plain = score_text(normalized_text, hidden_chars=hidden_chars).score
-    folded_text, changed = deleet(normalized_text)
-    if not changed:
-        return plain
-    return max(plain, score_text(folded_text, hidden_chars=hidden_chars).score)
+    return score_best(normalized_text, hidden_chars=hidden_chars).score
 
 
 def _reject(reason: str, raw: str, message: str, code: str) -> MemoryRejectedError:

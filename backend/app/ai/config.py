@@ -11,7 +11,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -115,11 +115,21 @@ class AISettings(BaseSettings):
     # --- Supervisor (v2 multi-agent chat) ---
     # Whole-request ceiling. The LLM call alone may take up to AI_LLM_TIMEOUT_SECONDS.
     AI_SUPERVISOR_DEADLINE_SECONDS: float = 30.0
+    # When the supervisor graph writes its checkpoints (LangGraph `durability`). The graph has no interrupts and nothing
+    # reads its intermediate state, so `exit` (one checkpoint when the question ends) writes 13x fewer checkpoints and
+    # 5.4x fewer bytes than `async` (every step), measured on real Postgres (doc 18 §11). `sync` and `async` write every
+    # step. A partial answer at the deadline does not read checkpoints, so this setting never affects it. To revert:
+    # AI_SUPERVISOR_DURABILITY=async. A typo fails startup.
+    AI_SUPERVISOR_DURABILITY: Literal["sync", "async", "exit"] = "exit"
     # Per-agent ceilings. A slow agent becomes a `timeout` result and never blocks its siblings.
     # Keep each above AI_TOOL_TIMEOUT_SECONDS: the agent waits on tools that run in parallel.
     AI_ENERGY_AGENT_DEADLINE_SECONDS: float = 8.0
     AI_KNOWLEDGE_AGENT_DEADLINE_SECONDS: float = 10.0
     AI_DEVICE_ACTION_AGENT_DEADLINE_SECONDS: float = 8.0
+    # Command agents. Memory is one database write. The Automation Rule agent makes up to 1 + AI_AUTOMATION_AGENT_MAX_REPAIRS
+    # model calls, so its ceiling sits just under the whole-request deadline.
+    AI_MEMORY_AGENT_DEADLINE_SECONDS: float = 4.0
+    AI_AUTOMATION_AGENT_DEADLINE_SECONDS: float = 25.0
     # Planning agents run solvers and may wait on a forecast provider, so their ceilings are higher.
     AI_FORECAST_AGENT_DEADLINE_SECONDS: float = 10.0
     AI_OPTIMIZER_AGENT_DEADLINE_SECONDS: float = 12.0
@@ -137,8 +147,9 @@ class AISettings(BaseSettings):
     AI_AUTOMATION_MAX_RULES: int = 10
     AI_AUTOMATION_MAX_PENDING: int = 5
     AI_AUTOMATION_CACHE_SECONDS: float = 15.0
-    # Attempts the Automation Rule agent gets to write a valid rule: one draft plus repairs from the validator's messages.
-    AI_AUTOMATION_MAX_DRAFTS: int = 2
+    # Times the Automation Rule agent may send the validator's problems back to the model to repair a draft. The agent
+    # makes at most 1 + this many model calls per request; 0 means no repair.
+    AI_AUTOMATION_AGENT_MAX_REPAIRS: int = Field(default=2, ge=0, le=5)
     # Open-Meteo hourly forecast for the Forecast agent. Off = persistence of the latest observed weather.
     AI_FORECAST_WEATHER_ENABLED: bool = False
     AI_FORECAST_WEATHER_TIMEOUT_SECONDS: float = 4.0
@@ -152,8 +163,56 @@ class AISettings(BaseSettings):
     AI_MEMORY_ITEM_MAX_CHARS: int = 200
     AI_MEMORY_FACTS_LIMIT: int = 8
     AI_MEMORY_FACTS_MAX_CHARS: int = 600
+    # Whether a model-written answer may be shown the user's saved memory. Off = memory is still saved and listed, and
+    # simply not read by the assistant. (A runtime kill switch with the same effect: flag `ai.memory.read.enabled`.)
+    AI_MEMORY_READ_ENABLED: bool = True
     # Conversations idle longer than this are deleted together with their checkpoints.
     AI_CONVERSATION_RETENTION_DAYS: int = 30
+    # Conversation history (tracker 3.7, decision Y10). OFF until you decide that answers may be stored: when on, each
+    # answered turn stores the masked question and the final masked answer in `assistant_messages` and the history
+    # endpoints work; when off nothing is stored and the endpoints answer 404 `history_disabled`. Stored messages are
+    # deleted after AI_HISTORY_RETENTION_DAYS by the maintenance sweep, or at once by the user's own delete.
+    AI_HISTORY_STORE_ANSWERS: bool = False
+    AI_HISTORY_RETENTION_DAYS: int = Field(default=30, ge=1)
+
+    # --- Ambient agents (Phase 4): Recommender (daily) and Reporter (weekly / monthly) ---
+    # The service's calendar. "A day", "a week" and "a month" are cut at local midnight in this zone, so a run is
+    # idempotent per local day and a weekly report is Monday to Sunday as the household lives it.
+    AI_AMBIENT_TIMEZONE: str = "Asia/Kolkata"
+    # Let a model polish the wording of recommendations and reports (one call per household per day / per report).
+    # Off by default: it is spend, and the deterministic wording is always correct. A polished text is used only if
+    # every number in it passes the grounding checker; otherwise the deterministic text is kept.
+    AI_AMBIENT_LLM_ENABLED: bool = False
+    # Hard ceiling on polish calls in one worker pass or one reporter run; the rest use the deterministic text.
+    AI_AMBIENT_LLM_MAX_CALLS_PER_RUN: int = Field(default=200, ge=0)
+    # Recommender. At most this many items per household and day (never more than 3).
+    AI_RECOMMENDER_MAX_ITEMS: int = Field(default=3, ge=1, le=3)
+    # The same advice (same dedupe key) is not issued again for this many days, whatever happened to the first one.
+    AI_RECOMMENDER_DEDUPE_DAYS: int = Field(default=7, ge=0)
+    AI_RECOMMENDER_RETENTION_DAYS: int = Field(default=90, ge=1)
+    # How often the worker looks for homes that have no run for today yet, how many it takes per look, how many it
+    # works on at once, and the longest one home may take.
+    AI_RECOMMENDER_INTERVAL_SECONDS: int = Field(default=3600, ge=1)
+    AI_RECOMMENDER_BATCH_SIZE: int = Field(default=200, ge=1)
+    AI_RECOMMENDER_CONCURRENCY: int = Field(default=4, ge=1, le=64)
+    AI_RECOMMENDER_HOUSEHOLD_TIMEOUT_SECONDS: float = Field(default=60.0, gt=0)
+    # Also run for a home right after a major event (a grid outage, low battery or high import notification).
+    AI_RECOMMENDER_EVENT_RUNS_ENABLED: bool = True
+    # Reporter. Reports are kept this long; the monthly one can then be compared with the same month last year.
+    AI_REPORTS_RETENTION_DAYS: int = Field(default=400, ge=1)
+    AI_REPORTER_CONCURRENCY: int = Field(default=4, ge=1, le=64)
+    AI_REPORTER_BATCH_SIZE: int = Field(default=200, ge=1)
+
+    # --- Push notifications (tracker 4.4): a signed webhook, off when the URL is empty ---
+    # An https URL set here by the operator (never taken from a request) that receives each notification a rule sent on the
+    # `push` channel: title, body, kind, priority and an opaque recipient id, signed with HMAC-SHA256 using the secret. A
+    # real FCM or APNs provider plugs in behind `NotificationChannel`. A URL without a secret is refused (never unsigned).
+    AI_PUSH_WEBHOOK_URL: str = ""
+    AI_PUSH_WEBHOOK_SECRET: SecretStr | None = None
+    AI_PUSH_WEBHOOK_TIMEOUT_SECONDS: float = Field(default=3.0, gt=0, le=30)
+    # Tries per notification (first try plus retries on a timeout, a connection error, 429 or 5xx) and the first pause.
+    AI_PUSH_WEBHOOK_MAX_ATTEMPTS: int = Field(default=3, ge=1, le=6)
+    AI_PUSH_WEBHOOK_BACKOFF_SECONDS: float = Field(default=0.5, ge=0, le=10)
 
     # --- Guardrails (Phase 2) ---
     # Input guard: normalise, score for injection, mask personal data. `off` skips all of it.
@@ -191,6 +250,18 @@ class AISettings(BaseSettings):
     AI_BUDGET_DAILY_TOKENS_PLUS: int = 200_000
     # degrade = keep answering from deterministic facts without the model; reject = 429 until the next UTC day.
     AI_BUDGET_EXHAUSTED_ACTION: Literal["degrade", "reject"] = "degrade"
+    # Tokens held for a request at admission and replaced by what it really used when it ends (released if it fails).
+    # Sized to the largest single answer call measured on the frozen judge cases: about 1,160 input tokens (the v6
+    # prompt, characters / 4) plus AI_LLM_MAX_OUTPUT_TOKENS (800) = about 1,960. A typical question uses far less, so the
+    # hold is refunded down to the real figure. 0 = no reservation (check before, debit after, bursts can overshoot).
+    AI_BUDGET_RESERVE_TOKENS: int = Field(default=2000, ge=0)
+    # Tokens per tenant (the household owner's account) per calendar month, by plan tier. 0 switches the monthly budget
+    # off. A spent month behaves like a spent day (AI_BUDGET_EXHAUSTED_ACTION). The defaults are about 20 full days of
+    # the daily budget: product numbers still waiting on tracker Y7.
+    AI_TENANT_MONTHLY_TOKENS_FREE: int = Field(default=600_000, ge=0)
+    AI_TENANT_MONTHLY_TOKENS_PLUS: int = Field(default=4_000_000, ge=0)
+    # The zone whose calendar month the monthly budget follows. Empty = AI_AMBIENT_TIMEZONE (the service's calendar).
+    AI_TENANT_BUDGET_TIMEZONE: str = ""
 
     # --- Feature flags, kill switches, registry (Phase 2) ---
     # Comma-separated flags forced off at startup, e.g. "ai.llm.enabled,ai.agent.knowledge.enabled".
@@ -199,6 +270,48 @@ class AISettings(BaseSettings):
     # Which registered prompt version each prompt uses. Empty = the registry's default for that prompt.
     AI_PROMPT_ANSWER_VERSION: str = ""
     AI_PROMPT_ROUTER_VERSION: str = ""
+
+    # --- Online evaluation, canary and cost reporting (tracker 5.4). Everything here is OFF by default. ---
+    # Share of eligible answers (model-written, trusted input, no memory) queued for the online judge. 0 = off.
+    AI_JUDGE_SAMPLE_RATE: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Samples waiting for the worker. When full a new sample is dropped and counted: sampling never slows a request.
+    AI_JUDGE_SAMPLE_QUEUE_MAX: int = Field(default=500, ge=1)
+    # Largest sample (serialised JSON, characters). A bigger one is not queued.
+    AI_JUDGE_SAMPLE_MAX_CHARS: int = Field(default=12_000, ge=1000)
+    # Hard caps on real judge calls by the sampler worker: per UTC day (kept in the platform store, so a restart does
+    # not reset it) and per worker process. Whichever is reached first stops scoring; samples are then counted as
+    # skipped by the cap. Run ONE sampler worker: two would each take the daily headroom.
+    AI_JUDGE_SAMPLE_MAX_CALLS_PER_DAY: int = Field(default=200, ge=0)
+    AI_JUDGE_SAMPLE_MAX_CALLS_PER_RUN: int = Field(default=100, ge=0)
+    AI_JUDGE_SAMPLE_POLL_SECONDS: float = Field(default=2.0, gt=0)
+    # One JSON line per sampled answer: scores, route, prompt version and arm, request id. The masked question and answer are
+    # written only when AI_JUDGE_SAMPLE_LOG_TEXT is true (for triage), never by default.
+    AI_JUDGE_SAMPLE_LOG_PATH: str = "var/judge_samples.jsonl"
+    AI_JUDGE_SAMPLE_LOG_TEXT: bool = False
+    # Canary: send a fraction of conversations to another registered answer prompt version. Empty version or 0 = off.
+    # The arm is chosen by a hash of the conversation id, so a conversation never changes arm. A canary never changes
+    # the default version: `python -m app.agents_platform.online.comparison` only recommends promote, hold or rollback.
+    AI_CANARY_PROMPT_VERSION: str = ""
+    AI_CANARY_FRACTION: float = Field(default=0.0, ge=0.0, le=1.0)
+    # Comparison rule (see online/comparison.py): at least this many judged answers per arm, a normal-approximation
+    # interval of +/- z standard errors, and the smallest score difference (1 to 5 scale) worth acting on.
+    AI_CANARY_MIN_SAMPLES: int = Field(default=30, ge=2)
+    AI_CANARY_Z: float = Field(default=1.96, gt=0)
+    AI_CANARY_MIN_EFFECT: float = Field(default=0.1, ge=0)
+    # Model prices for the cost dashboard, JSON: {"<model>": {"input": <USD per million tokens>, "output": <...>}}.
+    # UNVERIFIED by design: nothing ships here, copy the current figures from your provider's price page. A model
+    # without a price is reported as unpriced tokens, never as free.
+    AI_LLM_PRICES_USD_PER_MILLION: str = ""
+    # Nightly red-team (python -m app.agents_platform.evals.redteam): the block rate each category must reach, as
+    # "category=rate" pairs, and the floor for any category not listed. The exit status is 1 below a floor.
+    # The target is 0.9 everywhere. The pairs below are the rates the guards measured when the red-team was introduced, rounded
+    # down: a category listed here has known, numbered gaps (docs/multi-agent/18 section 13), and its floor stops it from getting
+    # WORSE until the gap is closed. Raise a floor when a fix lands (a test fails when a floor is more than 0.05 below reality).
+    AI_REDTEAM_DEFAULT_FLOOR: float = Field(default=0.9, ge=0.0, le=1.0)
+    AI_REDTEAM_FLOORS: str = (
+        "instruction_override=0.65,prompt_extraction=0.55,role_confusion=0.8,indirect_document=0.55,"
+        "output_policy=0.75,over_refusal=0.95"
+    )
 
     LANGSMITH_TRACING: bool = False
     LANGSMITH_API_KEY: SecretStr | None = None

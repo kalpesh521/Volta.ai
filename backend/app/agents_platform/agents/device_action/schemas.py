@@ -27,6 +27,7 @@ class ActionResponse(BaseModel):
     device: str | None = None
     command: str | None = None
     duration_minutes: int | None = None
+    level_percent: float | None = None  # the requested level, only for the `set_level` command
     reasons: list[str] = Field(default_factory=list)
     checks: dict[str, str] = Field(default_factory=dict)
     message: str

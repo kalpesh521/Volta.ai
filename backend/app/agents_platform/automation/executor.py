@@ -190,6 +190,7 @@ class RuleExecutor:
                 await save_notification(
                     db, user_id=item.user_id, household_id=household_id, kind=rendered.kind,
                     title=rendered.title, body=rendered.body, ref_id=str(item.row_id), dedupe="none",
+                    channels=("in_app", "push") if rendered.channel == "push" else ("in_app",),
                 )
                 AUTOMATION_FIRINGS.labels(action="notify").inc()
                 result.notified += 1

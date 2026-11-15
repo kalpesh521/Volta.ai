@@ -134,7 +134,7 @@ class StubAgent:
 
 
 def default_stub_agents() -> dict[AgentName, StubAgent]:
-    """One healthy stub per agent. Device action answers by itself, as the real one does."""
+    """One healthy stub per agent. Device action, memory and the automation rule agent answer by themselves, as the real ones do."""
     return {
         AgentName.ENERGY_INSIGHT: StubAgent(AgentName.ENERGY_INSIGHT),
         AgentName.KNOWLEDGE: StubAgent(AgentName.KNOWLEDGE),
@@ -142,4 +142,7 @@ def default_stub_agents() -> dict[AgentName, StubAgent]:
         AgentName.FORECAST: StubAgent(AgentName.FORECAST),
         AgentName.OPTIMIZER: StubAgent(AgentName.OPTIMIZER),
         AgentName.BILL_TARIFF: StubAgent(AgentName.BILL_TARIFF),
+        # The command agents answer by themselves, like Device Action: their draft is the whole answer.
+        AgentName.MEMORY: StubAgent(AgentName.MEMORY, fallback_reason="memory_saved"),
+        AgentName.AUTOMATION_RULE: StubAgent(AgentName.AUTOMATION_RULE, fallback_reason="automation_rule_proposed"),
     }

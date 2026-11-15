@@ -5,7 +5,8 @@ Deterministic on purpose, like the v1 tool planner: routing is auditable, costs 
 is covered by the trajectory evals. The rules:
 
 * `device_control` is an exclusive route. It never runs beside another agent and drops the
-  other intents (v1 behaves the same).
+  other intents (v1 behaves the same). So are the two command intents, `remember` and `automation_rule`: each
+  stores something and answers itself, so neither shares a plan.
 * `out_of_scope` runs no agent at all.
 * `document` goes to the Knowledge agent, a planning intent (forecast, optimise, bill what-if) to its planning
   agent, every other intent to Energy Insight.
@@ -16,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from app.agents_platform.contracts import MAX_AGENTS_PER_PLAN, AgentCall, AgentName, Plan
+from app.agents_platform.orchestration.command_intents import CommandIntent
 from app.agents_platform.orchestration.planning_intents import AnyIntent, PlanningIntent
 from app.modules.assistant.domain.answers import FallbackReason
 from app.modules.assistant.domain.intents import Intent
@@ -29,7 +31,16 @@ PLANNING_AGENTS: Mapping[PlanningIntent, AgentName] = {
 }
 
 
+# Exclusive routes other than device control: the message is one command and nothing else runs with it.
+COMMAND_AGENTS: Mapping[CommandIntent, AgentName] = {
+    CommandIntent.REMEMBER: AgentName.MEMORY,
+    CommandIntent.AUTOMATION_RULE: AgentName.AUTOMATION_RULE,
+}
+
+
 def _agent_for(intent: AnyIntent) -> AgentName:
+    if isinstance(intent, CommandIntent):
+        return COMMAND_AGENTS[intent]
     if isinstance(intent, PlanningIntent):
         return PLANNING_AGENTS[intent]
     return AgentName.KNOWLEDGE if intent in _KNOWLEDGE_INTENTS else AgentName.ENERGY_INSIGHT
@@ -56,13 +67,23 @@ def build_agent_plan(
         )
         return Plan(calls=(call,), exclusive=True)
 
+    if isinstance(primary, CommandIntent):
+        agent = COMMAND_AGENTS[primary]
+        call = AgentCall(
+            agent=agent,
+            question=question,
+            intents=(primary.value,),
+            deadline_seconds=deadlines[agent],
+        )
+        return Plan(calls=(call,), exclusive=True)
+
     if primary is Intent.OUT_OF_SCOPE:
         return Plan(refusal=FallbackReason.OUT_OF_SCOPE.value)
 
     by_agent: dict[AgentName, list[AnyIntent]] = {}
     for intent in intents:
-        if intent in (Intent.DEVICE_CONTROL, Intent.OUT_OF_SCOPE):
-            continue  # a secondary control or off-topic intent never adds an agent
+        if intent in (Intent.DEVICE_CONTROL, Intent.OUT_OF_SCOPE) or isinstance(intent, CommandIntent):
+            continue  # a secondary control, command or off-topic intent never adds an agent
         by_agent.setdefault(_agent_for(intent), []).append(intent)
 
     # The primary intent's agent is listed first, so it is the one whose `primary` rules apply

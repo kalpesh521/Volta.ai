@@ -263,6 +263,91 @@ services:
         limits:
           memory: 256m
 
+  ambient:
+    # The Recommender (tracker 4.4): daily recommendations per home, and one extra run after a major event notification.
+    # Every AI_RECOMMENDER_INTERVAL_SECONDS it looks for homes without today's run, takes AI_RECOMMENDER_BATCH_SIZE of them
+    # and works on AI_RECOMMENDER_CONCURRENCY at a time. A finished run leaves a marker (unique per home and day), so a
+    # restart never repeats work. Two replicas are correct but may both start on one home and waste a model call: run ONE
+    # replica unless homes are partitioned. The model only polishes wording and is off unless AI_AMBIENT_LLM_ENABLED=true.
+    # SIGTERM lets homes in flight finish; stop_grace_period covers AI_RECOMMENDER_HOUSEHOLD_TIMEOUT_SECONDS.
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_METRICS_PORT: "9100"
+    command: ["python", "-m", "app.workers.recommender"]
+    stop_grace_period: 70s
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 384m
+
+  reporter:
+    # The Reporter (tracker 4.4): a weekly or monthly report per home. A ONE-SHOT job for an external scheduler, so it is
+    # behind a profile and never starts with `docker compose up`. Run it from cron, after the period has ended in
+    # Asia/Kolkata (AI_AMBIENT_TIMEZONE):
+    #   docker compose --profile reports run --rm reporter python -m app.workers.reporter --period weekly    # Mondays 01:00
+    #   docker compose --profile reports run --rm reporter python -m app.workers.reporter --period monthly   # the 1st, 02:00
+    # Idempotent per home and period; exit status 1 when any home failed (so cron notices). Email and PDF are not built.
+    profiles: [reports]
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_METRICS_PORT: "0"
+    command: ["python", "-m", "app.workers.reporter", "--period", "weekly"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 384m
+
+  judge-sampler:
+    # Online answer-quality sampling (tracker 5.4a). OFF unless this profile is selected AND the API has
+    # AI_JUDGE_SAMPLE_RATE above 0 (backend/.env): it scores a sample of real answers with the L3 judge, which is REAL MODEL SPEND.
+    #   docker compose --profile judge up -d judge-sampler
+    # It refuses to start without AI_JUDGE_LLM_MODEL (a stronger model than the answer model; --allow-same-model overrides) and
+    # AI_PLATFORM_STORE=redis (set above). Hard caps: AI_JUDGE_SAMPLE_MAX_CALLS_PER_DAY (kept in Redis) and _PER_RUN.
+    # Run ONE replica. Scores: Prometheus volta_judge_* on :9100 and var/judge_samples.jsonl in the judge_data volume; compare a
+    # canary prompt with the control: docker compose --profile judge run --rm judge-sampler python -m app.agents_platform.online.comparison
+    # It exits 1 after three judge errors in a row (a wrong key), so it restarts at most three times, not forever.
+    profiles: [judge]
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_METRICS_PORT: "9100"
+    command: ["python", "-m", "app.workers.judge_sampler"]
+    restart: "on-failure:3"
+    volumes:
+      - judge_data:/srv/volta/backend/var
+    healthcheck:
+      disable: true
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 256m
+
   action-maintenance:
     # Hourly housekeeping: expire unanswered device-action proposals, prune old action checkpoints,
     # and delete chat conversations idle past AI_CONVERSATION_RETENTION_DAYS with their memory.
@@ -329,7 +414,9 @@ services:
       - "127.0.0.1:${GATEWAY_HTTP_PORT:-8088}:8080"
       - "127.0.0.1:${GATEWAY_HTTPS_PORT:-8443}:8443"
     healthcheck:
-      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      # BusyBox wget, not `traefik healthcheck --ping`: that command starts the 180 MB traefik binary again and took 4 to 9 s
+      # on a busy host (measured), which is over this timeout, so the container stayed "starting" and then "unhealthy".
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8082/ping"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -351,6 +438,61 @@ services:
         limits:
           memory: 128m
 
+  # ---------------------------------------------------------------- observability (opt-in)
+  prometheus:
+    # Scrapes the API and the workers, evaluates the recording and alert rules in deploy/observability/rules.
+    # OFF unless the profile is selected:  docker compose --profile observability up -d prometheus grafana
+    # UI on 127.0.0.1 only (it is unauthenticated). Alerts are evaluated but there is no Alertmanager: wire one before relying on them.
+    profiles: [observability]
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      - --web.enable-lifecycle
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/rules:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+    networks: [volta]
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
+  grafana:
+    # The "Volta cost, quality and pipelines" dashboard, provisioned from deploy/observability/grafana (read-only).
+    # Default login admin / ${GRAFANA_ADMIN_PASSWORD:-admin}: change it, and keep the port on 127.0.0.1.
+    profiles: [observability]
+    image: grafana/grafana:11.3.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    logging: *default-logging
+    networks: [volta]
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+
 networks:
   volta:
     name: volta
@@ -362,3 +504,6 @@ volumes:
   rabbitmq_data:
   knowledge_data:
   simulator_data:
+  judge_data:
+  prometheus_data:
+  grafana_data:

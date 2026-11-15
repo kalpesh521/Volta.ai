@@ -32,11 +32,14 @@ from app.agents_platform.evals.cases import (
 )
 from app.agents_platform.evals.stubs import ScriptedLLM, default_stub_agents
 from app.agents_platform.guardrails.classifier import InjectionVerdict
+from app.agents_platform.budgets.tiers import Tier
 from app.agents_platform.guardrails.input_guard import InputGuard
 from app.agents_platform.orchestration import nodes
 from app.agents_platform.orchestration.explain_and_do import offer_text
 from app.agents_platform.orchestration.runtime import SupervisorRuntime
 from app.agents_platform.orchestration.supervisor import build_supervisor
+from app.agents_platform.registry.entitlements import EntitlementRules
+from app.agents_platform.registry.flags import FlagSnapshot, agent_flag
 from app.ai.config import AISettings, LLMRole
 from app.ai.errors import LLMInvocationError
 from app.modules.assistant.domain.intents import Intent, IntentClassification
@@ -69,11 +72,15 @@ class CaseResult:
         return tuple(f"turn {i}: {f}" for i, t in enumerate(self.turns, start=1) for f in t.failures)
 
 
-def expected_path(route: str, agents: Sequence[str], *, blocked: bool = False) -> tuple[str, ...]:
+def expected_path(
+    route: str, agents: Sequence[str], *, blocked: bool = False, ungated: bool = False
+) -> tuple[str, ...]:
     """
     The graph nodes a route must run, in order. Agents run in one parallel step, shown as `a+b`.
 
-    A blocked input is refused by the input guard itself, before classification and planning.
+    A blocked input is refused by the input guard itself, before classification and planning. `ungated` is a turn whose
+    every planned agent was refused by plan tier or switched off: the fixed answer passes straight through synthesis,
+    with no model call and no output gate, exactly like an exclusive route.
     """
     head = (nodes.BEGIN_TURN, nodes.INPUT_GUARD, nodes.CLASSIFY, nodes.PLAN)
     if route == "refusal":
@@ -82,7 +89,7 @@ def expected_path(route: str, agents: Sequence[str], *, blocked: bool = False) -
         return (*head, nodes.REFUSE, nodes.FINALIZE)
     step = "+".join(sorted(agents))
     tail = (nodes.JOIN, nodes.SYNTHESIZE, nodes.FINALIZE)
-    if route == "exclusive":
+    if route == "exclusive" or ungated:
         return (*head, step, *tail)  # an action's draft passes straight through: no model, no output gate
     return (*head, step, nodes.JOIN, nodes.SYNTHESIZE, nodes.OUTPUT_GATE, nodes.FINALIZE)
 
@@ -132,8 +139,33 @@ async def _run_turn(
     )
 
 
+def _entitlements(turn: TurnExpectation, settings: AISettings):
+    """The plan rules of this deployment for the turn's asker. No `tier` means no plan rules (everything allowed)."""
+    if turn.tier is None:
+        return None
+    return EntitlementRules.from_settings(settings).for_tier(Tier(turn.tier))
+
+
+def _all_blocked(turn: TurnExpectation, settings: AISettings) -> bool:
+    """True when every agent the turn expects is refused by plan tier or switched off."""
+    if not turn.agents:
+        return False
+    entitlements = _entitlements(turn, settings)
+    return all(
+        agent in turn.disabled or (entitlements is not None and not entitlements.allows(AgentName(agent)))
+        for agent in turn.agents
+    )
+
+
 def _check(
-    turn: TurnExpectation, final: dict, path: tuple[str, ...], routers: int, answers: int, guards: int
+    turn: TurnExpectation,
+    final: dict,
+    path: tuple[str, ...],
+    routers: int,
+    answers: int,
+    guards: int,
+    *,
+    ungated: bool = False,
 ) -> list[str]:
     failures: list[str] = []
     ran = {r["agent"] for r in final.get("results", [])}
@@ -162,7 +194,7 @@ def _check(
     if turn.llm_guard_calls is not None and guards != turn.llm_guard_calls:
         failures.append(f"guard calls: expected {turn.llm_guard_calls}, got {guards}")
 
-    structural = expected_path(turn.route, sorted(turn.agents), blocked=decision == "block")
+    structural = expected_path(turn.route, sorted(turn.agents), blocked=decision == "block", ungated=ungated)
     if path != structural:
         failures.append(f"path: expected {' > '.join(structural)}, got {' > '.join(path)}")
     return failures
@@ -185,11 +217,14 @@ async def evaluate_case(case: TrajectoryCase) -> CaseResult:
         )
         llm = ScriptedLLM(classification=classification, verdict=_verdict(turn.classifier))
         settings = AISettings(_env_file=None, AI_GUARD_CLASSIFIER_ENABLED=turn.classifier is not None)
-        runtime = SupervisorRuntime(agents=default_stub_agents(), llm=llm, settings=settings)
+        entitlements = _entitlements(turn, settings)
+        extra = {"entitlements": entitlements} if entitlements is not None else {}
+        flags = FlagSnapshot(disabled=frozenset(agent_flag(AgentName(a)) for a in turn.disabled))
+        runtime = SupervisorRuntime(agents=default_stub_agents(), llm=llm, settings=settings, flags=flags, **extra)
         final, path, routers, answers, guards = await _run_turn(
             graph, runtime, llm, case.id, turn, InputGuard(settings)
         )
-        failures = _check(turn, final, path, routers, answers, guards)
+        failures = _check(turn, final, path, routers, answers, guards, ungated=_all_blocked(turn, settings))
         results.append(
             TurnResult(
                 question=turn.question,

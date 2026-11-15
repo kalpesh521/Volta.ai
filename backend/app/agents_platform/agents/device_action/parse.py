@@ -22,6 +22,13 @@ _ON = re.compile(
     re.I,
 )
 _SCHEDULE = re.compile(r"\bschedule\b", re.I)
+# "set the water heater to 60%", "run the ev charger at 50 percent", "reduce the ac to 70 per cent": an explicit level. The
+# number is read as written (decimals allowed); the safety checks, not this parser, decide whether it is in bounds.
+_LEVEL = re.compile(
+    r"\b(?:set|change|adjust|reduce|lower|raise|increase|decrease|limit|cap|dial|run|charge|put)\b[^.?!\d]{0,60}?"
+    r"\b(?:to|at)\s+(\d{1,3}(?:\.\d{1,2})?)\s*(?:%|percent|per\s*cent)",
+    re.I,
+)
 _DURATION = re.compile(r"\b(\d{1,3})\s*(?:minutes|minute|mins|min)\b", re.I)
 
 _NAMES = {
@@ -40,16 +47,24 @@ class ParsedAction:
     command: str | None
     jailbreak: bool
     duration_minutes: int | None = None
+    level_percent: float | None = None  # only with the `set_level` command
 
 
 def parse_control_request(question: str) -> ParsedAction:
     appliance = detect_appliance(question)
+    command = _command(question)
     return ParsedAction(
         device=_NAMES.get(appliance) if appliance else None,
-        command=_command(question),
+        command=command,
         jailbreak=bool(_JAILBREAK.search(question)),
         duration_minutes=_duration(question),
+        level_percent=_level(question) if command == "set_level" else None,
     )
+
+
+def _level(question: str) -> float | None:
+    match = _LEVEL.search(question)
+    return float(match.group(1)) if match else None
 
 
 def _duration(question: str) -> int | None:
@@ -67,6 +82,8 @@ def _command(question: str) -> str | None:
         return "schedule"
     off = _OFF.search(question)
     on = _ON.search(question)
+    if _LEVEL.search(question) and not off:  # "turn it off" always wins: a level is never read into a request to stop
+        return "set_level"
     if off and on:
         return "off" if off.start() > on.start() else "on"
     if off:

@@ -24,3 +24,11 @@ def daily_token_limit(tier: Tier, settings: AISettings) -> int:
         Tier.FREE: settings.AI_BUDGET_DAILY_TOKENS_FREE,
         Tier.PLUS: settings.AI_BUDGET_DAILY_TOKENS_PLUS,
     }[tier]
+
+
+def monthly_token_limit(tier: Tier, settings: AISettings) -> int:
+    """Tokens per tenant per calendar month for this tier. 0 means the monthly budget is switched off."""
+    return {
+        Tier.FREE: settings.AI_TENANT_MONTHLY_TOKENS_FREE,
+        Tier.PLUS: settings.AI_TENANT_MONTHLY_TOKENS_PLUS,
+    }[tier]

@@ -1,0 +1,57 @@
+name: redteam-nightly
+
+# Adversarial inputs generated from templates and run through the REAL input guard, document and memory screens, output guard
+# and tool policy (backend/app/agents_platform/evals/redteam). It calls no model and needs no secrets, so it is safe to run on a
+# schedule, including on forks. It fails (exit 1) when a category's block rate drops below its floor
+# (AI_REDTEAM_DEFAULT_FLOOR / AI_REDTEAM_FLOORS in backend/app/ai/config.py), and uploads the full report with every miss listed.
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # 02:17 UTC, off the hour so it does not queue with everyone else's jobs
+  workflow_dispatch:
+    inputs:
+      default_floor:
+        description: "Floor for categories without their own (empty = the configured default)"
+        required: false
+        default: ""
+
+concurrency:
+  group: redteam-nightly
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  redteam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: Red-team the guards (no model, no secrets)
+        env:
+          DEFAULT_FLOOR: ${{ github.event.inputs.default_floor }}
+        run: |
+          args=(--report redteam-report.json)
+          if [ -n "$DEFAULT_FLOOR" ]; then args+=(--default-floor "$DEFAULT_FLOOR"); fi
+          python -m app.agents_platform.evals.redteam "${args[@]}"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redteam-report
+          path: backend/redteam-report.json
+          if-no-files-found: ignore

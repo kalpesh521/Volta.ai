@@ -10,6 +10,7 @@ from langgraph.types import Command
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents_platform.ambient.acted import ActedOrigin, ActedSignal, ActedSink
 from app.core.config import settings
 from app.core.exceptions import AppError, ForbiddenError
 from app.core.metrics import ACTION_PROPOSALS
@@ -18,7 +19,8 @@ from app.agents_platform.agents.device_action.models import ActionAuditEvent, Ac
 from app.modules.assistant.notifications.deliver import save_notification
 from app.agents_platform.agents.device_action.outbox import OutboxPublisher
 from app.agents_platform.agents.device_action.publisher import CommandPublisher
-from app.agents_platform.agents.device_action.safety import explain
+from app.agents_platform.agents.device_action.parse import parse_control_request
+from app.agents_platform.agents.device_action.safety import LEVEL_COMMAND, explain
 from app.agents_platform.agents.device_action.schemas import ActionResponse
 from app.modules.energy.service import EnergyService
 from app.modules.onboarding.models import SolarSystem
@@ -48,11 +50,15 @@ class ActionService:
         energy: EnergyService,
         graph: CompiledStateGraph,
         publisher: CommandPublisher,
+        on_acted: ActedSink | None = None,
     ) -> None:
         self._db = db
         self._energy = energy
         self._graph = graph
         self._publisher = publisher
+        # Told when the user's confirmation was accepted (the Recommender uses it to mark advice as acted). The sink
+        # never raises, and runs only after a user's `confirmed=True` produced a queued command.
+        self._on_acted = on_acted
 
     async def propose(self, system: SolarSystem, user_id: uuid.UUID, question: str) -> ActionResponse:
         if system.user_id != user_id:
@@ -156,6 +162,10 @@ class ActionService:
         proposal.updated_at = _utcnow()
         if confirmed and response.status == "queued":
             await self._audit(response, user_id=user_id, household_id=system.household_id, event="confirmed")
+            if self._on_acted is not None and response.device and response.command:
+                await self._on_acted(
+                    ActedSignal(user_id, system.household_id, response.device, response.command, _utcnow(), ActedOrigin.DEVICE_CONFIRMED)
+                )
         event = "rejected" if rejected else _audit_event(response.status)
         await self._audit(response, user_id=user_id, household_id=system.household_id, event=event)
         await self._db.flush()
@@ -282,7 +292,11 @@ class ActionService:
             household_id=household_id,
             kind="action_waiting_confirmation",
             title="Action waiting for confirmation",
-            body=f"Confirm turning {response.command} the {device}.",
+            body=(
+                f"Confirm setting the {device} to {response.level_percent:g}%."
+                if response.command == LEVEL_COMMAND and response.level_percent is not None
+                else f"Confirm turning {response.command} the {device}."
+            ),
             ref_id=proposal_id,
         )
 
@@ -327,6 +341,7 @@ def _response(proposal_id: str, state: dict, *, expires_at: datetime | None = No
     reasons = list(state.get("reasons") or [])
     device = state.get("device")
     command = state.get("command")
+    level = state.get("level_percent") if command == LEVEL_COMMAND else None
     return ActionResponse(
         proposal_id=proposal_id,
         status=status,  # type: ignore[arg-type]
@@ -334,9 +349,10 @@ def _response(proposal_id: str, state: dict, *, expires_at: datetime | None = No
         command=command,
         reasons=reasons,
         checks=dict(state.get("checks") or {}),
-        message=explain(status, reasons, device, command),
+        message=explain(status, reasons, device, command, level),
         command_id=state.get("command_id"),
         duration_minutes=state.get("duration_minutes"),
+        level_percent=level,
         expires_at=expires_at if status == AWAITING else None,
     )
 
@@ -359,15 +375,19 @@ def _from_row(proposal: ActionProposal, events: list[ActionAuditEvent]) -> Actio
     status = AWAITING if proposal.status == CONFIRMING else proposal.status
     if status == AWAITING and _is_expired(proposal.expires_at):
         status = "expired"
+    # The proposal row has no level column (a migration is a separate decision, tracker 4.2b), so the level is read back from
+    # the request it was parsed from: parsing is deterministic, so this is the number that was checked and confirmed.
+    level = parse_control_request(proposal.question).level_percent if proposal.command == LEVEL_COMMAND else None
     return ActionResponse(
         proposal_id=proposal.id,
         status=status,  # type: ignore[arg-type]
         device=proposal.device,
         command=proposal.command,
         duration_minutes=proposal.duration_minutes,
+        level_percent=level,
         reasons=reasons,
         checks=checks,
-        message=explain(status, reasons, proposal.device, proposal.command),
+        message=explain(status, reasons, proposal.device, proposal.command, level),
         command_id=proposal.command_id,
         expires_at=proposal.expires_at if status == AWAITING else None,
         audit=[

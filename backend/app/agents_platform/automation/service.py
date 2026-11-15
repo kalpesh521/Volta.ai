@@ -21,9 +21,10 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents_platform.ambient.acted import ActedOrigin, ActedSignal, ActedSink
 from app.agents_platform.automation.describe import describe_rule
 from app.agents_platform.automation.dryrun import dry_run
-from app.agents_platform.automation.dsl import Rule, rule_fingerprint
+from app.agents_platform.automation.dsl import ProposeDeviceAction, Rule, rule_fingerprint
 from app.agents_platform.automation.models import AutomationRuleDef
 from app.agents_platform.automation.readings import Reading
 from app.agents_platform.automation.schemas import AutomationOut
@@ -81,11 +82,15 @@ class AutomationService:
         max_rules: int,
         max_pending: int,
         clock: Callable[[], datetime] = _utcnow,
+        on_acted: ActedSink | None = None,
     ) -> None:
         self._db = db
         self._max_rules = max_rules
         self._max_pending = max_pending
         self._clock = clock
+        # Told when the user approves a rule that proposes a device action (the Recommender marks matching advice
+        # acted). The sink never raises. Only approval by the user emits it, never a proposal or a model.
+        self._on_acted = on_acted
 
     # --- create -----------------------------------------------------------------------------------
 
@@ -141,7 +146,16 @@ class AutomationService:
 
     # --- lifecycle ----------------------------------------------------------------------------------
 
-    async def approve(self, *, user_id: uuid.UUID, household_id: str, automation_id: uuid.UUID, fingerprint: str) -> AutomationOut:
+    async def approve(
+        self,
+        *,
+        user_id: uuid.UUID,
+        household_id: str,
+        automation_id: uuid.UUID,
+        fingerprint: str,
+        device_types: Mapping[str, str] | None = None,
+    ) -> AutomationOut:
+        """`device_types` (device id -> type) lets the approval name the device the way the action workflow does."""
         row = await self._owned(user_id, household_id, automation_id)
         if row.status != PENDING:
             raise AutomationStateError("Only an automation waiting for approval can be approved.")
@@ -149,7 +163,31 @@ class AutomationService:
             raise FingerprintMismatchError()
         row.status, row.approved_by, row.approved_at, row.pause_reason = ACTIVE, user_id, self._clock(), None
         await self._db.flush()
+        await self._emit_acted(row, device_types or {})
         return self._out(row)
+
+    async def suggested_action(
+        self, *, user_id: uuid.UUID, household_id: str, automation_id: uuid.UUID, index: int = 0
+    ) -> ProposeDeviceAction:
+        """
+        The device action an active rule suggests (the `index`-th one), for the user to turn into a *proposal*.
+
+        Reading it creates nothing: no command, no outbox row, no proposal. The caller hands it to the confirm-before-act
+        workflow, which checks live facts and waits for the user. Only an active rule whose stored form still hashes to what
+        the user approved can suggest anything.
+        """
+        row = await self._owned(user_id, household_id, automation_id)
+        if row.status != ACTIVE:
+            raise AutomationStateError("Only an approved, active automation can suggest an action.")
+        rule = Rule.model_validate_json(row.rule_json)
+        if rule_fingerprint(rule) != row.fingerprint:
+            raise FingerprintMismatchError()
+        actions = [a for a in rule.actions if isinstance(a, ProposeDeviceAction)]
+        if not actions:
+            raise AutomationStateError("This automation only sends notifications; it suggests no device action.")
+        if not 0 <= index < len(actions):
+            raise AutomationStateError(f"This automation suggests {len(actions)} action(s); there is no number {index}.")
+        return actions[index]
 
     async def reject(self, *, user_id: uuid.UUID, household_id: str, automation_id: uuid.UUID) -> AutomationOut:
         row = await self._owned(user_id, household_id, automation_id)
@@ -194,6 +232,17 @@ class AutomationService:
         return [self._out(row, device_names) for row in rows.scalars()]
 
     # --- helpers --------------------------------------------------------------------------------------
+
+    async def _emit_acted(self, row: AutomationRuleDef, device_types: Mapping[str, str]) -> None:
+        if self._on_acted is None:
+            return
+        for action in Rule.model_validate_json(row.rule_json).actions:
+            if isinstance(action, ProposeDeviceAction):
+                # A rule names a device by its telemetry id. Without the home's profile, `dev_water_heater` is read as `water_heater`.
+                device = device_types.get(action.device) or action.device.removeprefix("dev_")
+                await self._on_acted(
+                    ActedSignal(row.user_id, row.household_id, device, action.action, self._clock(), ActedOrigin.RULE_APPROVED)
+                )
 
     async def _owned(self, user_id: uuid.UUID, household_id: str, automation_id: uuid.UUID) -> AutomationRuleDef:
         row = (

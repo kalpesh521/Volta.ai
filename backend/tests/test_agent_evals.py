@@ -200,3 +200,128 @@ def test_every_v1_routing_case_maps_onto_the_expected_v2_agents(case):
         assert agents[0] is AgentName.KNOWLEDGE
     else:
         assert agents[0] is AgentName.ENERGY_INSIGHT and AgentName.DEVICE_ACTION not in agents
+
+
+# --- the grown dataset (tracker 3.10) ---------------------------------------------------------------
+
+REFUSAL_REASONS = {"out_of_scope", "input_blocked", "sensitive_data", "input_unverified", "plan_required", "feature_disabled"}
+
+
+def test_the_dataset_has_at_least_150_cases_and_every_agent_is_covered_by_a_plain_and_a_follow_up_or_command_case():
+    cases = load_trajectories()
+    assert len(cases) >= 150
+    ran = Counter(a for c in cases for t in c.turns for a in t.agents)
+    assert set(ran) == {a.value for a in AgentName}, "an agent has no case"
+    assert min(ran.values()) >= 5, f"thinly covered agent: {ran}"
+    tags = Counter(tag for c in cases for tag in c.tags)
+    for needed in ("multilingual", "hinglish", "devanagari", "followup", "tier", "killswitch", "compound", "injection",
+                   "explain_and_do", "guard", "planning", "refusal"):
+        assert tags[needed] >= 2, f"no coverage for {needed}"
+
+
+def test_there_are_follow_ups_across_three_turns_and_compound_questions_with_three_agents():
+    cases = load_trajectories()
+    assert any(len(c.turns) >= 3 for c in cases)
+    assert sum(1 for c in cases if any(len(t.agents) >= 3 for t in c.turns)) >= 1
+    assert sum(1 for c in cases if any(len(t.agents) >= 2 for t in c.turns)) >= 15
+
+
+def test_no_two_cases_ask_the_same_thing_the_same_way():
+    """Every case has its own purpose. The one pair below is deliberate: one checks the guard lets a legitimate safety
+    question through, the other that planning rules leave the legacy path alone."""
+    seen: dict[tuple, str] = {}
+    twins = []
+    for case in load_trajectories():
+        key = tuple((t.question, t.tier, t.disabled, t.router_intent, t.classifier) for t in case.turns)
+        if key in seen:
+            twins.append({seen[key], case.id})
+        seen[key] = case.id
+    assert twins == [{"guard-legit-safety-reserve-question", "plan-legacy-reserve-question-unchanged"}]
+
+
+async def test_the_dataset_reaches_each_refusal_reason_in_the_real_graph():
+    """The reasons are not just named in the data: run the cases and read each answer's reason from the graph."""
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from app.agents_platform.evals import runner
+    from app.agents_platform.evals.stubs import ScriptedLLM, default_stub_agents
+    from app.agents_platform.guardrails.input_guard import InputGuard
+    from app.agents_platform.orchestration.runtime import SupervisorRuntime
+    from app.agents_platform.orchestration.supervisor import build_supervisor
+    from app.agents_platform.registry.flags import FlagSnapshot, agent_flag
+    from app.ai.config import AISettings
+
+    reasons: set[str] = set()
+    for case in load_trajectories():
+        for turn in case.turns:
+            if turn.route == "refusal" or turn.tier or turn.disabled:
+                graph = build_supervisor(InMemorySaver())
+                settings = AISettings(_env_file=None, AI_GUARD_CLASSIFIER_ENABLED=turn.classifier is not None)
+                llm = ScriptedLLM(verdict=runner._verdict(turn.classifier))
+                ent = runner._entitlements(turn, settings)
+                flags = FlagSnapshot(disabled=frozenset(agent_flag(AgentName(a)) for a in turn.disabled))
+                rt = SupervisorRuntime(agents=default_stub_agents(), llm=llm, settings=settings, flags=flags,
+                                       **({"entitlements": ent} if ent else {}))
+                final, *_ = await runner._run_turn(graph, rt, llm, case.id, turn, InputGuard(settings))
+                if final.get("fallback_reason") in REFUSAL_REASONS:
+                    reasons.add(final["fallback_reason"])
+    assert reasons == REFUSAL_REASONS
+
+
+# --- plan tier and kill switch in the runner -----------------------------------------------------------
+
+
+def _one(turn: dict) -> list:
+    return parse_trajectories([json.dumps({"id": "x", "turns": [turn]})])
+
+
+async def test_a_free_user_meets_the_plus_only_agent_as_a_refusal_with_no_answer_call():
+    ok = _one({"question": "Optimize my battery usage", "agents": ["optimizer"], "route": "single", "tier": "free",
+               "llm": {"answer": 0}})
+    assert (await evaluate(ok))[0].passed
+    plus = _one({"question": "Optimize my battery usage", "agents": ["optimizer"], "route": "single", "tier": "plus",
+                 "llm": {"answer": 1}})
+    assert (await evaluate(plus))[0].passed
+
+
+async def test_a_wrong_tier_expectation_fails_the_run():
+    wrong = _one({"question": "Optimize my battery usage", "agents": ["optimizer"], "route": "single", "tier": "free",
+                  "llm": {"answer": 1}})
+    result = (await evaluate(wrong))[0]
+    assert not result.passed and any("answer calls: expected 1, got 0" in f for f in result.failures)
+
+
+async def test_a_kill_switched_agent_is_listed_as_having_run_and_costs_no_answer_call():
+    ok = _one({"question": "Why is the battery discharging?", "agents": ["energy_insight"], "route": "single",
+               "disabled": ["energy_insight"], "llm": {"answer": 0}})
+    assert (await evaluate(ok))[0].passed
+    wrong = _one({"question": "Why is the battery discharging?", "agents": ["energy_insight"], "route": "single",
+                  "llm": {"answer": 0}})  # no kill switch: the model is called, so 0 is wrong
+    assert not (await evaluate(wrong))[0].passed
+
+
+async def test_one_switched_off_agent_of_two_still_makes_the_answer_call_and_keeps_the_gate_in_the_path():
+    ok = _one({"question": "What does fault code E04 mean and how is my battery?", "agents": ["knowledge", "energy_insight"],
+               "route": "multi", "disabled": ["knowledge"], "llm": {"answer": 1}})
+    assert (await evaluate(ok))[0].passed
+
+
+def test_an_ungated_turn_has_no_output_gate_in_its_path():
+    assert ",".join(expected_path("single", ["optimizer"], ungated=True)) == (
+        "begin_turn,input_guard,classify,plan,optimizer,join,synthesize,finalize"
+    )
+    assert "output_gate" in expected_path("single", ["optimizer"])
+
+
+@pytest.mark.parametrize(
+    "bad,message",
+    [
+        ({"tier": "gold"}, "'tier' must be one of"),
+        ({"disabled": ["telepathy"]}, "'disabled' must be distinct agent names"),
+        ({"disabled": ["knowledge", "knowledge"]}, "'disabled' must be distinct agent names"),
+        ({"disabled": "knowledge"}, "'disabled' must be distinct agent names"),
+    ],
+)
+def test_malformed_tier_and_disabled_fields_are_rejected(bad, message):
+    with pytest.raises(EvalDatasetError, match=message):
+        parse_trajectories([json.dumps({"id": "x", "turns": [{**GOOD_TURN, **bad}]})])

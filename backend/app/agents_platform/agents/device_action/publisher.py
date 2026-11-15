@@ -31,6 +31,7 @@ class DeviceCommand:
     command: str
     duration_minutes: int | None = None
     power_kw: float | None = None
+    level_percent: float | None = None  # only for `set_level`; `power_kw` is then the device's rating times this share
 
 
 class CommandPublisher(Protocol):
@@ -76,6 +77,7 @@ class RabbitDevicePublisher:
                 "command": command.command,
                 "duration_minutes": command.duration_minutes,
                 "power_kw": command.power_kw,
+                "level_percent": command.level_percent,
                 "issued_at": datetime.now(timezone.utc).isoformat(),
                 "applied": False,
             }

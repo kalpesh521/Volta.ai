@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
@@ -34,6 +35,7 @@ from app.agents_platform.guardrails.input_guard import Decision
 from app.agents_platform.guardrails.messages import Refusal, refusal_parts
 from app.agents_platform.guardrails.output_guard import check_answer
 from app.agents_platform.guardrails.pii.masker import redact_leaks
+from app.agents_platform.orchestration.command_intents import CommandIntent, detect_command
 from app.agents_platform.orchestration.events import status_event
 from app.agents_platform.orchestration.explain_and_do import offer_text, split_explain_and_do
 from app.agents_platform.orchestration.memory import resolve_follow_up
@@ -57,7 +59,7 @@ from app.agents_platform.orchestration.synthesis import (
     usable,
 )
 from app.agents_platform.registry.flags import agent_flag
-from app.ai.config import LLMRole
+from app.ai.config import AISettings, LLMRole
 from app.ai.errors import LLMInvocationError, LLMNotConfiguredError
 from app.ai.llm.gated import GatedLLM
 from app.core.metrics import (
@@ -99,6 +101,8 @@ _STAGE_MESSAGES: dict[AgentName, str] = {
     AgentName.FORECAST: "Forecasting your solar and usage…",
     AgentName.OPTIMIZER: "Working out the best schedule…",
     AgentName.BILL_TARIFF: "Calculating your bill and tariff…",
+    AgentName.MEMORY: "Saving that to what I remember…",
+    AgentName.AUTOMATION_RULE: "Drafting your automation and checking it against your history…",
 }
 
 
@@ -175,8 +179,18 @@ def route_after_input_guard(state: SupervisorState) -> str:
 async def classify(
     state: SupervisorState, config: RunnableConfig, runtime: Runtime[SupervisorRuntime]
 ) -> dict[str, Any]:
-    """Rules → follow-up from memory → router LLM. The first confident answer wins; rules cost no tokens."""
+    """Command → rules → follow-up from memory → router LLM. The first confident answer wins; rules cost no tokens."""
     ctx = runtime.context
+    command = detect_command(state["question"])
+    if command is not None:
+        # "remember that ..." and "notify me when ...": recognised by rules before anything else, and never shown to the
+        # router model. An untrusted message is still recognised here so that `plan` can refuse it by name.
+        return {
+            "effective_question": state["question"],
+            "intents": [command.value],
+            "appliance": None,
+            "classification_method": "rules",
+        }
     # An untrusted input is never shown to the router model: rules and memory only.
     router = GatedLLM(ctx.llm, reason="untrusted input") if _untrusted(state) else ctx.llm
     question = state["question"]
@@ -221,8 +235,9 @@ async def classify(
 
 def plan(state: SupervisorState, runtime: Runtime[SupervisorRuntime]) -> dict[str, Any]:
     intents = [parse_intent(i) for i in state["intents"]]
-    if _untrusted(state) and intents and intents[0] is Intent.DEVICE_CONTROL:
-        # Grey-zone input plus a device command: never act on it (doc 04 §2 decision table).
+    if _untrusted(state) and intents and (intents[0] is Intent.DEVICE_CONTROL or isinstance(intents[0], CommandIntent)):
+        # Grey-zone input plus a device command, a fact to save or a rule to draft: never act on it (doc 04 §2 decision
+        # table). Saving a fact or drafting a rule writes something, so it gets the same refusal as a device command.
         return {"plan": Plan(refusal=Refusal.INPUT_UNVERIFIED.value).model_dump(mode="json")}
     built = build_agent_plan(
         question=state["effective_question"],
@@ -259,10 +274,10 @@ def make_agent_node(name: AgentName):
         if not runtime.context.flags.agent_enabled(name):
             KILL_SWITCH_HITS.labels(flag=agent_flag(name)).inc()
             AGENT_RUNS.labels(agent=name.value, status=AgentStatus.DISABLED.value).inc()
-            return {"results": [AgentResult.failed(name, AgentStatus.DISABLED).model_dump(mode="json")]}
+            return _finished(runtime, AgentResult.failed(name, AgentStatus.DISABLED))
         if not runtime.context.entitlements.allows(name):
             AGENT_RUNS.labels(agent=name.value, status=AgentStatus.REFUSED.value).inc()
-            return {"results": [_plan_required(name).model_dump(mode="json")]}
+            return _finished(runtime, _plan_required(name))
         _emit(runtime, status_event("agent_started", _STAGE_MESSAGES[name], agent=name.value))
         agent = runtime.context.agents.get(name)
         started = time.perf_counter()
@@ -289,10 +304,24 @@ def make_agent_node(name: AgentName):
         result = result.model_copy(update={"latency_ms": int(elapsed * 1000)})
         AGENT_RUNS.labels(agent=name.value, status=result.status.value).inc()
         AGENT_SECONDS.labels(agent=name.value).observe(elapsed)
-        return {"results": [result.model_dump(mode="json")]}
+        return _finished(runtime, result)
 
     run_agent.__name__ = f"run_{name.value}"
     return run_agent
+
+
+def _finished(runtime: Runtime[SupervisorRuntime], result: AgentResult) -> dict[str, Any]:
+    """
+    The node's update, and a copy for the request's collector.
+
+    LangGraph applies the parallel branches' updates only when the whole step is done, so if the whole-request deadline
+    cancels the graph while one agent is still running, the finished agents' results are in no state anyone can read.
+    The collector keeps them (see `orchestration/partial.py`). It is request-scoped context, never graph state, so no
+    checkpoint holds it and it works the same under every durability mode.
+    """
+    dumped = result.model_dump(mode="json")
+    runtime.context.collector.add(dumped)
+    return {"results": [dumped]}
 
 
 def _plan_required(name: AgentName) -> AgentResult:
@@ -315,6 +344,22 @@ def join(state: SupervisorState, runtime: Runtime[SupervisorRuntime]) -> dict[st
 
 
 # --- synthesis ------------------------------------------------------------------------------------
+
+
+def _memory_for_prompt(state: SupervisorState, runtime: Runtime[SupervisorRuntime]) -> Mapping[str, Any]:
+    """
+    The saved memory the answer model may be shown, or nothing. Synthesis and the output gate both call this, so they
+    can never disagree about whether memory was in the prompt.
+
+    Nothing when the feature or its kill switch is off, or when the input is untrusted: a grey-zone message gets plain
+    facts only. (The service does not even read memory in those cases; this is the second check.)
+    """
+    ctx = runtime.context
+    if not ctx.memory or _untrusted(state):
+        return {}
+    if not ctx.settings.AI_MEMORY_READ_ENABLED or not ctx.flags.memory_read_enabled:
+        return {}
+    return ctx.memory
 
 
 def _answer_update(parts: AnswerParts, **extra: Any) -> dict[str, Any]:
@@ -363,6 +408,7 @@ async def synthesize(
         good,
         max_facts_chars=ctx.settings.AI_MAX_FACTS_CHARS,
         threshold_seconds=ctx.settings.AI_STALE_DATA_SECONDS,
+        memory=_memory_for_prompt(state, runtime),
     )
     messages = ctx.prompts.answer_messages(
         question=state["effective_question"],
@@ -443,6 +489,7 @@ def _grounding_gate(state: SupervisorState, runtime: Runtime[SupervisorRuntime])
         usable(_results(state)),
         max_facts_chars=ctx.settings.AI_MAX_FACTS_CHARS,
         threshold_seconds=ctx.settings.AI_STALE_DATA_SECONDS,
+        memory=_memory_for_prompt(state, runtime),  # the same call as synthesis: the gate checks what the model saw
     )
     attempts = state.get("attempts", 1)
     result = check_grounding(state.get("answer") or {}, facts=shown, question=state["effective_question"])
@@ -525,7 +572,15 @@ def _redact_answer(answer: dict[str, str]) -> dict[str, str]:
 
 def finalize(state: SupervisorState, runtime: Runtime[SupervisorRuntime]) -> dict[str, Any]:
     """Guardrails the model cannot override, then remember the question for follow-ups."""
-    settings = runtime.context.settings
+    return finalize_turn(state, runtime.context.settings)
+
+
+def finalize_turn(state: SupervisorState, settings: AISettings) -> dict[str, Any]:
+    """
+    The body of `finalize`, free of the graph runtime so the service can run the same guardrails over a partial answer
+    (`orchestration/partial.py`): freshness stamp, stale caution, citations, offered command, personal-data redaction,
+    warnings and confidence.
+    """
     results = _results(state)
     good = usable(results)
     freshness = merge_freshness(good, threshold_seconds=settings.AI_STALE_DATA_SECONDS)

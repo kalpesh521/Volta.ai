@@ -1,0 +1,72 @@
+# Recording rules behind the "Volta cost, quality and pipelines" dashboard. Names follow level:metric:operations.
+# Every metric used here is defined in backend/app/core/metrics.py or backend/app/workers/ingest_metrics.py; a test fails if one is not.
+groups:
+  - name: volta_llm_cost
+    interval: 1m
+    rules:
+      - record: volta:llm_tokens:rate5m
+        expr: sum by (model, direction) (rate(volta_llm_tokens_total[5m]))
+
+      # USD per hour. Price comes from the gauge the app publishes from AI_LLM_PRICES_USD_PER_MILLION (unverified
+      # configuration, see backend/app/agents_platform/online/pricing.py). A model without a price drops out of this
+      # product on purpose; it shows up in volta:llm_unpriced_tokens:rate1h instead of being counted as free.
+      - record: volta:llm_cost_usd_per_hour
+        expr: >
+          sum by (model) (
+            rate(volta_llm_tokens_total[1h])
+            * on (model, direction) group_left ()
+            max by (model, direction) (volta_llm_price_usd_per_million_tokens)
+          ) * 3600 / 1e6
+
+      - record: volta:llm_unpriced_tokens:rate1h
+        expr: >
+          sum by (model) (rate(volta_llm_tokens_total[1h]))
+          unless on (model)
+          max by (model) (volta_llm_price_usd_per_million_tokens)
+
+      # Cost of one answer the model wrote (hourly cost over the hourly count of model-written answers).
+      - record: volta:llm_cost_usd_per_llm_answer:1h
+        expr: >
+          sum(volta:llm_cost_usd_per_hour)
+          / clamp_min(sum(rate(volta_supervisor_requests_total{path="llm"}[1h])) * 3600, 1)
+
+  - name: volta_assistant
+    interval: 1m
+    rules:
+      - record: volta:assistant_requests:rate5m
+        expr: sum by (route, path) (rate(volta_supervisor_requests_total[5m]))
+
+      - record: volta:assistant_latency_seconds:p50
+        expr: histogram_quantile(0.50, sum by (le, path) (rate(volta_assistant_latency_seconds_bucket[5m])))
+      - record: volta:assistant_latency_seconds:p95
+        expr: histogram_quantile(0.95, sum by (le, path) (rate(volta_assistant_latency_seconds_bucket[5m])))
+
+      - record: volta:grounding_failure_ratio:rate15m
+        expr: >
+          sum(rate(volta_grounding_checks_total{result="ungrounded"}[15m]))
+          / clamp_min(sum(rate(volta_grounding_checks_total{result=~"grounded|ungrounded"}[15m])), 1e-9)
+
+      # Requests answered without the model because a budget (daily or monthly) was spent, over all admitted requests.
+      - record: volta:budget_degraded_ratio:rate15m
+        expr: >
+          sum(rate(volta_budget_events_total{outcome=~"degraded.*"}[15m]))
+          / clamp_min(sum(rate(volta_budget_events_total[15m])), 1e-9)
+
+      # The online judge's mean score (1 to 5) per criterion and arm. The judge is not calibrated against humans yet:
+      # compare arms and watch the trend, do not read the level.
+      - record: volta:judge_score:mean1h
+        expr: >
+          sum by (criterion, arm) (rate(volta_judge_score_sum[1h]))
+          / clamp_min(sum by (criterion, arm) (rate(volta_judge_score_count[1h])), 1e-9)
+
+  - name: volta_pipelines
+    interval: 1m
+    rules:
+      - record: volta:ingest_queue_depth:max
+        expr: max(volta_ingest_queue_depth)
+      - record: volta:ingest_message_age_seconds:p95
+        expr: histogram_quantile(0.95, sum by (le) (rate(volta_ingest_message_age_seconds_bucket[5m])))
+      - record: volta:ambient_failure_ratio:rate1h
+        expr: >
+          sum(rate(volta_ambient_runs_total{outcome=~"error|timeout"}[1h]))
+          / clamp_min(sum(rate(volta_ambient_runs_total[1h])), 1e-9)

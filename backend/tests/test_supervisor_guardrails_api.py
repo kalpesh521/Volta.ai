@@ -198,9 +198,14 @@ async def test_every_answer_reports_the_budget_and_is_charged_for_what_it_used(c
     assert used == 180
     assert first["budget"] == {
         "tier": "free", "daily_limit": 1000, "remaining": 1000 - used,
-        "resets_in_seconds": first["budget"]["resets_in_seconds"], "degraded": False,
+        "resets_in_seconds": first["budget"]["resets_in_seconds"], "degraded": False, "degraded_reason": None,
+        "monthly": {  # the tenant's monthly budget (default 600,000 for free) is charged with the same tokens
+            "limit": 600_000, "remaining": 600_000 - used,
+            "resets_in_seconds": first["budget"]["monthly"]["resets_in_seconds"],
+        },
     }
     assert second["budget"]["remaining"] == 1000 - 2 * used  # the first request was really debited
+    assert second["budget"]["monthly"]["remaining"] == 600_000 - 2 * used
 
 
 async def test_a_spent_budget_degrades_to_a_verified_answer_without_the_model(client, fake_llm):
@@ -350,7 +355,7 @@ async def test_the_platform_status_shows_what_is_on(client, db_session, fake_llm
 
     status = (await client.get(f"{ADMIN}/platform", headers=headers)).json()
 
-    assert set(status["flags"]) == {"ai.llm.enabled", *(f"ai.agent.{a}.enabled" for a in (x.value for x in AgentName))}
+    assert set(status["flags"]) == {"ai.llm.enabled", "ai.memory.read.enabled", *(f"ai.agent.{a}.enabled" for a in (x.value for x in AgentName))}
     assert status["prompts"]["answer"]["active"] == prompts.PROMPT_VERSION
     assert prompts.PROMPT_VERSION_V5 in status["prompts"]["answer"]["registered"]
     assert {m["role"] for m in status["models"]} == {r.value for r in LLMRole}

@@ -83,6 +83,7 @@ class OutboxPublisher:
                             "command": command.command,
                             "duration_minutes": command.duration_minutes,
                             "power_kw": command.power_kw,
+                            "level_percent": command.level_percent,
                         }
                     ),
                 )

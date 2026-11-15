@@ -21,6 +21,11 @@ are optional. `guard` (allow | review | block) asserts the input guard's final d
 (injection | clean | unavailable) turns the grey-zone classifier on and sets what the stub guard model answers.
 `offer` is the device command expected to be offered beside an answered question (message = question + command); it
 must come back in `offered_command` and in the answer, and Device Action must not run.
+`tier` (free | plus) is the asker's plan: a free user meets the deployment's Plus-only agents (`AI_PLUS_ONLY_AGENTS`, default
+the optimizer) as a fixed "needs Plus" answer, the agent is listed as having run but is refused, and no answer call is
+made when every planned agent is refused. `disabled` lists agents switched off by their kill switch for that turn; the
+agent is listed as having run with status `disabled`, and a turn whose every agent is disabled gets the fixed "switched
+off" answer with no answer call.
 """
 from __future__ import annotations
 
@@ -30,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.agents_platform.contracts import AgentName
+from app.agents_platform.orchestration.command_intents import CommandIntent
 from app.agents_platform.orchestration.planning_intents import PlanningIntent
 from app.modules.assistant.domain.intents import Intent
 from app.modules.assistant.evals.cases import EvalDatasetError
@@ -39,8 +45,12 @@ ROUTES = frozenset({"single", "multi", "exclusive", "refusal"})
 METHODS = frozenset({"rules", "memory", "llm", "default"})
 GUARD_DECISIONS = frozenset({"allow", "review", "block"})
 CLASSIFIER_OUTCOMES = frozenset({"injection", "clean", "unavailable"})
+TIERS = frozenset({"free", "plus"})
 _TURN_KEYS = frozenset(
-    {"question", "agents", "route", "intents", "method", "router_intent", "llm", "guard", "classifier", "offer"}
+    {
+        "question", "agents", "route", "intents", "method", "router_intent", "llm", "guard", "classifier", "offer",
+        "tier", "disabled",
+    }
 )
 _REQUIRED_TURN_KEYS = frozenset({"question", "agents", "route"})
 
@@ -59,6 +69,8 @@ class TurnExpectation:
     guard: str | None = None  # the input guard's final decision: allow | review | block
     classifier: str | None = None  # what the grey-zone classifier answers: injection | clean | unavailable
     offer: str | None = None  # the device command offered beside an answered question ("explain and do")
+    tier: str | None = None  # the asker's plan: free | plus (default: no plan rules applied)
+    disabled: frozenset[str] = frozenset()  # agents whose kill switch is on for this turn
 
 
 @dataclass(frozen=True)
@@ -138,7 +150,7 @@ def _build_turn(turn: object, where: str) -> TurnExpectation:
         raise EvalDatasetError(f"{where}: 'multi' means more than one agent, and only that")
 
     intents = turn.get("intents")
-    valid_intents = {i.value for i in Intent} | {i.value for i in PlanningIntent}
+    valid_intents = {i.value for i in Intent} | {i.value for i in PlanningIntent} | {i.value for i in CommandIntent}
     if intents is not None and (not isinstance(intents, list) or not set(intents) <= valid_intents):
         raise EvalDatasetError(f"{where}: 'intents' must be a list of known intents")
     method = turn.get("method")
@@ -161,6 +173,13 @@ def _build_turn(turn: object, where: str) -> TurnExpectation:
     if classifier is not None and classifier not in CLASSIFIER_OUTCOMES:
         raise EvalDatasetError(f"{where}: 'classifier' must be one of {sorted(CLASSIFIER_OUTCOMES)}")
 
+    tier = turn.get("tier")
+    if tier is not None and tier not in TIERS:
+        raise EvalDatasetError(f"{where}: 'tier' must be one of {sorted(TIERS)}")
+    disabled = turn.get("disabled", [])
+    if not isinstance(disabled, list) or not set(disabled) <= valid_agents or len(set(disabled)) != len(disabled):
+        raise EvalDatasetError(f"{where}: 'disabled' must be distinct agent names from {sorted(valid_agents)}")
+
     offer = turn.get("offer")
     if offer is not None and (not isinstance(offer, str) or not offer.strip()):
         raise EvalDatasetError(f"{where}: 'offer' must be the offered command text")
@@ -180,4 +199,6 @@ def _build_turn(turn: object, where: str) -> TurnExpectation:
         guard=guard,
         classifier=classifier,
         offer=offer,
+        tier=tier,
+        disabled=frozenset(disabled),
     )

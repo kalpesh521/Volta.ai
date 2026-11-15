@@ -34,6 +34,10 @@ AGENT_TOOLS: Mapping[AgentName, frozenset[ToolName]] = {
     AgentName.FORECAST: frozenset(),
     AgentName.OPTIMIZER: frozenset(),
     AgentName.BILL_TARIFF: frozenset(),
+    # Command agents use no LLM-facing tools: Memory talks to its own store, the Automation Rule agent reads through the
+    # data port below and writes through the automation service.
+    AgentName.MEMORY: frozenset(),
+    AgentName.AUTOMATION_RULE: frozenset(),
 }
 
 
@@ -50,6 +54,8 @@ AGENT_DATA: Mapping[AgentName, frozenset[DataScope]] = {
     AgentName.FORECAST: frozenset({DataScope.LIVE, DataScope.HISTORY, DataScope.PROFILE}),
     AgentName.OPTIMIZER: frozenset({DataScope.LIVE, DataScope.HISTORY, DataScope.PROFILE}),
     AgentName.BILL_TARIFF: frozenset({DataScope.HISTORY, DataScope.PROFILE}),
+    # Validating a rule needs the home's devices and battery (profile) and its timezone (live); the dry run replays history.
+    AgentName.AUTOMATION_RULE: frozenset({DataScope.LIVE, DataScope.HISTORY, DataScope.PROFILE}),
 }
 
 

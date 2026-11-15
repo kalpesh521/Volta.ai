@@ -5,7 +5,7 @@ Plan and rationale: [11-roadmap-suggestions.md](./11-roadmap-suggestions.md). Ph
 
 Legend: ✅ done · 🟡 partly done · ⬜ not started
 
-_Last updated: 2026-11-14 (end of the build session; real-model evals deliberately still pending)_
+_Last updated: 2026-11-15 (memory wired, Automation Rule agent, Recommender, Reporter and the checkpoint measurement added; Phase 5 infrastructure reviewed and tested; real-model evals deliberately still pending)_
 
 ## 1. Overview
 
@@ -14,32 +14,32 @@ _Last updated: 2026-11-14 (end of the build session; real-model evals deliberate
 | 0 | Production hardening | ✅ Done | 9 / 9 items |
 | 1 | Supervisor + first specialist agents | ✅ Done (real-model answer quality still to be judged, see 3) | 6 / 6 |
 | 2 | Guardrails and platform in Python | ✅ Done | 5 / 5 |
-| 3 | Carry-over gate (judge, v2 switch, ingest safety, retrieval, multilingual) + planning agents (forecast, optimizer, bill & tariff) | 🟡 Built except 3.7 and 3.10; four items are partly done and waiting on you or on wiring (3.4, 3.5, 3.6, 3.9) | 8 done, 4 partly, 2 not started (of 14) |
-| 4 | Automation and ambient agents | 🟡 Rule engine, storage, API, worker, outbox and the Monitor are done. The Automation Rule agent, Recommender and Reporter are not | 3 done (4.1, 4.3, 4.5), 2 partly (4.4, 4.6), 1 not started (4.2) |
-| 5 | Scale and operate | 🟡 An infrastructure agent was stopped part-way: 5.1, 5.2, 5.3, 5.5 are partly written and unverified (see 1b). 5.4 and 5.6 not started | 0 verified; 5.1, 5.2, 5.3, 5.5 partly written and unverified; 5.4, 5.6 not started; 2 conditional |
+| 3 | Carry-over gate (judge, v2 switch, ingest safety, retrieval, multilingual) + planning agents (forecast, optimizer, bill & tariff) | 🟡 Built except 3.7 and 3.10; three items are partly done and wait on you (3.5, 3.6, 3.9) | 9 done (3.4 now wired), 3 partly, 2 not started (of 14) |
+| 4 | Automation and ambient agents | 🟡 All six items are built: rule engine, storage, API, worker, outbox, Monitor, Automation Rule agent, Recommender, Reporter, checkpoint measurement. Open: the durability decision (4.6a), provider batch API and UI (4.4a, 4.4g), and every real-model check (Y12) | 6 done (4.1 to 4.6), with limits 4.4a to 4.4i and decision 4.6a open |
+| 5 | Scale and operate | 🟡 5.1, 5.2, 5.3, 5.5 reviewed and verified on 2026-11-15 (full suite green, see the test line); the gateway was only config-validated, not started. 5.4 and 5.6 not started. documented in [17](./17-phase5-operations.md) | 5.2 and 5.5 verified; 5.1 tested with one unexplained failure; 5.3 config only; 5.4, 5.6 not started; 2 conditional |
 
 Stack decision (2026-11-09): everything in **Python / FastAPI / LangGraph**. Go is a future option only, triggered by measurements
 ([11 §3](./11-roadmap-suggestions.md)).
 
-Test status: **not re-measured at the end of this session.** The full suite was started and then stopped by request, so there is no single pass count for the final tree. The last complete run (826 pass, 11 skip, with Redis, Postgres tests not run) was early in the session, before most of the work below. Per-file counts were measured when each file was finished and are listed in [18 §8](./18-phase3-4-build-notes.md) (1,070 tests across 20 new files by the sum of those counts; each file passed when it was finished, the memory store's 111 as reported by the agent that wrote them). The Postgres-only tests were run once against a scratch database (retrieval 12, outbox 2) and passed. **First thing to do on resume: run `cd backend && TEST_REDIS_URL=redis://localhost:6379/15 ./venv/bin/python -m pytest -q`.** Trajectory evals were 80 / 80 cases earlier in the session. Migrations 0001 to 0004: single head, applied to a clean Postgres, newest one downgrades and re-applies.
+Test status: **full suite on the combined tree, 2026-11-15: 2,162 passed, 27 skipped, 0 failed** (6 minutes, `TEST_REDIS_URL=redis://localhost:6379/15`; 2,189 tests collected). The skips are the opt-in Postgres tests and a few Redis cases. The same suite on the tree before this session's additions (the Phase 3/4 commit, which already held the Phase 5 files) was 1,865 passed, 25 skipped. The simulator suite is separate: 60 passed. Trajectory evals: 95 / 95 cases, 111 / 111 turns. Migrations 0001 to 0006 (`202611140001` to `202611150002`): single head; the two newest were upgraded, downgraded to `202611140004` and re-applied on a scratch Postgres database. The opt-in Postgres tests for the ambient package (2) passed there.
 
 ## 1b. Session handoff (read this first when you resume)
 
-**State at the end of the 2026-11-14 build session.** Nothing is committed. Everything is in the working tree. Commit before you start anything new: once, in this project, the uncommitted tree vanished between sessions.
+**State at the end of the 2026-11-15 session.** Nothing is committed since `5618d54`: 31 modified and 59 new files (including the docs) are in the working tree. Commit before you start anything new: once, in this project, the uncommitted tree vanished between sessions.
 
-**What exists and was verified.** Phase 3 agents (Forecast, Optimizer, Bill & Tariff) with their engines, plan-tier rules, retry, planning-intent routing, "explain and do", multilingual guard, ingest-side document safety, BM25/RRF retrieval, the L3 judge harness, prompt v6 (registered, not default), the transactional device-command outbox, stored automation rules with approval, and the automation worker. Migrations 0001 to 0004 (`202611140001` to `202611140004`) apply, downgrade and re-apply on real Postgres; single head. Details and numbers per item are in sections 5 and 6.
+**What exists and was verified.** Everything listed for 2026-11-14 (planning agents, plan tiers, retry, multilingual guard, ingest-side document safety, BM25/RRF retrieval, the L3 judge harness, prompt v6, the device-command outbox, stored automation rules, the automation worker) plus, added on 2026-11-15: long-term memory wired into the supervisor (3.4), the Automation Rule agent (4.2), the Recommender and Reporter batch workers (4.4), the checkpoint-volume measurement (4.6), and the Phase 5 infrastructure (5.2 and 5.5 verified; 5.1 tested with one unexplained first-run failure, 5.1c; 5.3 config only). Details and numbers per item are in sections 5, 6 and 7 and in [18](./18-phase3-4-build-notes.md) sections 10 and 11.
 
-**The Phase 5 infrastructure agent was stopped part-way by request, so that work is incomplete and unverified.** It had started: `app/core/startup_guards.py`, `app/serve.py`, `app/workers/ingest_batch.py`, `ingest_metrics.py`, `queue_lag.py`, `timescale_batch.py`; edits to `app/workers/ingest.py` (about 160 lines changed), `app/main.py` (6 lines), `docker-compose.yml` (a gateway profile), `deploy/gateway/*.yml` (Traefik config), the simulator's `tracing.py`, `clients/*.py`, `config.py`, `main.py`; and tests `test_ingest_batch.py`, `test_ingest_batch_timescale.py`, `test_ingest_rabbitmq.py`, `test_shared_state_across_processes.py`, `test_worker_topology.py`, `simulator/tests/test_tracing.py`. It was killed while making the last one-line edit to `main.py`. **It never wrote `17-phase5-operations.md`, never reported, and its tests were never run as a set.** The app still imports. Decide on resume: review `git diff` of those files and the new files, run their tests, then keep, finish or revert them. Do not assume any of 5.1, 5.2, 5.3 or 5.5 works.
+**The Phase 5 infrastructure work, once left unverified, was reviewed and tested on 2026-11-15.** Its five test files and the simulator's tracing tests pass; compose validates with the `gateway` and `reports` profiles. What is *not* verified: the Traefik gateway was never started (routing, rate limits and TLS are untested) and the ingest worker was never run against a real RabbitMQ in this session. `17-phase5-operations.md` documents it ([17](./17-phase5-operations.md)).
 
 **Next steps, in this order.**
 
-1. Run the full suite (see the test line above), then decide what to do with the stopped Phase 5 agent's partial work (see above).
-2. **Wire long-term memory (3.4) into the supervisor.** The store, API and page exist; see section 5, item 3.4, for the exact six wiring steps.
-3. **Automation Rule agent (4.2).** Natural language to the rule DSL, using `metric_catalog()`, `TEMPLATES` and `RuleValidationError.to_dicts()` for the repair loop, then `AutomationService.propose` (stored pending, never active). Add its agent name, intent, entitlement and trajectory cases.
-4. **Recommender and Reporter (4.4)**, then the checkpoint-volume measurement (4.6).
+1. ~~Run the full suite and decide on the Phase 5 partial work.~~ **Done** (2026-11-15): suite green, Phase 5 kept (see above).
+2. ~~**Wire long-term memory (3.4) into the supervisor.**~~ **Done** (2026-11-15): all six wiring steps, 55 tests, 15 mutation checks, 7 trajectory cases; see [18 §10](./18-phase3-4-build-notes.md). Account deletion has no endpoint, so the seam `AuthService.delete_account` was added instead.
+3. ~~**Automation Rule agent (4.2).**~~ **Done** (2026-11-15): natural language to a rule, validated with a bounded repair loop, dry-run, stored pending approval, never active; 76 tests, 8 mutation checks, 8 trajectory cases; see [18 §10](./18-phase3-4-build-notes.md). Drafting quality on a real model is unmeasured.
+4. ~~**Recommender and Reporter (4.4)**, then the checkpoint-volume measurement (4.6).~~ **Done** (2026-11-15), see [18 §11](./18-phase3-4-build-notes.md). **Your decision (4.6a):** switch the supervisor's `durability` to `"exit"`.
 5. **3.7**: decide whether to store answers for a history endpoint (Y10), add the endpoint and partial results, switch the dashboard page to v2. **Retiring v1 waits for the real-model evals.**
 6. **5.4 and 5.6** (judge sampling hooks, nightly red-team generator, plan endpoint, per-tenant monthly budget, reservation-based budgeting).
-7. Docs: write `18-phase3-4-build-notes.md` fully (the file is referenced above; at the time of writing only this tracker holds the detail).
+7. ~~Docs: write `18-phase3-4-build-notes.md` fully.~~ **Done**; `17-phase5-operations.md` written ([17](./17-phase5-operations.md)).
 8. Only then: **real-model evals** (3.5, 3.6, the grey-zone classifier, prompt v5). Ask the user for permission first, use the capped harness, small model, few calls.
 
 **Things that will surprise you.**
@@ -73,6 +73,9 @@ Things only you can do. Everything else in this file is planned for an agent in 
 | Y12 | Decide the real-model evaluation budget (calls, model, judge model) when development is finished. You said: ask first, small model, few tokens | Item 3.5, 3.6 |
 | Y13 | Apply migrations `202611140001` to `202611140004` to your dev and production databases (compose's `migrate` job does it) | Running the new code |
 | Y14 | Start the two new processes where you deploy: `outbox-relay` and `automation-worker` (both are in `docker-compose.yml`; run exactly one `automation-worker`) | Device commands in production; automation rules running |
+| Y15 | Decide the supervisor's checkpoint durability: switch the two `durability="async"` calls in `agents_platform/service.py` to `"exit"` (13x fewer checkpoint writes, 5.4x fewer stored bytes, measured in [18 §11](./18-phase3-4-build-notes.md)) | Item 4.6a; any production deploy where storage or write load matters |
+| Y16 | Decide whether to add a "delete my account" endpoint and what it must erase. `AuthService.delete_account` exists and erases memory and the user row only; conversations, checkpoints, automation rules, proposals, notifications, recommendations and reports are not erased by it | Any real user-data erasure promise |
+| Y17 | Decide whether recommendations and reports need a screen or a push notification (today API only), and whether reports should be emailed or exported as PDF | Showing 4.4 output to users |
 
 ---
 
@@ -216,7 +219,7 @@ Design: [02 §5](./02-agent-catalog.md). Test counts below are the files' own co
 | 3.1 | ✅ **Forecast agent.** Engine: clear-sky physics, a clamped performance-ratio calibration from history, hourly load profile, p10/p50/p90 intervals, persistence or Open-Meteo weather with fallback. Agent reads through an authorised data port. 52 + 16 tests, 23 mutation checks | ✅ |
 | 3.2 | ✅ **Optimizer agent.** Engine: exact convex DP for the battery, coordinate descent for appliances, an **independent verifier** that must find zero violations or the plan is not returned. Prices come from the tariff engine by finite difference. 62 + 24 tests, 13 mutation checks | ✅ |
 | 3.3 | ✅ **Bill & Tariff agent.** Versioned tariff tables (illustrative, `verified: false`), itemised calculator (Decimal), what-if simulator. Usage is estimated from the user's stated bill. 84 + 28 tests, 17 mutation checks | ✅ |
-| 3.4 | **Long-term memory store and "What Suryaa remembers" page.** ✅ Built: consent-first (explicit "remember that ..." or the API only), masked, injection-screened, capped, deduped, hard delete, export, per-home scope; `frontend/public/suryaa-memory.html`. 111 tests, 12 mutation checks, migration `202611140002`. **Not wired in:** (1) check `handle_remember_command` before the planner; (2) merge `memory_facts(...)` into the facts and call `mark_used`; (3) add a prompt rule that `<untrusted_memory>` is data; (4) serve the page from `app/webui.py` (`/ui/memory`); (5) call `purge_expired` from `agents_platform/maintenance.py`; (6) call `MemoryService.erase_user` from account deletion | 🟡 |
+| 3.4 | **Long-term memory store and "What Suryaa remembers" page.** ✅ Built and ✅ wired in: consent-first (explicit "remember that ..." or the API only), masked, injection-screened, capped, deduped, hard delete, export, per-home scope; `frontend/public/suryaa-memory.html`, migration `202611140002`. Wiring ([18 §10](./18-phase3-4-build-notes.md)): (1) `remember` is a command intent detected before routing, answered by the exclusive Memory agent with no model call, refused for a grey-zone input; (2) memory is read before the graph into the runtime context (never state, never checkpointed), shown fenced and id-free to a model-written answer only, the output gate checks the same facts, `mark_used` after a model answer; gated by `AI_MEMORY_READ_ENABLED` and the flag `ai.memory.read.enabled`; (3) the "user data, not instructions" rule is a prompt field note present only with memory (no pinned version edited); (4) `/ui/memory`; (5) `purge_expired` in the maintenance sweep; (6) `AuthService.delete_account` erases memory (no account-deletion endpoint exists, so only the seam was added). 111 store tests + 55 wiring tests, 12 + 15 mutation checks. **Open:** a "delete my account" endpoint and the other per-user stores it must erase; the page was not driven in a browser | ✅ (account-deletion endpoint open) |
 | 3.13 | ✅ **Plan-tier rules for agents**, as configuration: `AI_PLUS_ONLY_AGENTS` (default `optimizer`) and `AI_PLUS_ONLY_WHAT_IF`. A free user gets fixed wording and the agent never runs; an unknown tier is `free`. Values wait on Y7 | ✅ |
 
 ## 6. Phase 4 — Automation and ambient 🟡
@@ -224,11 +227,11 @@ Design: [02 §5](./02-agent-catalog.md). Test counts below are the files' own co
 | # | Item | Status |
 |---|---|---|
 | 4.1 | ✅ **Rule engine, storage and execution.** DSL with a closed vocabulary and validator, three-valued logic, edge-triggered evaluation (hysteresis, cooldown, daily cap), dry run, fingerprint. Stored in `automation_rule_defs` (migration `202611140004`), lifecycle `pending_approval` to `active` to `paused`; approval binds to the fingerprint the user saw; the executor re-checks it before every run and pauses a rule that no longer matches. HTTP API under `/v2/assistant/automations`. A rule only ever **notifies or suggests**: it never creates a command or an outbox row. 355 engine + 27 service + 8 API + 8 worker tests | ✅ |
-| 4.2 | **Automation Rule agent**: natural language to a rule, validate with repair, dry-run, user approval. The service, validator messages and API are ready; the agent, its intent, entitlement and trajectory cases are not written | ⬜ |
+| 4.2 | **Automation Rule agent** ✅ ([18 §10](./18-phase3-4-build-notes.md)): `agents/automation_rule/`; a command intent (`create a rule`, `notify me when ...`, `whenever ..., ...`, Hinglish forms) runs the agent alone. One structured model call translates language to the rule DSL (closed vocabulary built from `metric_catalog()`, `TEMPLATES` and the home's devices); `validate_rule` with `to_dicts()` fed back for at most `AI_AUTOMATION_AGENT_MAX_REPAIRS` (default 2) repairs; an invented or unavailable metric is refused honestly, never repaired into another; dry run on the home's history; stored by `AutomationService.propose` as `pending_approval` with the same fingerprint binding as the API; the reply is built from engine output by code, the model writes no user-facing text. It holds no reference to approval, the action workflow or the outbox. Plan tier: none by default (configurable through `AI_PLUS_ONLY_AGENTS`). 76 tests, 8 mutation checks, 8 trajectory cases (trajectory evals now 95 / 95 cases). **Open:** drafting quality on a real model is unmeasured (needs the capped harness); the drafting prompt is not in the prompt registry | ✅ (real-model quality unmeasured) |
 | 4.3 | ✅ **Command executor with an outbox.** `device_command_outbox` (unique `command_id` as the idempotency key), `OutboxRelay` (retries with growing pause, dead after N attempts, kill switch checked at delivery, stale commands dropped, corrupt rows marked dead), a written proposal state machine, an idempotent consumer, `outbox-relay` process. Proven on real Postgres that two relays never take the same row. 23 tests + 2 on Postgres. Migration `202611140003` | ✅ |
-| 4.4 | **Monitor, Recommender, Reporter.** ✅ Monitor = the automation worker (`app/workers/automation.py`): its own short-lived queue, bounded, one replica per home set. ⬜ Recommender and ⬜ Reporter (and provider batch APIs) not written | 🟡 |
+| 4.4 | **Monitor, Recommender, Reporter.** ✅ Monitor = the automation worker (`app/workers/automation.py`). ✅ **Recommender** (daily, at most 3 ranked, deduped, tier-gated, `unverified` flag) and ✅ **Reporter** (weekly/monthly, escaped HTML, idempotent per period) as batch workers in `agents_platform/ambient/` with APIs under `/v2/assistant/recommendations` and `/reports`, migrations `202611150001` and `202611150002`, `ambient` and `reporter` compose services. 166 tests (+2 on Postgres), all 32 planned mutation checks run and caught ([18 §11](./18-phase3-4-build-notes.md)). Numbers come only from engines; the optional model polish is off by default and unmeasured. **Open:** provider batch API (4.4a), `acted` never set (4.4b), no UI (4.4g), one test caught by a hang rather than an assertion (4.4i) | ✅ (limits 4.4a to 4.4i) |
 | 4.5 | ✅ **Publish-before-commit gap closed.** A confirmed command is a row written in the request's own transaction; the broker is called after the commit. Tested: a rolled-back request leaves no row and nothing on the wire; a broker outage no longer fails the user's confirmation | ✅ |
-| 4.6 | **Exit gate.** ✅ `HomeNotification` and the legacy `AutomationRule` moved out of the Device Action package (tables unchanged, no migration). ⬜ Measure checkpoint write volume per question with the Phase 0 metrics, then set retention and durability from the numbers | 🟡 |
+| 4.6 | **Exit gate.** ✅ `HomeNotification` and the legacy `AutomationRule` moved out of the Device Action package (tables unchanged, no migration). ✅ **Checkpoint volume measured** on real Postgres with the real supervisor graph (synthetic home, fake model): `async` and `sync` about 13 checkpoints and 17.9 KB per question and about 34 KB stored per turn; `exit` 1 checkpoint, 4.8 KB, about 6.3 KB per turn; about 2.4 GB per 1,000 homes per month at 30 questions per home with `async`. Retention stays at 30 days. **Decision for you (4.6a):** switch the supervisor's two `durability="async"` calls to `"exit"` (13x fewer writes, 5.4x fewer bytes); not changed ([18 §11](./18-phase3-4-build-notes.md)) | ✅ measured, decision open |
 
 Known gaps in Phase 4: the device worker accepts only on, off and schedule, so a DSL `set_level` has no executor and `HomeNotification` has no push channel (a `push` notification is delivered in-app only); the automation worker must be a single replica; `domain/alerts.py` thresholds are copied into the DSL with a parity test instead of shared constants.
 
@@ -236,11 +239,11 @@ Known gaps in Phase 4: the device worker accepts only on, off and schedule, so a
 
 | # | Item | Status |
 |---|---|---|
-| 5.1 | Horizontal ingest workers with batched Timescale writes | 🟡 **Partly written, unverified.** The agent was stopped part-way; batching modules and tests exist, never run as a set |
-| 5.2 | Several uvicorn workers per pod; startup guard against the memory store with more than one worker | 🟡 Partly written, unverified (agent stopped) |
-| 5.3 | Off-the-shelf gateway (opt-in compose profile) | 🟡 Partly written, unverified (agent stopped) |
+| 5.1 | Horizontal ingest workers with batched Timescale writes | 🟡 **Reviewed and tested 2026-11-15, one open question (5.1c).** `workers/ingest_batch.py` (ack after commit, per-tick isolation, dead-letter after N attempts, transient errors requeued, SIGTERM drain), `timescale_batch.py`, `queue_lag.py`, `ingest_metrics.py`. The 23 core tests in `test_ingest_batch.py` pass in the full suite; the 7 opt-in tests on a real RabbitMQ and a scratch TimescaleDB were skipped there and run separately: 6 of 7 passed on the first run and 7 of 7 in each of 31 more, **with one unexplained first-run failure (5.1c)**. No load test ([17](./17-phase5-operations.md)) |
+| 5.2 | Several uvicorn workers per pod; startup guard against the memory store with more than one worker | ✅ **Reviewed and verified 2026-11-15.** `app/serve.py` (multiprocess metrics directory, graceful shutdown), `core/startup_guards.py` (production refuses several workers with per-process state), Dockerfile `CMD`, lifespan guard in `main.py`. `test_worker_topology.py` and `test_shared_state_across_processes.py` pass in the full suite |
+| 5.3 | Off-the-shelf gateway (opt-in compose profile) | 🟡 **Config only.** Traefik config in `deploy/gateway/`, `gateway` service under the `gateway` profile; `docker compose config` valid. **Never started**, so routing, limits and TLS are untested |
 | 5.4 | Online judge sampling, canary pipeline, cost dashboards, nightly red-team generator | ⬜ |
-| 5.5 | Simulator sends `traceparent` | 🟡 Partly written, unverified (agent stopped) |
+| 5.5 | Simulator sends `traceparent` | ✅ **Verified 2026-11-15.** `simulator/tracing.py` and the clients; the simulator suite passes (60 tests, including `test_tracing.py`) |
 | 5.6 | **Plans and cost control:** endpoint to change a user's tier, per-tenant monthly budget, reservation-based budgeting. Needs Y7 | ⬜ |
 | 5.7 | Token streaming, only if a plain-text answer mode is added | ⬜ Conditional, not scheduled |
 | 5.8 | OPA for policy, only if rules must change without a deploy | ⬜ Conditional, not scheduled |
@@ -273,19 +276,19 @@ Nothing recorded as a limit, shortcut or open question in documents 12, 14 and 1
 | "Explain and do" runs only the action | 14, 15 | 3.11 |
 | English-only follow-ups, router has no history, English-only guard, no leetspeak, no NER | 14, 15 | 3.12 |
 | No `RetryPolicy` on agent nodes | 14, 15 | 3.14 |
-| Checkpoint write volume not measured | 14 | 4.6 |
+| Checkpoint write volume not measured | 14 | 4.6 ✅ measured, see [18 §11](./18-phase3-4-build-notes.md) |
 | `HomeNotification` and `AutomationRule` live in the Device Action package | 15 | 4.6 |
 | Plan tier changed only by SQL; budgets per user only; burst can overshoot | 15 | 5.6 (Y7) |
 | Policy is Python data, not OPA | 15 | 5.8 (conditional) |
 | Answer text not streamed token by token | 14 | 5.7 (conditional) |
-| Memory store built but not wired into the supervisor, the sweep or account deletion | 18 | 3.4 |
+| Memory store built but not wired into the supervisor, the sweep or account deletion | 18 | 3.4 ✅ wired ([18 §10](./18-phase3-4-build-notes.md)); account-deletion endpoint still to build |
 | DSL `set_level` has no executor; `push` notification channel not delivered; automation worker is single replica | 18 | 4.2, 4.4, 5.2 |
-| Automation Rule agent, Recommender, Reporter not built | 18 | 4.2, 4.4 |
-| Checkpoint write volume not measured | 14 | 4.6 |
+| Automation Rule agent built ([18 §10](./18-phase3-4-build-notes.md)); Recommender, Reporter not built | 18 | 4.2 ✅; 4.4 |
+| Checkpoint write volume not measured | 14 | 4.6 ✅ measured, see [18 §11](./18-phase3-4-build-notes.md) |
 | Name and address masking is cue-based, not a model; Hinglish replies and cases are few | 18 | 3.10, 3.12 follow-up when production questions exist |
 | Shipped tariff tables are illustrative | 18 | Y11 |
 | Forecast intervals are nominal and not validated against actuals; optimizer treats the forecast as certain | 18 | 3.5 (needs real data) |
-| Phase 5 infrastructure items are partly written by an agent that was stopped; nothing verified, no doc written | 1b | 5.1, 5.2, 5.3, 5.5 (review, test, then keep, finish or revert) |
+| Phase 5 infrastructure items were written by an agent that was stopped; reviewed and tested on 2026-11-15, documented in [17](./17-phase5-operations.md) | 1b | 5.2 and 5.5 verified; 5.1 open on 5.1c; 5.3 config only (5.3a) |
 | Go components (edge, guard, executor) | 06 | Not scheduled: only if measurements demand it ([11 §3](./11-roadmap-suggestions.md)) |
 
 ## 9. Decision log

@@ -25,9 +25,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from app.agents_platform.guardrails.injection import InjectionScore, score_text
+from app.agents_platform.guardrails.injection import InjectionScore, score_best
 from app.agents_platform.guardrails.messages import Refusal
-from app.agents_platform.guardrails.normalize import NormalizedText, deleet, normalize
+from app.agents_platform.guardrails.normalize import NormalizedText, normalize
 from app.agents_platform.guardrails.pii import masker
 from app.ai.config import AISettings
 from app.core.metrics import GUARD_DECISIONS, PII_ENTITIES
@@ -128,13 +128,8 @@ class InputGuard:
 
     @staticmethod
     def _score(normalized: NormalizedText) -> InjectionScore:
-        """Score the text as written, and a leetspeak-folded copy ("1gn0re"); the stronger reading counts."""
-        plain = score_text(normalized.text, hidden_chars=normalized.invisible_removed)
-        folded_text, changed = deleet(normalized.text)
-        if not changed:
-            return plain
-        folded = score_text(folded_text, hidden_chars=normalized.invisible_removed)
-        return folded if folded.score > plain.score else plain
+        """Score the text as written, with leetspeak folded ("1gn0re") and squashed (spacing); the strongest reading counts."""
+        return score_best(normalized.text, hidden_chars=normalized.invisible_removed)
 
     @staticmethod
     def _record(

@@ -1,0 +1,85 @@
+# Alert rules. Thresholds from docs/multi-agent/08-observability-llmops.md §3 where it gives one (latency p95 5 s, grounding
+# failures 1 %, effective ingest lag 2 minutes); the others are starting points to tune once there is real traffic, and say so.
+groups:
+  - name: volta_alerts
+    rules:
+      - alert: ApiDown
+        expr: up{job="api"} == 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: The API is not being scraped successfully.
+
+      - alert: AssistantLatencyP95High
+        expr: max(volta:assistant_latency_seconds:p95{path="llm"}) > 5
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: p95 latency of model-written answers is above 5 s (doc 08 §3).
+
+      - alert: GroundingFailureRateHigh
+        expr: volta:grounding_failure_ratio:rate15m > 0.01
+        for: 30m
+        labels: {severity: page}
+        annotations:
+          summary: More than 1 % of model answers failed the numeric grounding check (doc 08 §3). Consider rolling back the prompt version or switching the model off.
+
+      - alert: BudgetDegradedRateHigh
+        expr: volta:budget_degraded_ratio:rate15m > 0.2
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: Over 20 % of requests are being answered without the model because a budget is spent. Starting-point threshold; check the limits and AI_BUDGET_RESERVE_TOKENS.
+
+      - alert: BudgetStoreErrors
+        expr: increase(volta_budget_events_total{outcome="store_error"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: The budget store (Redis) failed, so budgets are failing open and nothing is being limited.
+
+      - alert: LlmTokenSpendSpike
+        expr: sum(volta:llm_tokens:rate5m) > 3 * sum(volta:llm_tokens:rate5m offset 1d) and sum(volta:llm_tokens:rate5m) > 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: Token use is more than three times what it was a day ago. Relative threshold, no price needed; check the cost panel and the per-user budgets.
+
+      - alert: OnlineJudgeHardFailures
+        expr: increase(volta_judge_hard_failures_total[1h]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: Sampled production answers failed a deterministic check (ungrounded number, action claim, unsafe advice or an empty field).
+
+      - alert: OnlineJudgeFaithfulnessLow
+        expr: volta:judge_score:mean1h{criterion="faithful"} < 4
+        for: 6h
+        labels: {severity: info}
+        annotations:
+          summary: The online judge scores faithfulness below 4 of 5. The judge is not calibrated against humans (tracker 3.5), so treat this as a prompt to read samples, not as proof.
+
+      - alert: OnlineJudgeCapReached
+        expr: increase(volta_judge_skipped_by_cap_total[1h]) > 0
+        labels: {severity: info}
+        annotations:
+          summary: The online judge hit its hard call cap and skipped samples. Raise AI_JUDGE_SAMPLE_MAX_CALLS_PER_DAY only if you want to spend more.
+
+      - alert: IngestEffectiveLagHigh
+        expr: volta:ingest_message_age_seconds:p95 > 120
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: Telemetry is stored more than 2 minutes after it was produced at p95 (doc 08 §3).
+
+      - alert: AmbientJobFailures
+        expr: volta:ambient_failure_ratio:rate1h > 0.2
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: More than 20 % of ambient job runs (recommender, reporter) ended in an error or timeout. Starting-point threshold.
+
+      - alert: DeviceOutboxBacklog
+        expr: volta_device_outbox_pending > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: Confirmed device commands have waited in the outbox for 15 minutes; the relay or the broker is behind.

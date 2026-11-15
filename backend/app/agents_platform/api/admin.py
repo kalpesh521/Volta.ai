@@ -4,22 +4,30 @@ Operator endpoints for the agent platform. Suryaa admins only.
   GET    /v2/assistant/admin/platform        what is on: flags, prompt versions, models, guard and budget settings
   PUT    /v2/assistant/admin/flags/{flag}    switch a flag on or off for every API pod (a kill switch), no deploy
   DELETE /v2/assistant/admin/flags/{flag}    remove the override and fall back to the environment baseline
+  GET    /v2/assistant/admin/users/{id}/tier   a user's plan tier, limits and usage today and this month
+  PUT    /v2/assistant/admin/users/{id}/tier   move a user to another plan tier, effective on their next request
 
 Flag names are a closed set (see `registry/flags.py`); an unknown name is a 400, so a typo cannot silently fail
-to switch anything off. Every change is logged with the admin's id.
+to switch anything off. Likewise an unknown tier is a 400: the tier column is free text, and a typo must never
+silently demote (or promote) a customer. Every change is logged with the admin's id and counted.
 """
 import logging
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.api.deps import get_platform
+from app.agents_platform.budgets.tiers import Tier, daily_token_limit, monthly_token_limit
 from app.agents_platform.platform import Platform
 from app.agents_platform.registry.models import describe_models
 from app.ai.llm.gateway import StructuredLLM
+from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.exceptions import AppError
+from app.core.metrics import ADMIN_TIER_CHANGES
 from app.models.user import User
 from app.modules.assistant.deps import get_structured_llm
 from app.modules.knowledge.access import require_suryaa_admin
@@ -31,6 +39,20 @@ router = APIRouter(prefix="/v2/assistant/admin", tags=["assistant-v2-admin"])
 
 class FlagChange(BaseModel):
     enabled: bool
+
+
+class TierChange(BaseModel):
+    tier: str
+
+
+class UserTier(BaseModel):
+    user_id: uuid.UUID
+    tier: str
+    previous_tier: str | None = None
+    daily_limit: int
+    daily_used: int
+    monthly_limit: int
+    monthly_used: int
 
 
 class ModelRow(BaseModel):
@@ -51,6 +73,7 @@ class PlatformStatus(BaseModel):
     models: list[ModelRow]
     guard: dict[str, object]
     budget: dict[str, object]
+    online: dict[str, object]
     stores: dict[str, str]
 
 
@@ -83,6 +106,12 @@ async def platform_status(
             "enabled": s.AI_BUDGET_ENABLED,
             "exhausted_action": s.AI_BUDGET_EXHAUSTED_ACTION,
             "daily_tokens": {"free": s.AI_BUDGET_DAILY_TOKENS_FREE, "plus": s.AI_BUDGET_DAILY_TOKENS_PLUS},
+            "monthly_tokens": {"free": s.AI_TENANT_MONTHLY_TOKENS_FREE, "plus": s.AI_TENANT_MONTHLY_TOKENS_PLUS},
+            "reserve_tokens": s.AI_BUDGET_RESERVE_TOKENS,
+        },
+        online={
+            "judge_sample_rate": s.AI_JUDGE_SAMPLE_RATE,
+            "canary": {"prompt_version": platform.prompts.canary.version, "fraction": platform.prompts.canary.fraction},
         },
         stores={"platform": s.AI_PLATFORM_STORE, "pii_vault": s.AI_PII_VAULT_BACKEND},
     )
@@ -115,3 +144,66 @@ async def clear_flag(
     flag: str, admin: User = Depends(_admin), platform: Platform = Depends(get_platform)
 ) -> dict[str, object]:
     return await _change(flag, platform.flags.clear, admin, platform, "override cleared")
+
+
+# --- plan tiers -----------------------------------------------------------------------------------
+
+
+async def _user_tier(user: User, platform: Platform, previous: str | None = None) -> UserTier:
+    tier = Tier.parse(user.plan_tier)
+    status = await platform.budget.status(user.id, tier)
+    s = platform.settings
+    return UserTier(
+        user_id=user.id,
+        tier=tier.value,
+        previous_tier=previous,
+        daily_limit=daily_token_limit(tier, s),
+        daily_used=status.used,
+        monthly_limit=monthly_token_limit(tier, s),
+        monthly_used=status.monthly_used,
+    )
+
+
+async def _target(db: AsyncSession, user_id: uuid.UUID) -> User:
+    user = await db.get(User, user_id)
+    if user is None:
+        raise AppError("No such user.", code="user_not_found", status_code=404)
+    return user
+
+
+@router.get("/users/{user_id}/tier", response_model=UserTier, summary="A user's plan tier, limits and usage")
+async def get_user_tier(
+    user_id: uuid.UUID,
+    _: User = Depends(_admin),
+    platform: Platform = Depends(get_platform),
+    db: AsyncSession = Depends(get_db),
+) -> UserTier:
+    return await _user_tier(await _target(db, user_id), platform)
+
+
+@router.put("/users/{user_id}/tier", response_model=UserTier, summary="Move a user to another plan tier")
+async def set_user_tier(
+    user_id: uuid.UUID,
+    change: Annotated[TierChange, Body()],
+    admin: User = Depends(_admin),
+    platform: Platform = Depends(get_platform),
+    db: AsyncSession = Depends(get_db),
+) -> UserTier:
+    """
+    Takes effect on the user's next request: the tier is read from the user row on every request and nothing caches it.
+    Usage counters are keyed by user and window, not by tier, so a move keeps what the user already spent today and this
+    month and simply applies the new limits to it.
+    """
+    try:
+        new = Tier(change.tier.strip().lower())
+    except ValueError as exc:
+        raise AppError(
+            f"Unknown tier {change.tier!r}. Use one of: {', '.join(t.value for t in Tier)}.", code="unknown_tier"
+        ) from exc
+    user = await _target(db, user_id)
+    previous = user.plan_tier
+    user.plan_tier = new.value
+    await db.flush()
+    ADMIN_TIER_CHANGES.labels(from_tier=Tier.parse(previous).value, to_tier=new.value).inc()
+    logger.warning("plan tier changed by admin=%s user=%s from=%s to=%s", admin.id, user.id, previous, new.value)
+    return await _user_tier(user, platform, previous=previous)

@@ -42,6 +42,7 @@ def to_response(
     request_id: str,
     latency_ms: int,
     prompt_version: str = PROMPT_VERSION,
+    prompt_arm: str | None = None,
     stale_threshold_seconds: int,
 ) -> SupervisorResponse:
     results = results_of(state)
@@ -102,6 +103,7 @@ def to_response(
             classification_method=state.get("classification_method", "rules"),
             fallback_reason=None if llm_used else state.get("fallback_reason"),
             prompt_version=prompt_version,
+            prompt_arm=prompt_arm,
             latency_ms=latency_ms,
             usage=usage,
             tool_calls=tool_calls,

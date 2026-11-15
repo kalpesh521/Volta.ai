@@ -23,6 +23,9 @@ _I = re.IGNORECASE
 # A state change on a device: "turned off", "switched on", "shut down", "powered up". Deliberately not "started" or
 # "switched to grid": those describe the data ("the inverter switched to grid mode"), not an action.
 _STATE_CHANGE = r"(?:turned|switched|shut|powered)\s+(?:on|off|down|up)"
+# "I turned the heater off", "we switched it off": the object sits between the verb and the particle. Only the first-person
+# rule uses this wider form; the passive rule stays narrow because "the inverter was switched off at 2 am" can describe data.
+_STATE_CHANGE_OBJECT = r"(?:turned|switched|shut|powered)\s+(?:(?:the|your|my)\s+\w+(?:\s+\w+)?|it|them)\s+(?:on|off|down|up)"
 _SETTING_CHANGE = r"(?:scheduled|enabled|disabled|activated|deactivated)"
 _WILL_DO = r"(?:turn|switch|shut|power|schedule|toggle)"
 
@@ -42,7 +45,10 @@ _RULES: tuple[tuple[Kind, str, re.Pattern[str]], ...] = (
     (
         Kind.ACTION_CLAIM,
         "first_person_past",
-        re.compile(rf"\b(?:i|we)(?:'ve|\s+have|\s+just|\s+already|\s+successfully)?\s+(?:{_STATE_CHANGE}|{_SETTING_CHANGE})\b", _I),
+        re.compile(
+            rf"\b(?:i|we)(?:'ve|\s+have|\s+just|\s+already|\s+successfully)?\s+(?:{_STATE_CHANGE}|{_STATE_CHANGE_OBJECT}|{_SETTING_CHANGE})\b",
+            _I,
+        ),
     ),
     (
         Kind.ACTION_CLAIM,

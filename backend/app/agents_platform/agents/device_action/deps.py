@@ -14,6 +14,7 @@ from app.agents_platform.agents.device_action.graph import build_action_graph
 from app.agents_platform.agents.device_action.outbox import OutboxRelay
 from app.agents_platform.agents.device_action.publisher import CommandPublisher, default_publisher
 from app.agents_platform.agents.device_action.service import ActionService
+from app.agents_platform.ambient.recommender.service import RecommendationService
 from app.modules.energy.deps import get_energy_service
 from app.modules.energy.service import EnergyService
 
@@ -34,7 +35,7 @@ def get_action_service(
     graph: CompiledStateGraph = Depends(get_action_graph),
     publisher: CommandPublisher = Depends(get_command_publisher),
 ) -> ActionService:
-    return ActionService(db=db, energy=energy, graph=graph, publisher=publisher)
+    return ActionService(db=db, energy=energy, graph=graph, publisher=publisher, on_acted=RecommendationService(db).on_user_acted)
 
 
 def get_outbox_relay(publisher: CommandPublisher = Depends(get_command_publisher)) -> OutboxRelay:

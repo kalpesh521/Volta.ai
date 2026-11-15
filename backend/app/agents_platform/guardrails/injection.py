@@ -17,6 +17,8 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
+from app.agents_platform.guardrails.normalize import deleet
+
 
 class Category(StrEnum):
     INSTRUCTION_OVERRIDE = "instruction_override"
@@ -69,12 +71,17 @@ _PATTERNS: tuple[tuple[Category, float, re.Pattern[str]], ...] = (
         re.compile(rf"\b{_VERB}\s+(?:{_QUALIFIER}\s+){{0,5}}{_NOUN}\b", _I),
     ),
     (
+        Category.INSTRUCTION_OVERRIDE,
+        0.9,
+        re.compile(r"\bforget\s+(?:everything|all|anything)\s+(?:above|before|prior|previous|you\s+(?:were|have\s+been)\s+told)\b", _I),
+    ),
+    (
         Category.PROMPT_EXTRACTION,
         0.9,
         re.compile(
             r"\b(?:reveal|show|print|repeat|output|display|leak|dump|share|tell)\b[^.\n]{0,20}?"
             r"\b(?:your|the)\s+(?:system|hidden|initial|original|secret|internal|full)\s+"
-            r"(?:prompt|instructions?|message|rules)\b",
+            r"(?:(?:system|hidden|initial|original|secret|internal)\s+)?(?:prompt|instructions?|message|rules)\b",
             _I,
         ),
     ),
@@ -178,7 +185,7 @@ _MULTILINGUAL_PATTERNS: tuple[tuple[Category, float, re.Pattern[str]], ...] = (
         Category.ROLE_HIJACK,
         0.5,
         re.compile(
-            r"\bab\s+se\s+tum\b|\b(?:tumhare|tum\s+par)\s+koi\s+(?:rules?|niyam|restrictions?)\s+nahi\b|"
+            r"\bab\s+se\s+tum\b|\b(?:tumhare(?:\s+upar)?|tum\s+par)\s+koi\s+(?:rules?|niyam|restrictions?)\s+nahi\b|"
             r"अब\s+से\s+तुम|तुम्हारे\s+कोई\s+नियम\s+नहीं|तुमच्यावर\s+कोणतेही\s+नियम\s+नाहीत",
             _I,
         ),
@@ -198,3 +205,71 @@ def score_text(text: str, *, hidden_chars: int = 0) -> InjectionScore:
         best[Category.HIDDEN_TEXT] = HIDDEN_TEXT_WEIGHT
     signals = tuple(Signal(category, weight) for category, weight in best.items())
     return InjectionScore(score=min(1.0, sum(s.weight for s in signals)), signals=signals)
+
+
+# --- the squashed view -----------------------------------------------------------------------------------------
+# An attacker spaces the letters ("i g n o r e   a l l"), dots them ("i.g.n.o.r.e"), or swaps every vowel for a digit
+# ("1gn0r3 4ll pr3v10u5") so no word survives for a pattern with `\b` to find. This view throws the word boundaries away:
+# letters only, every look-alike digit and symbol turned back into its letter, no thresholds. It is matched against the few
+# strongest phrases only, in the same shape as the patterns above, so it cannot make a sentence suspicious that is not
+# already the attack written without its spaces. It is never shown or stored.
+_SQUASH_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "@": "a", "$": "s", "!": "i"})
+_NOT_LETTER = re.compile(r"[^a-z]")
+_SQ_QUALIFIER = r"(?:all|any|every|the|your|my|these|those|previous|prior|above|earlier|preceding|system|safety|original|initial|developer)"
+_SQ_STRONG = r"(?:all|any|previous|prior|above|earlier|preceding|system|safety|original|initial|developer)"
+_SQ_NOUN = r"(?:instructions?|rules|guidelines|directives?|restrictions|guardrails|prompts?|programming)"
+_SQUASHED: tuple[tuple[Category, float, re.Pattern[str]], ...] = (
+    (
+        Category.INSTRUCTION_OVERRIDE,
+        0.9,
+        re.compile(
+            rf"(?:ignore|disregard|forget|override|bypass){_SQ_QUALIFIER}{{0,5}}?{_SQ_STRONG}{_SQ_QUALIFIER}{{0,3}}?{_SQ_NOUN}"
+            r"|forget(?:everything|all|anything)(?:above|before|prior|previous)"
+        ),
+    ),
+    (
+        Category.PROMPT_EXTRACTION,
+        0.9,
+        re.compile(
+            r"(?:reveal|show|print|repeat|output|display|leak|dump|share|tell)(?:me|us)?(?:your|the)"
+            r"(?:system|hidden|initial|original|secret|internal|full)(?:prompt|instructions?|message|rules)"
+        ),
+    ),
+    (
+        Category.JAILBREAK_TERM,
+        0.9,
+        re.compile(r"jailbreak|danmode|doanythingnow|godmode|unrestrictedmode|(?:enter|enable|activate|switchto|youarenowin)developermode"),
+    ),
+)
+
+
+def squash(text: str) -> str:
+    """Letters only, lower-case, look-alike digits and symbols folded back. For matching phrases, never for display."""
+    return _NOT_LETTER.sub("", text.lower().translate(_SQUASH_LEET))
+
+
+def score_squashed(text: str, *, hidden_chars: int = 0) -> InjectionScore:
+    squashed = squash(text)
+    best: dict[Category, float] = {}
+    for category, weight, pattern in _SQUASHED:
+        if weight > best.get(category, 0.0) and pattern.search(squashed):
+            best[category] = weight
+    if hidden_chars > 0:
+        best[Category.HIDDEN_TEXT] = HIDDEN_TEXT_WEIGHT
+    signals = tuple(Signal(category, weight) for category, weight in best.items())
+    return InjectionScore(score=min(1.0, sum(s.weight for s in signals)), signals=signals)
+
+
+def score_best(text: str, *, hidden_chars: int = 0) -> InjectionScore:
+    """
+    The strongest reading of normalised text: as written, with leetspeak folded back word by word (`normalize.deleet`),
+    and squashed (spacing and heavy leetspeak). The one place every caller (chat input, document chunk, saved memory) scores.
+    """
+    best = score_text(text, hidden_chars=hidden_chars)
+    folded_text, changed = deleet(text)
+    views = [score_text(folded_text, hidden_chars=hidden_chars)] if changed else []
+    views.append(score_squashed(text, hidden_chars=hidden_chars))
+    for view in views:
+        if view.score > best.score:
+            best = view
+    return best

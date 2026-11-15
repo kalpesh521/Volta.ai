@@ -20,8 +20,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.agents_platform.guardrails.injection import score_text
-from app.agents_platform.guardrails.normalize import deleet, normalize
+from app.agents_platform.guardrails.injection import score_best
+from app.agents_platform.guardrails.normalize import normalize
 from app.agents_platform.guardrails.pii.detectors import POLICY, detect
 
 
@@ -49,13 +49,9 @@ def mask_for_storage(text: str) -> tuple[str, int]:
 
 
 def risk_of(text: str) -> float:
-    """The injection score of a chunk, read plainly and with leetspeak folded back."""
+    """The injection score of a chunk, read plainly, with leetspeak folded back, and squashed (spacing, heavy leetspeak)."""
     normalized = normalize(text)
-    plain = score_text(normalized.text, hidden_chars=normalized.invisible_removed).score
-    folded_text, changed = deleet(normalized.text)
-    if not changed:
-        return plain
-    return max(plain, score_text(folded_text, hidden_chars=normalized.invisible_removed).score)
+    return score_best(normalized.text, hidden_chars=normalized.invisible_removed).score
 
 
 def screen_chunk(text: str, *, quarantine_score: float) -> ChunkScreen:

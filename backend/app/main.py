@@ -12,7 +12,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.agents_platform.api.admin import router as supervisor_admin_router
+from app.agents_platform.api.ambient import router as ambient_router
 from app.agents_platform.api.automations import router as automations_router
+from app.agents_platform.api.history import router as history_router
 from app.agents_platform.api.memory import router as memory_router
 from app.agents_platform.api.router import router as supervisor_router
 from app.ai.checkpointer import checkpointer_provider
@@ -182,7 +184,9 @@ app.include_router(action_router)       # /assistant/actions/*  confirm before a
 app.include_router(supervisor_router)   # /v2/assistant/*  supervisor + specialist agents, conversation memory
 app.include_router(automations_router)  # /v2/assistant/automations  propose, approve, pause rules
 app.include_router(memory_router)       # /v2/assistant/memory  what Suryaa remembers (list, add, edit, delete, export)
+app.include_router(history_router)      # /v2/assistant/conversations  stored history (off until AI_HISTORY_STORE_ANSWERS)
 app.include_router(supervisor_admin_router)  # /v2/assistant/admin/*  kill switches and platform status (admins)
+app.include_router(ambient_router)           # /v2/assistant/recommendations and /v2/assistant/reports (ambient agents)
 app.include_router(home_ops_router)     # recommendations, alerts, automation rules
 app.include_router(knowledge_router)    # /knowledge/*  admin and user documents
 app.include_router(webui_router)        # /ui  temporary energy HTML (not production)

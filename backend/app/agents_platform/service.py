@@ -23,6 +23,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -30,6 +31,7 @@ from typing import Any
 
 from langgraph.graph.state import CompiledStateGraph
 
+from app.agents_platform.agents.automation_rule.agent import AutomationRuleAgent
 from app.agents_platform.agents.bill_tariff.agent import BillTariffAgent
 from app.agents_platform.agents.device_action.agent import ActionProposer, DeviceActionAgent
 from app.agents_platform.agents.energy_insight import EnergyInsightAgent
@@ -37,18 +39,23 @@ from app.agents_platform.agents.insight_engine import InsightEngine
 from app.agents_platform.agents.forecast.agent import ForecastAgent
 from app.agents_platform.agents.forecast.weather import OpenMeteoWeather
 from app.agents_platform.agents.knowledge import KnowledgeAgent
+from app.agents_platform.agents.memory import MemoryAgent
 from app.agents_platform.agents.optimizer.agent import OptimizerAgent
 from app.agents_platform.agents.planning_data import AuthorizedData, GatewayPlanningData
-from app.agents_platform.api.admission import Admission, degraded_warning
-from app.agents_platform.api.schemas import BudgetOut, SupervisorResponse
+from app.agents_platform.api.admission import Admission, degraded_warning, hold_budget, settle_and_report
+from app.agents_platform.api.schemas import SupervisorResponse
+from app.agents_platform.automation.service import AutomationService
 from app.agents_platform.contracts import AgentName
 from app.agents_platform.conversations import ConversationRef, ConversationRepository
 from app.agents_platform.guardrails.input_guard import Decision, GuardedInput
 from app.agents_platform.guardrails.messages import Refusal
 from app.agents_platform.guardrails.pii.masker import restore
+from app.agents_platform.history.service import HistoryStore
 from app.agents_platform.guardrails.policy import AuthorizedTools
 from app.agents_platform.locks import UNLOCKED, ConversationBusyError
+from app.agents_platform.memory_store.chat import ChatMemory, memory_item_ids
 from app.agents_platform.orchestration.events import encode_sse
+from app.agents_platform.orchestration.partial import build_partial_state
 from app.agents_platform.orchestration.runtime import SupervisorRuntime
 from app.agents_platform.orchestration.supervisor import RECURSION_LIMIT
 from app.agents_platform.platform import Platform
@@ -101,6 +108,12 @@ class _Prepared:
     lock_token: str
 
 
+class _Progress:
+    """The last full graph state seen while a request ran: what a partial answer starts from (`orchestration/partial.py`)."""
+
+    snapshot: dict[str, Any] | None = None
+
+
 @lru_cache
 def _open_meteo(timeout_seconds: float) -> OpenMeteoWeather:
     """One client per process, so its cache is shared by every request (neighbouring homes share a weather cell)."""
@@ -119,6 +132,9 @@ class SupervisorService:
         actions: ActionProposer,
         conversations: ConversationRepository,
         platform: Platform,
+        memory: ChatMemory | None = None,
+        automation: AutomationService | None = None,
+        history: HistoryStore | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._energy = energy
@@ -129,6 +145,9 @@ class SupervisorService:
         self._actions = actions
         self._conversations = conversations
         self._platform = platform
+        self._memory = memory
+        self._automation = automation
+        self._history = history
         self._clock = clock
 
     async def ask(
@@ -143,15 +162,28 @@ class SupervisorService:
     ) -> SupervisorResponse:
         prepared = await self._prepare(system, user_id, question, conversation_id, request_id, admission)
         started = time.perf_counter()
+        progress = _Progress()
         try:
             try:
                 async with asyncio.timeout(self._settings.AI_SUPERVISOR_DEADLINE_SECONDS):
-                    state = await self._graph.ainvoke(
-                        prepared.inputs, context=prepared.runtime, config=prepared.config, durability="async"
-                    )
+                    async with aclosing(
+                        self._graph.astream(
+                            prepared.inputs,
+                            context=prepared.runtime,
+                            config=prepared.config,
+                            stream_mode=["values"],
+                            durability=self._settings.AI_SUPERVISOR_DURABILITY,
+                        )
+                    ) as chunks:
+                        async for _, chunk in chunks:
+                            progress.snapshot = chunk
+                state = progress.snapshot
+                if state is None or "answer" not in state:
+                    raise RuntimeError("supervisor finished without an answer")
             except TimeoutError as exc:
-                logger.warning("supervisor deadline exceeded request_id=%s", request_id)
-                raise AssistantTimeoutError() from exc
+                state = self._partial_state(prepared, progress)
+                if state is None:
+                    raise AssistantTimeoutError() from exc
             return await self._finish(system, prepared, state, started)
         finally:
             await self._unlock(prepared)
@@ -177,22 +209,31 @@ class SupervisorService:
 
     async def _events(self, system: SolarSystem, prepared: _Prepared) -> AsyncIterator[str]:
         started = time.perf_counter()
-        state: dict[str, Any] | None = None
+        progress = _Progress()
         try:
-            async with asyncio.timeout(self._settings.AI_SUPERVISOR_DEADLINE_SECONDS):
-                async for mode, chunk in self._graph.astream(
-                    prepared.inputs,
-                    context=prepared.runtime,
-                    config=prepared.config,
-                    stream_mode=["custom", "values"],
-                    durability="async",
-                ):
-                    if mode == "custom":
-                        yield encode_sse(chunk.get("event", "status"), chunk)
-                    else:
-                        state = chunk
-            if state is None or "answer" not in state:
-                raise RuntimeError("supervisor finished without an answer")
+            try:
+                async with asyncio.timeout(self._settings.AI_SUPERVISOR_DEADLINE_SECONDS):
+                    async with aclosing(
+                        self._graph.astream(
+                            prepared.inputs,
+                            context=prepared.runtime,
+                            config=prepared.config,
+                            stream_mode=["custom", "values"],
+                            durability=self._settings.AI_SUPERVISOR_DURABILITY,
+                        )
+                    ) as chunks:
+                        async for mode, chunk in chunks:
+                            if mode == "custom":
+                                yield encode_sse(chunk.get("event", "status"), chunk)
+                            else:
+                                progress.snapshot = chunk
+                state = progress.snapshot
+                if state is None or "answer" not in state:
+                    raise RuntimeError("supervisor finished without an answer")
+            except TimeoutError:
+                state = self._partial_state(prepared, progress)
+                if state is None:
+                    raise
             response = await self._finish(system, prepared, state, started)
             yield encode_sse("final", response.model_dump(mode="json"))
         except TimeoutError:
@@ -208,7 +249,41 @@ class SupervisorService:
 
     # --- internals --------------------------------------------------------------------------------
 
+    def _partial_state(self, prepared: _Prepared, progress: _Progress) -> dict[str, Any] | None:
+        """
+        The state a timed-out request answers with, or None to keep the 504 (no agent finished usefully).
+
+        Read from the request's own snapshot and result collector, never from the checkpoint (see `partial.py`).
+        """
+        state = build_partial_state(progress.snapshot, prepared.runtime.collector.results, self._settings)
+        if state is None:
+            logger.warning("supervisor deadline exceeded, nothing finished request_id=%s", prepared.request_id)
+        else:
+            logger.warning(
+                "supervisor deadline exceeded, answering with %d finished agent(s) request_id=%s",
+                len([r for r in state["results"] if r["status"] != "timeout"]),
+                prepared.request_id,
+            )
+        return state
+
     async def _prepare(
+        self,
+        system: SolarSystem,
+        user_id: uuid.UUID,
+        question: str,
+        conversation_id: str | None,
+        request_id: str,
+        admission: Admission,
+    ) -> _Prepared:
+        """Hold the request's tokens, then everything before the graph runs. If that fails the hold is given back."""
+        admission = await hold_budget(self._platform, admission, user_id)
+        try:
+            return await self._open_and_build(system, user_id, question, conversation_id, request_id, admission)
+        except BaseException:
+            await self._platform.budget.release(admission.reservation)
+            raise
+
+    async def _open_and_build(
         self,
         system: SolarSystem,
         user_id: uuid.UUID,
@@ -236,7 +311,11 @@ class SupervisorService:
             raise
 
     async def _unlock(self, prepared: _Prepared) -> None:
-        await self._platform.locks.release(prepared.ref.thread_id, prepared.lock_token)
+        """The end of every request, however it ended: free the conversation and give back any unsettled budget hold."""
+        try:
+            await self._platform.locks.release(prepared.ref.thread_id, prepared.lock_token)
+        finally:
+            await self._platform.budget.release(prepared.admission.reservation)  # a no-op once `_account` settled it
 
     async def _build(
         self,
@@ -261,13 +340,15 @@ class SupervisorService:
             else GatedLLM(self._llm, reason=admission.degraded_reason or "disabled")
         )
         entitlements = self._platform.entitlements.for_tier(admission.tier)
+        prompts = self._platform.prompts.for_conversation(ref.id)  # the control, or the canary prompt for this conversation
         runtime = SupervisorRuntime(
             agents=self._build_agents(system, user_id, request_id, llm, entitlements),
             llm=llm,
             settings=self._settings,
             flags=admission.flags,
-            prompts=self._platform.prompts,
+            prompts=prompts,
             entitlements=entitlements,
+            memory=await self._read_memory(system, user_id, guarded, admission),
         )
         config = {
             "configurable": {"thread_id": ref.thread_id},
@@ -278,7 +359,8 @@ class SupervisorService:
                 "request_id": request_id,
                 "household_id": system.household_id,
                 "conversation_id": ref.id,
-                "prompt_version": self._platform.prompts.answer_version,
+                "prompt_version": prompts.answer_version,
+                "prompt_arm": prompts.arm,
                 "tier": admission.tier.value,
             },
         }
@@ -294,6 +376,51 @@ class SupervisorService:
             request_id=request_id,
             vault_used=vault_used,
             lock_token=lock_token,
+        )
+
+    async def _read_memory(
+        self, system: SolarSystem, user_id: uuid.UUID, guarded: GuardedInput, admission: Admission
+    ) -> dict[str, Any]:
+        """
+        The user's saved memory, for the graph to show a model-written answer, or `{}`.
+
+        Read only when it could be used: the feature and its kill switch are on, the answer model is on for this
+        request, and the input is trusted (a grey-zone message gets plain facts only). It rides in the runtime context,
+        never in graph state, so no checkpoint ever holds it.
+        """
+        if (
+            self._memory is None
+            or not self._settings.AI_MEMORY_READ_ENABLED
+            or not admission.flags.memory_read_enabled
+            or not admission.llm_allowed
+            or guarded.decision is not Decision.ALLOW
+        ):
+            return {}
+        return await self._memory.facts(user_id, system.household_id)
+
+    async def _record_history(
+        self, prepared: _Prepared, response: SupervisorResponse, answer: dict[str, str], state: dict[str, Any]
+    ) -> None:
+        """Store the turn when history is on (it is off by default). `answer` is the one from before vault restoration."""
+        if self._history is None:
+            return
+        await self._history.record_turn(
+            prepared.ref,
+            question=prepared.guarded.text,
+            answer=answer,
+            route=response.route,
+            confidence=response.confidence,
+            fallback_reason=response.meta.fallback_reason,
+            request_id=prepared.request_id,
+            guard_decision=(state.get("guard") or {}).get("decision"),
+        )
+
+    async def _record_memory_use(self, system: SolarSystem, prepared: _Prepared, state: dict[str, Any]) -> None:
+        """Tell the store which items a model-written answer was shown. A deterministic answer used none."""
+        if self._memory is None or not state.get("llm_used"):
+            return
+        await self._memory.mark_used(
+            memory_item_ids(prepared.runtime.memory), user_id=prepared.user_id, household_id=system.household_id
         )
 
     def _build_agents(
@@ -324,7 +451,7 @@ class SupervisorService:
 
         engine = InsightEngine(tools_for=tools_for, llm=llm, settings=settings, now=self._clock)
         planning_data = GatewayPlanningData(gateway)  # one household, read-only; each agent sees only its scopes
-        return {
+        agents: dict[AgentName, Any] = {
             AgentName.ENERGY_INSIGHT: EnergyInsightAgent(engine, request_id=request_id),
             AgentName.KNOWLEDGE: KnowledgeAgent(engine, request_id=request_id),
             AgentName.DEVICE_ACTION: DeviceActionAgent(self._actions, system=system, user_id=user_id),
@@ -350,6 +477,18 @@ class SupervisorService:
                 what_if_allowed=entitlements.what_if_allowed,
             ),
         }
+        if self._memory is not None:
+            agents[AgentName.MEMORY] = MemoryAgent(self._memory, user_id=user_id, household_id=system.household_id)
+        if self._automation is not None:
+            agents[AgentName.AUTOMATION_RULE] = AutomationRuleAgent(
+                llm=llm,
+                data=AuthorizedData(AgentName.AUTOMATION_RULE, planning_data),
+                store=self._automation,
+                settings=settings,
+                user_id=user_id,
+                household_id=system.household_id,
+            )
+        return agents
 
     async def _finish(
         self, system: SolarSystem, prepared: _Prepared, state: dict[str, Any], started: float
@@ -363,11 +502,16 @@ class SupervisorService:
             request_id=prepared.request_id,
             latency_ms=latency_ms,
             stale_threshold_seconds=self._settings.AI_STALE_DATA_SECONDS,
-            prompt_version=self._platform.prompts.answer_version,
+            prompt_version=prepared.runtime.prompts.answer_version,
+            prompt_arm=prepared.runtime.prompts.arm,
         )
+        unrestored = response.answer.model_dump()  # still holding guard tokens: the only form history may store
         response = await self._account(response, prepared, state)
+        await self._record_history(prepared, response, unrestored, state)
+        await self._record_memory_use(system, prepared, state)
         await self._conversations.touch(prepared.ref.id)
         self._record(response, state)
+        self._offer_judge_sample(prepared, response, state)
         logger.info(
             "supervisor request_id=%s household=%s conversation=%s route=%s agents=%s intents=%s "
             "method=%s llm_used=%s fallback=%s confidence=%s tokens=%d latency_ms=%d guard=%s tier=%s",
@@ -401,17 +545,8 @@ class SupervisorService:
         for name, value in answer.items():
             answer[name] = restore(value, tokens)
 
-        used = response.meta.usage.total_tokens
-        budget: BudgetOut | None = None
-        if admission.budget is not None:  # admission read the budget settings: it is the one source of truth
-            await platform.budget.debit(prepared.user_id, admission.tier, used)
-            budget = BudgetOut(
-                tier=admission.tier.value,
-                daily_limit=admission.budget.limit,
-                remaining=max(0, admission.budget.remaining - used),
-                resets_in_seconds=admission.budget.seconds_until_reset,
-                degraded=admission.degraded_reason is not None,
-            )
+        # Replaces the admission-time hold with what the request really used (admission is the one source of truth).
+        budget = await settle_and_report(platform, admission, prepared.user_id, response.meta.usage.total_tokens)
 
         guard = state.get("guard") or {}
         if guard.get("decision") == Decision.BLOCK.value and guard.get("reason") == Refusal.INPUT_BLOCKED.value:
@@ -423,6 +558,24 @@ class SupervisorService:
         return response.model_copy(
             update={"answer": AssistantAnswer.model_validate(answer), "budget": budget, "warnings": warnings}
         )
+
+    def _offer_judge_sample(self, prepared: _Prepared, response: SupervisorResponse, state: dict[str, Any]) -> None:
+        """Maybe queue the finished answer for the online judge. Returns at once and cannot raise (see `online/sampler.py`)."""
+        sampler = self._platform.judge_sampler
+        if sampler is None:
+            return
+        try:
+            sampler.offer(
+                state=state,
+                route=response.route,
+                request_id=prepared.request_id,
+                prompt_version=prepared.runtime.prompts.answer_version,
+                arm=prepared.runtime.prompts.arm,
+                answer_model=response.meta.model,
+                memory_used=bool(prepared.runtime.memory),
+            )
+        except Exception:  # noqa: BLE001 - `offer` already guards itself; this is the request's own last line of defence
+            logger.exception("judge sampling failed request_id=%s", prepared.request_id)
 
     @staticmethod
     def _record(response: SupervisorResponse, state: dict[str, Any]) -> None:

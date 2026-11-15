@@ -11,6 +11,7 @@ from app.agents_platform.registry import prompts as registry
 from app.agents_platform.registry.flags import (
     KNOWN_FLAGS,
     LLM_FLAG,
+    MEMORY_READ_FLAG,
     FeatureFlags,
     InMemoryFlagStore,
     RedisFlagStore,
@@ -32,8 +33,9 @@ def settings(**overrides) -> AISettings:
 
 
 def test_every_agent_and_the_model_have_a_kill_switch():
-    assert KNOWN_FLAGS == {LLM_FLAG, *(agent_flag(a) for a in AgentName)}
+    assert KNOWN_FLAGS == {LLM_FLAG, MEMORY_READ_FLAG, *(agent_flag(a) for a in AgentName)}
     assert agent_flag(AgentName.KNOWLEDGE) == "ai.agent.knowledge.enabled"
+    assert MEMORY_READ_FLAG == "ai.memory.read.enabled"
 
 
 async def test_everything_is_on_by_default():

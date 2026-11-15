@@ -1,5 +1,6 @@
-"""Business logic for signup, login, and password reset (email/password flows)."""
+"""Business logic for signup, login, password reset (email/password flows) and account deletion."""
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 
 from app.core.config import settings
@@ -19,10 +20,19 @@ class AuthService:
         user_repo: UserRepository,
         token_service: TokenService,
         password_reset_repo: PasswordResetRepository,
+        erase_memory: Callable[[uuid.UUID], Awaitable[int]] | None = None,
+        erase_user_data: Callable[[uuid.UUID], Awaitable[object]] | None = None,
     ):
         self.user_repo = user_repo
         self.token_service = token_service
         self.password_reset_repo = password_reset_repo
+        # Erases every long-term memory item of a user in every home (`MemoryService.erase_user`). The memory table has
+        # no foreign key to `users`, so deleting the account row would not remove it.
+        self.erase_memory = erase_memory
+        # Erases everything else the platform stores for the user: conversations and their checkpoints, recommendations,
+        # reports, automation rules, queued commands, proposals, notifications, private documents and homes
+        # (`UserDataEraser.erase`, which also covers memory). None of those tables has a foreign key to `users` either.
+        self.erase_user_data = erase_user_data
 
     async def signup(self, data: UserCreate) -> User:
         existing = await self.user_repo.get_by_email(data.email)
@@ -49,6 +59,25 @@ class AuthService:
             raise InvalidCredentialsError()
 
         return await self.token_service.issue_token_pair(user.id)
+
+    async def delete_account(self, user_id: uuid.UUID) -> bool:
+        """
+        Delete an account and the personal data the assistant holds for it. False when there is no such user.
+
+        There is no HTTP endpoint for this yet (decision Y16): this is the seam a future "delete my account" endpoint,
+        or an erasure request handled by an operator, must call. The user's data goes first, in the caller's
+        transaction, so a failure leaves the account whole instead of leaving data behind an account that no longer
+        exists. What is erased, and what is kept on purpose, is listed in `agents_platform/erasure.py`.
+        """
+        user = await self.user_repo.get_by_id(user_id)
+        if user is None:
+            return False
+        if self.erase_user_data is not None:
+            await self.erase_user_data(user_id)
+        if self.erase_memory is not None:
+            await self.erase_memory(user_id)
+        await self.user_repo.delete(user)
+        return True
 
     async def request_password_reset(self, email: str) -> None:
         """

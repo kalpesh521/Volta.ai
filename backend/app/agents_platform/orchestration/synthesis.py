@@ -6,10 +6,11 @@ No I/O and no graph types here, so every rule is a plain function that is easy t
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from app.agents_platform.contracts import AgentResult, AnswerParts
+from app.agents_platform.memory_store.facts import MEMORY_KEY, wrap_for_prompt
 from app.modules.assistant.domain.answers import FallbackReason, fallback_note
 from app.modules.assistant.domain.context import fit_to_budget
 from app.modules.assistant.domain.freshness import DataFreshness, FreshnessStatus
@@ -46,16 +47,39 @@ def merge_payloads(results: Sequence[AgentResult]) -> tuple[dict[str, Any], dict
     return facts, analytics
 
 
+def memory_prompt_facts(memory: Mapping[str, Any]) -> dict[str, Any]:
+    """
+    The saved-memory block as the model sees it: item texts fenced in `<untrusted_memory>` tags and the row ids removed.
+
+    The ids are for bookkeeping (`mark_used`) and mean nothing to the model; left in, their digits would also be read as
+    numbers the model "was shown" and loosen the grounding check.
+    """
+    block = memory.get(MEMORY_KEY)
+    items = block.get("items") if isinstance(block, Mapping) else None
+    if not items:
+        return {}
+    plain = {**block, "items": [{k: v for k, v in item.items() if k != "id"} for item in items]}
+    return wrap_for_prompt({MEMORY_KEY: plain})
+
+
 def prompt_payload(
-    results: Sequence[AgentResult], *, max_facts_chars: int, threshold_seconds: int
+    results: Sequence[AgentResult],
+    *,
+    max_facts_chars: int,
+    threshold_seconds: int,
+    memory: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """
     (facts, analytics, freshness) exactly as the answer prompt shows them.
 
     The output gate calls this too, so it checks the answer's numbers against what the model was
-    given, not against something slightly different.
+    given, not against something slightly different. `memory` is the user's saved memory when the model may read it:
+    it joins the facts here, before the size budget, so synthesis and the gate see the same block and memory cannot
+    push the prompt past `max_facts_chars`.
     """
     facts, analytics = merge_payloads(results)
+    if memory:
+        facts = {**facts, **memory_prompt_facts(memory)}
     freshness = merge_freshness(results, threshold_seconds=threshold_seconds)
     fitted, _ = fit_to_budget(facts, max_facts_chars)
     return fitted, analytics, project_freshness(freshness.model_dump(mode="json"))

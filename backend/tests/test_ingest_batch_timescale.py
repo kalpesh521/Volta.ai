@@ -3,7 +3,8 @@ Batched upsert against a real TimescaleDB. Opt-in, like the other database tests
 
     TEST_TIMESCALE_URL=postgresql+asyncpg://volta:volta@127.0.0.1:5433/<scratch db> pytest tests/test_ingest_batch_timescale.py
 
-Use a scratch database (the test creates `telemetry_ticks` there and removes only its own rows).
+Use a scratch database (the test creates `telemetry_ticks` there and removes only its own rows: each test's household is unique,
+so several runs may share one database at the same time).
 """
 from __future__ import annotations
 
@@ -59,7 +60,9 @@ async def scratch_store():
         from sqlalchemy import text
 
         async with engine.begin() as conn:
-            await conn.execute(text("DELETE FROM telemetry_ticks WHERE household_id LIKE 'p5-%'"))
+            # Only this test's own household. A prefix match (`LIKE 'p5-%'`) also deleted the rows of any other run using
+            # the same database at the same moment (CI jobs, two terminals), which failed that run with "0 rows" (5.1c).
+            await conn.execute(text("DELETE FROM telemetry_ticks WHERE household_id = :household"), {"household": household})
         await backend.close()
 
 
@@ -77,6 +80,19 @@ async def test_a_batch_commits_every_row_and_replaying_it_changes_nothing():
 
         await backend.upsert_many(records)  # redelivery after a crash between commit and ack
         assert await _count(backend, household) == 30
+
+
+async def test_one_runs_cleanup_never_deletes_the_rows_of_a_run_in_progress():
+    """
+    The 5.1c flake: cleanup used to delete every `p5-%` household, so a second run finishing while this one was
+    mid-test removed its rows ("0 rows where 40 were written"). Two stores stand in for two simultaneous runs.
+    """
+    async with scratch_store() as (backend, household):
+        await backend.upsert_many([_record(household, i) for i in range(5)])
+        async with scratch_store() as (other_backend, other_household):
+            await other_backend.upsert_many([_record(other_household, 0)])
+        # the other run has now cleaned up
+        assert await _count(backend, household) == 5
 
 
 async def test_an_upsert_overwrites_the_same_tick_with_the_newer_values():

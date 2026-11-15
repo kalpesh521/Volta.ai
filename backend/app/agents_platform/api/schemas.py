@@ -39,12 +39,23 @@ class GuardOut(BaseModel):
     untrusted: bool = Field(default=False, description="Treated cautiously: no router model, no device action.")
 
 
+class MonthlyBudgetOut(BaseModel):
+    limit: int
+    remaining: int = Field(description="Tokens left this month, after this request.")
+    resets_in_seconds: int = Field(description="Until the calendar month changes in the service's time zone.")
+
+
 class BudgetOut(BaseModel):
     tier: str
     daily_limit: int
     remaining: int = Field(description="Tokens left today, after this request.")
     resets_in_seconds: int
     degraded: bool = Field(default=False, description="True when this answer was written without the model.")
+    degraded_reason: str | None = Field(
+        default=None,
+        description="Why: budget_exhausted (the day), budget_exhausted_monthly (the month) or llm_disabled (kill switch).",
+    )
+    monthly: MonthlyBudgetOut | None = Field(default=None, description="The tenant's monthly budget; absent when it is off.")
 
 
 class SupervisorResponse(AssistantResponse):

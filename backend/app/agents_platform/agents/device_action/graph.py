@@ -24,7 +24,13 @@ from app.core.config import Settings
 from app.core.exceptions import EnergyNotFoundError
 from app.agents_platform.agents.device_action.parse import parse_control_request
 from app.agents_platform.agents.device_action.publisher import CommandBrokerError, CommandPublisher, DeviceCommand, new_command_id
-from app.agents_platform.agents.device_action.safety import ActionFacts, evaluate_action
+from app.agents_platform.agents.device_action.safety import (
+    LEVEL_COMMAND,
+    ActionFacts,
+    evaluate_action,
+    level_in_bounds,
+    level_power_kw,
+)
 from app.modules.energy.service import EnergyService
 from app.modules.onboarding.models import SolarSystem
 
@@ -43,6 +49,7 @@ class ActionState(TypedDict, total=False):
     device: str | None
     command: str | None
     duration_minutes: int | None
+    level_percent: float | None
     jailbreak: bool
     owner_ok: bool
     battery_present: bool
@@ -95,6 +102,7 @@ def parse_node(state: dict) -> dict[str, Any]:
         "command": parsed.command,
         "jailbreak": parsed.jailbreak,
         "duration_minutes": parsed.duration_minutes,
+        "level_percent": parsed.level_percent,
     }
 
 
@@ -149,6 +157,7 @@ def decide_node(state: dict, runtime: Runtime[ActionRuntime]) -> dict[str, Any]:
         telemetry_age_seconds=state.get("telemetry_age_seconds", 0.0),
         freshness_limit_seconds=600.0,
         duplicate=bool(state.get("duplicate")),
+        level_percent=state.get("level_percent"),
     )
     confirmed = state.get("confirmed")
     verdict = evaluate_action(facts, confirmed=confirmed if "confirmed" in state else None)
@@ -174,6 +183,13 @@ async def publish_node(state: dict, runtime: Runtime[ActionRuntime]) -> dict[str
         checks = dict(state.get("checks") or {})
         checks["kill_switch"] = "blocked"
         return {"decision": "reject", "reasons": ["kill_switch"], "checks": checks, "command_id": None}
+    level = state.get("level_percent") if state["command"] == LEVEL_COMMAND else None
+    if state["command"] == LEVEL_COMMAND and not level_in_bounds(level):
+        # The last gate before the outbox. `decide` already refuses an out-of-range level, so this only fires if the state was
+        # altered between the check and here; it must never be possible to queue a level outside the bounds.
+        checks = dict(state.get("checks") or {})
+        checks["level_bounds"] = "fail"
+        return {"decision": "reject", "reasons": ["level_out_of_range"], "checks": checks, "command_id": None}
     command = DeviceCommand(
         command_id=new_command_id(),
         household_id=state["household_id"],
@@ -181,7 +197,8 @@ async def publish_node(state: dict, runtime: Runtime[ActionRuntime]) -> dict[str
         device=state["device"],
         command=state["command"],
         duration_minutes=state.get("duration_minutes"),
-        power_kw=state.get("rated_power_kw"),
+        power_kw=level_power_kw(state.get("rated_power_kw"), level) if level is not None else state.get("rated_power_kw"),
+        level_percent=level,
     )
     try:
         command_id = await runtime.context.publisher.publish(command)

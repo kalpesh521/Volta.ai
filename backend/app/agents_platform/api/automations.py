@@ -6,6 +6,7 @@ Automation rules over HTTP (tracker 4.1, 4.2).
   GET    /v2/assistant/automations/{id}
   POST   /v2/assistant/automations/{id}/approve       body: the fingerprint that was shown
   POST   /v2/assistant/automations/{id}/reject
+  POST   /v2/assistant/automations/{id}/propose-action turn the device action an active rule suggests into a proposal (confirm it at /assistant/actions)
   POST   /v2/assistant/automations/{id}/pause
   POST   /v2/assistant/automations/{id}/resume
   DELETE /v2/assistant/automations/{id}
@@ -14,13 +15,18 @@ A rule written by the assistant arrives here as `pending_approval` too: there is
 """
 import uuid
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents_platform.agents.device_action.deps import get_action_service
+from app.agents_platform.agents.device_action.schemas import ActionResponse
+from app.agents_platform.agents.device_action.service import ActionService
 from app.agents_platform.agents.planning_data import GatewayPlanningData
-from app.agents_platform.automation.context import DRY_RUN_RECORDS, device_names, readings_from, validation_context
+from app.agents_platform.ambient.recommender.service import RecommendationService
+from app.agents_platform.automation.context import DRY_RUN_RECORDS, device_names, device_types, readings_from, validation_context
+from app.agents_platform.automation.mapping import proposal_question, proposed_command
 from app.agents_platform.automation.schemas import ApproveAutomationRequest, AutomationOut, ProposeAutomationRequest
-from app.agents_platform.automation.service import AutomationService
+from app.agents_platform.automation.service import AutomationService, AutomationStateError
 from app.ai.config import ai_settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -36,7 +42,12 @@ router = APIRouter(prefix="/v2/assistant/automations", tags=["automations"])
 
 
 def get_automation_service(db: AsyncSession = Depends(get_db)) -> AutomationService:
-    return AutomationService(db, max_rules=ai_settings.AI_AUTOMATION_MAX_RULES, max_pending=ai_settings.AI_AUTOMATION_MAX_PENDING)
+    return AutomationService(
+        db,
+        max_rules=ai_settings.AI_AUTOMATION_MAX_RULES,
+        max_pending=ai_settings.AI_AUTOMATION_MAX_PENDING,
+        on_acted=RecommendationService(db).on_user_acted,
+    )
 
 
 @router.get("", response_model=list[AutomationOut], summary="List your automations for this home")
@@ -95,8 +106,44 @@ async def approve_automation(
     user: User = Depends(get_current_user),
     system: SolarSystem = Depends(require_my_completed_system),
     service: AutomationService = Depends(get_automation_service),
+    energy: EnergyService = Depends(get_energy_service),
 ) -> AutomationOut:
-    return await service.approve(user_id=user.id, household_id=system.household_id, automation_id=automation_id, fingerprint=payload.fingerprint)
+    profile = EnergyDataGateway(energy, system).profile()
+    return await service.approve(
+        user_id=user.id,
+        household_id=system.household_id,
+        automation_id=automation_id,
+        fingerprint=payload.fingerprint,
+        device_types=device_types(profile),
+    )
+
+
+@router.post(
+    "/{automation_id}/propose-action",
+    response_model=ActionResponse,
+    summary="Turn the device action an active rule suggests into a proposal you can confirm",
+)
+@limiter.limit(ai_settings.RATE_LIMIT_ASSISTANT)
+async def propose_rule_action(
+    request: Request,
+    automation_id: uuid.UUID,
+    index: int = Query(default=0, ge=0, le=9, description="Which of the rule's suggested actions, counting from 0"),
+    user: User = Depends(get_current_user),
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: AutomationService = Depends(get_automation_service),
+    energy: EnergyService = Depends(get_energy_service),
+    actions: ActionService = Depends(get_action_service),
+) -> ActionResponse:
+    """
+    What a rule's "suggested action" notification leads to. Nothing is sent: this asks the same confirm-before-act workflow
+    as typing the request in the chat, so the safety checks run on live data now and the proposal waits for the user's
+    confirmation (`POST /assistant/actions/{proposal_id}/confirm`). The rule itself still never creates a command.
+    """
+    action = await service.suggested_action(user_id=user.id, household_id=system.household_id, automation_id=automation_id, index=index)
+    device_type = device_types(EnergyDataGateway(energy, system).profile()).get(action.device)
+    if device_type is None:
+        raise AutomationStateError("That device is no longer on this home, so the suggestion cannot be turned into a proposal.")
+    return await actions.propose(system, user.id, proposal_question(proposed_command(action), device_type))
 
 
 @router.post("/{automation_id}/reject", response_model=AutomationOut)

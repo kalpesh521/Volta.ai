@@ -16,7 +16,10 @@ from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.api.admission import Admission, admit
+from app.agents_platform.automation.service import AutomationService
 from app.agents_platform.conversations import ConversationRepository
+from app.agents_platform.history.service import HistoryStore
+from app.agents_platform.memory_store.chat import ChatMemory
 from app.agents_platform.orchestration.supervisor import build_supervisor
 from app.agents_platform.platform import Platform, build_platform
 from app.agents_platform.service import SupervisorService
@@ -97,6 +100,13 @@ class SupervisorServiceFactory:
             actions=actions,
             conversations=ConversationRepository(db),
             platform=self.platform,
+            memory=ChatMemory(db, self.settings),
+            history=HistoryStore(db, self.settings),  # writes only when AI_HISTORY_STORE_ANSWERS is true
+            automation=AutomationService(
+                db,
+                max_rules=self.settings.AI_AUTOMATION_MAX_RULES,
+                max_pending=self.settings.AI_AUTOMATION_MAX_PENDING,
+            ),
         )
 
 

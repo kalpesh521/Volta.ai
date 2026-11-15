@@ -15,6 +15,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from app.agents_platform.orchestration.command_intents import CommandIntent
 from app.agents_platform.orchestration.planning_intents import parse_intent
 from app.agents_platform.orchestration.state import Turn
 from app.modules.assistant.domain.intents import (
@@ -45,8 +46,9 @@ _REFERS_BACK_HI = re.compile(
     r"(?:^|\s)(?:यह|ये|वह|वो|इसका|उसका|इसमें|उसमें|वही|हे|ते)(?:\s|$)"
 )
 
-# A turn that was refused or turned into an action is not a topic a follow-up can continue.
-_NOT_A_TOPIC = frozenset({Intent.DEVICE_CONTROL.value, Intent.OUT_OF_SCOPE.value})
+# A turn that was refused or turned into an action is not a topic a follow-up can continue. Neither is a command to
+# save a fact or draft a rule: "why?" after "remember that ..." must never write a second time.
+_NOT_A_TOPIC = frozenset({Intent.DEVICE_CONTROL.value, Intent.OUT_OF_SCOPE.value, *(c.value for c in CommandIntent)})
 
 
 @dataclass(frozen=True)

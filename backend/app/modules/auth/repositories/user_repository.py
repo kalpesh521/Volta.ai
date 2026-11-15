@@ -30,6 +30,11 @@ class UserRepository:
         await self.db.flush()  # populates user.id without ending the transaction
         return user
 
+    async def delete(self, user: User) -> None:
+        """Remove the account row. Tokens and linked sign-in providers go with it (ORM cascade)."""
+        await self.db.delete(user)
+        await self.db.flush()
+
     async def set_password(self, user: User, hashed_password: str) -> User:
         user.hashed_password = hashed_password
         await self.db.flush()

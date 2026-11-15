@@ -17,6 +17,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.agents_platform.agents.device_action.safety import LEVEL_MAX_PERCENT, LEVEL_MIN_PERCENT, level_in_bounds
 from app.agents_platform.automation import analysis
 from app.agents_platform.automation.dsl import (
     MAX_CONDITION_DEPTH,
@@ -289,6 +290,11 @@ def _check_actions(rule: Rule, ctx: ValidationContext) -> list[RuleProblem]:
             problems.append(RuleProblem(
                 "critical_device_turn_off", path,
                 f"'{device.key}' is a critical device and no rule may switch it off or set it to 0",
+            ))
+        elif action.action == "set_level" and not level_in_bounds(action.level_percent):
+            problems.append(RuleProblem(
+                "level_out_of_bounds", f"{path}.level_percent",
+                f"a level must be between {LEVEL_MIN_PERCENT:g} and {LEVEL_MAX_PERCENT:g} percent (to stop a device, turn it off)",
             ))
         if not device.controllable:
             problems.append(RuleProblem(

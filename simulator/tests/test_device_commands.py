@@ -49,3 +49,24 @@ def test_command_deadline_uses_duration():
     deadline = command_deadline({"duration_minutes": 30, "issued_at": now.isoformat()}, now)
     assert deadline == now + timedelta(minutes=30)
     assert command_deadline({}, now) is None
+
+
+def test_set_level_runs_the_device_at_the_given_power_and_is_refused_without_one():
+    load = LoadGenerator(_cfg())
+    noon = datetime(2026, 4, 4, 12, 0, tzinfo=TZ)
+    assert load.device_engine.apply_command("water_heater", "set_level", until=noon + timedelta(minutes=30)) is False
+    assert load.device_engine.apply_command("water_heater", "set_level", power_kw=0.0) is False, "a level that draws nothing is not a level"
+
+    assert load.device_engine.apply_command("water_heater", "set_level", until=noon + timedelta(minutes=30), power_kw=1.2)
+    _, readings = load.generate(noon + timedelta(minutes=1), _weather(noon + timedelta(minutes=1)))
+    heater = next(item for item in readings if item.device_type == "water_heater")
+    assert heater.current_state == "on" and heater.current_power_kw == 1.2 and heater.operating_mode == "command_on"
+
+
+def test_set_level_never_draws_more_than_the_rating():
+    load = LoadGenerator(_cfg())
+    noon = datetime(2026, 4, 4, 12, 0, tzinfo=TZ)
+    assert load.device_engine.apply_command("water_heater", "set_level", power_kw=50.0)
+    _, readings = load.generate(noon + timedelta(minutes=1), _weather(noon + timedelta(minutes=1)))
+    heater = next(item for item in readings if item.device_type == "water_heater")
+    assert heater.current_power_kw == 2.0, "capped at the catalogue rating (2 kW)"

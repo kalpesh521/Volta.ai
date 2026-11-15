@@ -19,6 +19,7 @@ import re
 from collections.abc import Sequence
 from enum import StrEnum
 
+from app.agents_platform.orchestration.command_intents import CommandIntent
 from app.modules.assistant.domain.intents import MAX_INTENTS, Intent, IntentMatch
 
 
@@ -28,7 +29,8 @@ class PlanningIntent(StrEnum):
     BILL_ESTIMATE = "bill_estimate"
 
 
-AnyIntent = Intent | PlanningIntent
+# Every kind of intent a plan can start from. `CommandIntent` is detected before the others (see `command_intents.py`).
+AnyIntent = Intent | PlanningIntent | CommandIntent
 
 # Legacy primaries whose own verified path must not be taken over by a planning agent: acting on a device, and a
 # full overview. "Can I run the geyser now?" (a timing question that names an appliance) is also left alone: it has
@@ -95,10 +97,12 @@ _PRIORITY: tuple[PlanningIntent, ...] = (
 
 def parse_intent(value: str) -> AnyIntent:
     """An intent as stored in graph state: either kind, by value."""
-    try:
-        return Intent(value)
-    except ValueError:
-        return PlanningIntent(value)
+    for kind in (Intent, PlanningIntent, CommandIntent):
+        try:
+            return kind(value)
+        except ValueError:
+            continue
+    raise ValueError(f"{value!r} is not a known intent")
 
 
 def detect_planning_intents(question: str, legacy: IntentMatch) -> tuple[PlanningIntent, ...]:

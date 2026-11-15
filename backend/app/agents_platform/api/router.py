@@ -76,6 +76,7 @@ async def _stream(
         )
     except BaseException:
         await stack.aclose()
+        await factory.platform.budget.release(admission.reservation)  # idempotent; the service releases its own failures
         raise
 
     async def body():

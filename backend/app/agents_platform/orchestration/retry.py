@@ -27,7 +27,9 @@ logger = logging.getLogger("volta.agents.supervisor")
 
 T = TypeVar("T")
 
-# Agents allowed to retry. Anything not listed makes exactly one attempt.
+# Agents allowed to retry. Anything not listed makes exactly one attempt. The command agents (Device Action, Memory,
+# Automation Rule) are deliberately absent: each writes something, and a second attempt could write it twice. The
+# Automation Rule agent has its own bounded repair loop for the model's draft, which is not a retry of the write.
 RETRYABLE_AGENTS = frozenset({AgentName.FORECAST, AgentName.OPTIMIZER, AgentName.BILL_TARIFF})
 
 

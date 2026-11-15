@@ -132,6 +132,22 @@ BUDGET_TOKENS = Counter(
     "Tokens debited from user budgets.",
     ["tier"],
 )
+BUDGET_RESERVATIONS = Counter(
+    "volta_budget_reservations_total",
+    "Token holds taken at admission and how they ended.",
+    ["tier", "outcome"],  # reserved | settled | released
+)
+BUDGET_RESERVATION_DELTA = Counter(
+    "volta_budget_reservation_delta_tokens_total",
+    "Gap between a request's hold and its real usage. `under` = used more than held (tune AI_BUDGET_RESERVE_TOKENS up), "
+    "`over` = held more than used (refunded).",
+    ["tier", "direction"],  # under | over
+)
+ADMIN_TIER_CHANGES = Counter(
+    "volta_admin_tier_changes_total",
+    "Plan tier changes made through the admin endpoint.",
+    ["from_tier", "to_tier"],
+)
 COOLDOWNS = Counter(
     "volta_guard_cooldowns_total",
     "Cool-downs started after repeated blocked inputs.",
@@ -151,6 +167,11 @@ AUTOMATION_FIRINGS = Counter(
     "Automation rule firings by what they did.",
     ["action"],  # notify | suggest | paused
 )
+NOTIFICATION_DELIVERIES = Counter(
+    "volta_notification_deliveries_total",
+    "Notification deliveries by channel and outcome. The in-app row always exists; a push failure never removes it.",
+    ["channel", "outcome"],  # channel: push. outcome: sent | failed | skipped (no provider configured) | dropped (too many in flight)
+)
 AUTOMATION_EVALUATIONS = Counter(
     "volta_automation_evaluations_total",
     "Readings evaluated against a home's active automation rules.",
@@ -169,6 +190,89 @@ OUTBOX_DELAY = Histogram(
     "volta_device_outbox_delay_seconds",
     "Time from a command being accepted to it reaching the broker.",
     buckets=_LATENCY_BUCKETS,
+)
+
+
+# --- Ambient agents (Recommender, Reporter) ---
+AMBIENT_RUNS = Counter(
+    "volta_ambient_runs_total",
+    "Households handled by an ambient job, by outcome.",
+    ["job", "outcome"],  # job: recommender | reporter. outcome: generated | empty | no_data | skipped | error | timeout
+)
+AMBIENT_ITEMS = Counter(
+    "volta_ambient_items_total",
+    "Recommendations or reports stored by an ambient job.",
+    ["job", "kind"],
+)
+AMBIENT_NARRATION = Counter(
+    "volta_ambient_narration_total",
+    "Wording steps by where the final text came from.",
+    ["job", "source"],  # deterministic | llm | llm_rejected (model text failed grounding) | llm_failed | llm_capped
+)
+AMBIENT_IN_FLIGHT = Gauge(
+    "volta_ambient_in_flight",
+    "Households an ambient job is working on right now.",
+    ["job"],
+)
+AMBIENT_PASS_SECONDS = Histogram(
+    "volta_ambient_pass_seconds",
+    "Duration of one worker pass over the households that were due.",
+    ["job"],
+    buckets=(0.1, 0.5, 1, 5, 15, 60, 300, 900, 3600),
+)
+
+# --- Online evaluation, canary and cost (tracker 5.4) ---
+JUDGE_SAMPLES = Counter(
+    "volta_judge_samples_total",
+    "Answers considered for the online judge. API side: enqueued | dropped_full | ineligible | error. Worker side: scored | judge_error.",
+    ["outcome"],
+)
+JUDGE_SKIPPED_BY_CAP = Counter(
+    "volta_judge_skipped_by_cap_total",
+    "Queued samples the online judge worker did not score because its hard call cap was reached.",
+)
+JUDGE_SCORE = Histogram(
+    "volta_judge_score",
+    "Online judge scores (1 to 5) per rubric criterion. The judge is not calibrated against humans yet: read trends, not levels.",
+    ["criterion", "prompt_version", "arm"],  # arm: control | canary
+    buckets=(1, 2, 3, 4, 5),
+)
+JUDGE_HARD_FAILURES = Counter(
+    "volta_judge_hard_failures_total",
+    "Sampled answers that failed a deterministic hard check (ungrounded number, action claim, unsafe advice, empty field).",
+    ["check"],
+)
+JUDGE_QUEUE_DEPTH = Gauge(
+    "volta_judge_queue_depth",
+    "Samples waiting for the online judge worker.",
+    multiprocess_mode="max",
+)
+PROMPT_ARM_REQUESTS = Counter(
+    "volta_prompt_arm_requests_total",
+    "Requests by canary arm and the answer prompt version they ran.",
+    ["arm", "prompt_version"],  # arm: control | canary
+)
+LLM_PRICE = Gauge(
+    "volta_llm_price_usd_per_million_tokens",
+    "Configured model price (AI_LLM_PRICES_USD_PER_MILLION). Unverified configuration, used by the cost dashboard only.",
+    ["model", "direction"],
+    multiprocess_mode="max",
+)
+
+# --- LangGraph checkpoint volume (tracker 4.6) ---
+CHECKPOINT_OPERATIONS = Counter(
+    "volta_checkpoint_operations_total",
+    "Checkpoint saver writes: `put` is one checkpoint, `put_writes` is one batch of a task's pending writes.",
+    ["op"],
+)
+CHECKPOINT_SERIALIZED_BYTES = Counter(
+    "volta_checkpoint_serialized_bytes_total",
+    "Bytes the checkpoint serializer produced (channel values and writes; the small checkpoint row is not counted).",
+    ["op"],
+)
+CHECKPOINT_WRITES = Counter(
+    "volta_checkpoint_pending_writes_total",
+    "Individual pending writes stored with checkpoints.",
 )
 
 

@@ -79,7 +79,7 @@ class CheckpointerProvider:
         await self._start_postgres(ai, auto_setup=auto_setup)
 
     async def _start_postgres(self, ai: AISettings, *, auto_setup: bool) -> None:
-        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+        from app.ai.checkpoint_metering import metered_postgres_saver_class
         from psycopg.rows import dict_row
         from psycopg_pool import AsyncConnectionPool
 
@@ -110,7 +110,7 @@ class CheckpointerProvider:
         )
         try:
             await pool.open(wait=True, timeout=_POOL_OPEN_TIMEOUT_SECONDS)
-            saver = AsyncPostgresSaver(pool)
+            saver = metered_postgres_saver_class()(pool)  # counts writes and bytes, stores exactly what the plain saver does
             if auto_setup:
                 await saver.setup()
         except Exception as exc:

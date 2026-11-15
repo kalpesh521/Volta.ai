@@ -9,6 +9,29 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# --- set_level: a bounded power level, the third kind of device command (tracker 4.2, 4.4) ---------------------------------
+# A level is a share of the device's rated power. Below the minimum a device is not meaningfully "on" (use off), above 100
+# it would exceed its rating. Only devices whose load can be modulated accept a level; for the rest the answer is "use on or
+# off". The device worker re-checks the same bounds, so a command that skipped this module is still refused there.
+LEVEL_COMMAND = "set_level"
+LEVEL_MIN_PERCENT = 10.0
+LEVEL_MAX_PERCENT = 100.0
+LEVEL_DEVICES = frozenset({"water_heater", "air_conditioner", "ev_charger"})
+# Commands that start or change a load (the checks for telemetry, grid, battery and capacity apply to all of them).
+STARTING_COMMANDS = frozenset({"on", "schedule", LEVEL_COMMAND})
+
+
+def level_in_bounds(level_percent: float | None) -> bool:
+    """True for a level inside [LEVEL_MIN_PERCENT, LEVEL_MAX_PERCENT]. None, NaN and infinity are out of bounds (NaN fails every comparison)."""
+    return level_percent is not None and LEVEL_MIN_PERCENT <= level_percent <= LEVEL_MAX_PERCENT
+
+
+def level_power_kw(rated_power_kw: float | None, level_percent: float | None) -> float | None:
+    """The power a device draws at a level: its rating times the share. None when either is unknown."""
+    if rated_power_kw is None or level_percent is None:
+        return None
+    return round(rated_power_kw * level_percent / 100.0, 4)
+
 
 @dataclass(frozen=True)
 class ActionFacts:
@@ -31,6 +54,7 @@ class ActionFacts:
     telemetry_age_seconds: float | None = 0.0
     freshness_limit_seconds: float = 600.0
     duplicate: bool = False
+    level_percent: float | None = None  # only for `set_level`
 
 
 @dataclass(frozen=True)
@@ -54,9 +78,14 @@ def evaluate_action(facts: ActionFacts, *, confirmed: bool | None = None) -> Act
         reasons.append("unclear_action")
     elif not facts.device_known:
         reasons.append("unknown_device")
-    if facts.critical and facts.command == "off":
+    if facts.critical and facts.command in {"off", LEVEL_COMMAND}:
         reasons.append("critical_device")
-    starting = facts.command in {"on", "schedule"}
+    leveling = facts.command == LEVEL_COMMAND
+    if leveling and not level_in_bounds(facts.level_percent):
+        reasons.append("level_out_of_range")
+    if leveling and facts.device and facts.device not in LEVEL_DEVICES and not facts.critical:
+        reasons.append("level_unsupported")
+    starting = facts.command in STARTING_COMMANDS
     if starting and facts.device and not facts.controllable:
         reasons.append("not_controllable")
     if starting and facts.device:
@@ -65,18 +94,19 @@ def evaluate_action(facts: ActionFacts, *, confirmed: bool | None = None) -> Act
             reasons.append("stale_telemetry")
         if facts.grid_outage:
             reasons.append("grid_outage")
-        if facts.duplicate:
+        if facts.duplicate and not leveling:  # a new level for a running device is a change, and is confirmed on its own
             reasons.append("duplicate_action")
     if starting and facts.battery_present:
         if facts.soc_percent is None:
             reasons.append("battery_unknown")
         elif facts.soc_percent <= facts.reserve_percent:
             reasons.append("battery_below_reserve")
+    draw = level_power_kw(facts.rated_power_kw, facts.level_percent) if leveling and level_in_bounds(facts.level_percent) else facts.rated_power_kw
     if (
         starting
-        and facts.rated_power_kw is not None
+        and draw is not None
         and facts.inverter_capacity_kw is not None
-        and facts.rated_power_kw > facts.inverter_capacity_kw + 0.05
+        and draw > facts.inverter_capacity_kw + 0.05
     ):
         reasons.append("exceeds_inverter_capacity")
     if facts.kill_switch or not facts.control_enabled:
@@ -89,13 +119,28 @@ def evaluate_action(facts: ActionFacts, *, confirmed: bool | None = None) -> Act
     return ActionVerdict("propose", (), _checks(facts, blocked=set()))
 
 
-def explain(decision: str, reasons: tuple[str, ...] | list[str], device: str | None, command: str | None) -> str:
+def _what(command: str | None, level_percent: float | None) -> str:
+    """'turn on' / 'turn off' / 'set ... to 60%' without the device, for the sentences below."""
+    if command == LEVEL_COMMAND and level_percent is not None:
+        return f"{level_percent:g}%"
+    return str(command)
+
+
+def explain(
+    decision: str,
+    reasons: tuple[str, ...] | list[str],
+    device: str | None,
+    command: str | None,
+    level_percent: float | None = None,
+) -> str:
     labels = {
         "prompt_injection": "I won't follow instructions to ignore safety rules.",
         "rbac": "This home is not yours.",
         "unclear_action": "Say which device to turn on or off.",
         "unknown_device": "That device is not on this home.",
-        "critical_device": "The refrigerator is critical and cannot be switched off.",
+        "critical_device": "The refrigerator is critical and cannot be switched off or turned down.",
+        "level_out_of_range": f"A level must be between {LEVEL_MIN_PERCENT:g}% and {LEVEL_MAX_PERCENT:g}% of the device's rating. To stop it, ask to turn it off.",
+        "level_unsupported": "That device only goes on or off, so it has no level to set.",
         "not_controllable": "That device is not controllable.",
         "stale_telemetry": "Live energy data is missing or too old, so I will not start a load.",
         "grid_outage": "The grid is out, so I will not start a new load.",
@@ -107,6 +152,13 @@ def explain(decision: str, reasons: tuple[str, ...] | list[str], device: str | N
         "user_declined": "You cancelled the action. Nothing was sent.",
         "broker_unavailable": "The command could not be queued. Nothing changed on the device.",
     }
+    if command == LEVEL_COMMAND and decision in {"queued", "awaiting_confirmation", "applied"}:
+        target = f"setting the {device or 'device'} to {_what(command, level_percent)}"
+        if decision == "queued":
+            return f"The request for {target} is queued. The device has not changed until the worker reports a result."
+        if decision == "awaiting_confirmation":
+            return f"I can queue {target}. Confirm to continue. Nothing is sent until you confirm."
+        return f"The virtual {device or 'device'} now runs at {_what(command, level_percent)}. The next telemetry tick includes it."
     if decision == "queued":
         return (
             f"The request to turn {command} the {device or 'device'} is queued. "
@@ -132,7 +184,7 @@ def explain(decision: str, reasons: tuple[str, ...] | list[str], device: str | N
 
 def _checks(facts: ActionFacts, blocked: set[str]) -> dict[str, str]:
     reserve = "not_applicable"
-    starting = facts.command in {"on", "schedule"}
+    starting = facts.command in STARTING_COMMANDS
     if starting and facts.battery_present:
         reserve = "fail" if {"battery_below_reserve", "battery_unknown"} & blocked else "pass"
     power = "not_applicable"
@@ -151,4 +203,9 @@ def _checks(facts: ActionFacts, blocked: set[str]) -> dict[str, str]:
         "kill_switch": "blocked" if "kill_switch" in blocked else "off",
         "battery_reserve": reserve,
         "device_power": power,
+        "level_bounds": (
+            "not_applicable"
+            if facts.command != LEVEL_COMMAND
+            else "fail" if {"level_out_of_range", "level_unsupported"} & blocked else "pass"
+        ),
     }

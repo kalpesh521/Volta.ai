@@ -3,6 +3,7 @@ Feature flags and kill switches (doc 04 §6).
 
     ai.llm.enabled               off → every answer is the deterministic one built from verified facts
     ai.agent.<name>.enabled      off → that agent is not run; the answer says its information is unavailable
+    ai.memory.read.enabled       off → saved long-term memory is not shown to the answer model (still saved and listed)
 
 A flag is on unless it is switched off. There are two places to switch one off:
 
@@ -29,13 +30,14 @@ from app.agents_platform.infra.redis import KEY_PREFIX, RedisProvider
 logger = logging.getLogger("volta.agents.flags")
 
 LLM_FLAG = "ai.llm.enabled"
+MEMORY_READ_FLAG = "ai.memory.read.enabled"
 
 
 def agent_flag(agent: AgentName) -> str:
     return f"ai.agent.{agent.value}.enabled"
 
 
-KNOWN_FLAGS: frozenset[str] = frozenset({LLM_FLAG, *(agent_flag(a) for a in AgentName)})
+KNOWN_FLAGS: frozenset[str] = frozenset({LLM_FLAG, MEMORY_READ_FLAG, *(agent_flag(a) for a in AgentName)})
 
 
 def parse_disabled(csv: str) -> frozenset[str]:
@@ -57,6 +59,10 @@ class FlagSnapshot:
     @property
     def llm_enabled(self) -> bool:
         return self.enabled(LLM_FLAG)
+
+    @property
+    def memory_read_enabled(self) -> bool:
+        return self.enabled(MEMORY_READ_FLAG)
 
     def agent_enabled(self, agent: AgentName) -> bool:
         return self.enabled(agent_flag(agent))

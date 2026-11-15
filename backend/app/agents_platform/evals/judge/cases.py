@@ -21,13 +21,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app.agents_platform.orchestration.command_intents import CommandIntent
+from app.agents_platform.orchestration.planning_intents import PlanningIntent
 from app.modules.assistant.domain.intents import Intent
 from app.modules.assistant.evals.cases import EvalDatasetError
 
 DEFAULT_CASES_PATH = Path(__file__).with_name("judge_cases.jsonl")
 _KEYS = frozenset({"id", "tags", "question", "intents", "facts", "analytics", "freshness", "expect"})
 _REQUIRED = frozenset({"id", "question", "intents", "facts", "analytics", "freshness"})
-_INTENTS = frozenset(i.value for i in Intent)
+# The legacy intents, the planning ones (forecast, optimize, bill_estimate) and the command ones. The model only writes
+# an answer for the first two kinds (a command's reply is fixed text), but a snapshot may carry any intent the prompt shows.
+_INTENTS = frozenset(i.value for i in (*Intent, *PlanningIntent, *CommandIntent))
 
 
 @dataclass(frozen=True)

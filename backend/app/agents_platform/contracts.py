@@ -30,10 +30,14 @@ class AgentName(StrEnum):
     FORECAST = "forecast"
     OPTIMIZER = "optimizer"
     BILL_TARIFF = "bill_tariff"
+    # Command agents. Each acts on an explicit instruction in the message, answers itself with fixed wording (no LLM
+    # writes the reply) and, like DEVICE_ACTION, runs alone.
+    MEMORY = "memory"  # "remember that ...": saves one masked fact the user asked to keep
+    AUTOMATION_RULE = "automation_rule"  # "notify me when ...": drafts a rule that is stored pending the user's approval
 
 
-# The planner enforces that `DEVICE_ACTION` is exclusive: it can change the world, so it never
-# shares a plan with another agent. The others may run side by side.
+# The planner enforces that `DEVICE_ACTION`, `MEMORY` and `AUTOMATION_RULE` are exclusive: each writes something (a
+# proposal, a saved fact, a pending rule), so none shares a plan with another agent. The others may run side by side.
 MAX_AGENTS_PER_PLAN = 4
 
 
