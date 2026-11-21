@@ -8,7 +8,9 @@ slice owns its own composition root. Tests override `get_google_oauth_client`
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents_platform.cache import cache_for_erasure
 from app.agents_platform.erasure import UserDataEraser, default_storage
+from app.ai.config import get_ai_settings
 from app.ai.checkpointer import checkpointer_provider
 from app.core.database import get_db
 from app.modules.auth.oauth.base import OAuthProviderClient
@@ -50,7 +52,12 @@ def get_auth_service(
     password_reset_repo: PasswordResetRepository = Depends(get_password_reset_repository),
     db: AsyncSession = Depends(get_db),
 ) -> AuthService:
-    eraser = UserDataEraser(db, checkpoints=checkpointer_provider, storage=default_storage())
+    eraser = UserDataEraser(
+        db,
+        checkpoints=checkpointer_provider,
+        storage=default_storage(),
+        semantic_cache=cache_for_erasure(get_ai_settings()),
+    )
     return AuthService(user_repo, token_service, password_reset_repo, erase_user_data=eraser.erase)
 
 

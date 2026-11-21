@@ -589,6 +589,34 @@ async def test_a_budget_spent_between_admission_and_the_hold_degrades_instead_of
     await platform.budget.release(first.reservation)
 
 
+async def test_a_request_that_runs_without_the_model_holds_no_tokens():
+    """It will spend none, so a hold would only starve the user's other requests until it was given back."""
+    from app.agents_platform.api.admission import DEGRADED_LLM_OFF, hold_budget
+
+    platform = build_platform(settings())
+    admission = Admission(
+        tier=Tier.FREE,
+        flags=await platform.flags.snapshot(),
+        budget=await platform.budget.status(USER, Tier.FREE),
+        degraded_reason=DEGRADED_LLM_OFF,
+    )
+    assert not admission.llm_allowed
+
+    result = await hold_budget(platform, admission, USER)
+
+    assert result is admission and result.reservation is None
+    assert (await platform.budget.status(USER, Tier.FREE)).used == 0, "nothing may be held while the model is off"
+
+
+async def test_a_request_with_budgets_switched_off_holds_nothing_either():
+    from app.agents_platform.api.admission import hold_budget
+
+    platform = build_platform(settings())
+    admission = Admission(tier=Tier.FREE, flags=await platform.flags.snapshot(), budget=None)
+    assert await hold_budget(platform, admission, USER) is admission
+    assert (await platform.budget.status(USER, Tier.FREE)).used == 0
+
+
 # --- a stream that is closed or fails -------------------------------------------------------------
 
 
@@ -671,3 +699,24 @@ async def test_the_whole_hold_lifecycle_over_real_redis():
         await platform.budget.settle(USER, Tier.FREE, a.reservation, 120)
         await platform.budget.release(b.reservation)
         assert (await platform.budget.status(USER, Tier.FREE)).used == 120
+
+
+async def test_releasing_a_reservation_that_was_already_settled_is_not_counted_as_a_release():
+    """The metric `released` means a request that did not finish: a settled one must never inflate it, even if release runs after."""
+    from app.core.metrics import BUDGET_RESERVATIONS
+
+    def released() -> float:
+        return BUDGET_RESERVATIONS.labels(tier="free", outcome="released")._value.get()
+
+    budget = TokenBudget(InMemoryBudgetStore(), settings(), clock=lambda: at(2026, 11, 15))
+    settled = await budget.admit(USER, Tier.FREE)
+    await budget.settle(USER, Tier.FREE, settled.reservation, 50)
+    before = released()
+    await budget.release(settled.reservation)
+    await budget.release(settled.reservation)
+    assert released() == before
+
+    abandoned = await budget.admit(USER, Tier.FREE)
+    await budget.release(abandoned.reservation)
+    await budget.release(abandoned.reservation)  # twice: still one release
+    assert released() == before + 1

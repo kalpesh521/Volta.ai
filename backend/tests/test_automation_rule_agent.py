@@ -839,3 +839,24 @@ async def test_over_http_another_users_pending_rule_is_not_visible_or_approvable
     assert (await client.get(BASE, headers=stranger)).json() == []
     stolen = await client.post(f"{BASE}/{mine['id']}/approve", json={"fingerprint": mine["fingerprint"]}, headers=stranger)
     assert stolen.status_code == 404
+
+
+async def test_the_agent_drafts_with_the_prompt_version_it_was_given_and_the_default_otherwise(db_session):
+    from app.agents_platform.agents.automation_rule.prompt import PROMPT_VERSION
+
+    user = await make_user(db_session)
+    llm = ScriptedRuleLLM(draft(battery_rule()))
+    agent = agent_for(db_session, user, llm)
+    assert agent._prompt_version == PROMPT_VERSION
+
+    await agent.run(call())
+    assert llm.calls == 1 and "You translate one request" in llm.prompts[0][0].content
+
+
+async def test_an_agent_cannot_be_built_with_an_unknown_prompt_version(db_session):
+    user = await make_user(db_session)
+    with pytest.raises(ValueError, match="unknown rules drafting prompt version"):
+        AutomationRuleAgent(
+            llm=ScriptedRuleLLM(draft(battery_rule())), data=Data(), store=AutomationService(db_session, max_rules=10, max_pending=5),
+            settings=AISettings(_env_file=None), user_id=user.id, household_id=HOME, prompt_version="nope",
+        )

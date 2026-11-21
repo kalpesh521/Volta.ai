@@ -12,7 +12,8 @@ only exists under the compose profile `judge`. Nothing in the repository starts 
 unless you pass `--allow-same-model`) and the platform store is Redis (the API and this process must share the queue). Every
 call is under two hard caps, `AI_JUDGE_SAMPLE_MAX_CALLS_PER_DAY` (kept in Redis, survives restarts) and
 `AI_JUDGE_SAMPLE_MAX_CALLS_PER_RUN`; samples beyond them are counted as skipped by the cap and dropped. Three model errors in a row
-stop the worker with exit status 1. Run ONE replica: two would each take the daily headroom.
+stop the worker with exit status 1. The daily cap is one atomic counter in Redis, so replicas cannot overshoot it together;
+the per-run cap is per process, so run ONE replica unless you want the per-run cap multiplied by the number of replicas.
 
 Scores go to Prometheus (`volta_judge_*`, on `WORKER_METRICS_PORT`) and to `AI_JUDGE_SAMPLE_LOG_PATH` as JSON lines.
 `python -m app.agents_platform.online.comparison` reads that file to compare a canary prompt with the control.

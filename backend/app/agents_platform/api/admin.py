@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.api.deps import get_platform
 from app.agents_platform.budgets.tiers import Tier, daily_token_limit, monthly_token_limit
+from app.agents_platform.model_routing import describe_routing
 from app.agents_platform.platform import Platform
 from app.agents_platform.registry.models import describe_models
 from app.ai.llm.gateway import StructuredLLM
@@ -75,6 +76,8 @@ class PlatformStatus(BaseModel):
     budget: dict[str, object]
     online: dict[str, object]
     stores: dict[str, str]
+    # Model routing (doc 20): tiers in the order a call tries them, the rule settings and per-model breaker states.
+    routing: dict[str, object] = {}
 
 
 def _admin(user: User = Depends(get_current_user)) -> User:
@@ -114,6 +117,7 @@ async def platform_status(
             "canary": {"prompt_version": platform.prompts.canary.version, "fraction": platform.prompts.canary.fraction},
         },
         stores={"platform": s.AI_PLATFORM_STORE, "pii_vault": s.AI_PII_VAULT_BACKEND},
+        routing=describe_routing(platform.router),
     )
 
 

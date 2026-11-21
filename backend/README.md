@@ -268,7 +268,29 @@ personal-data masking), per-user daily token budgets by plan tier, per-agent kil
 Trajectory evals: `python -m app.agents_platform.evals`. Real-model v1/v2 parity with a hard cap on model calls:
 `python -m app.agents_platform.evals.parity --help`.
 
-Operators (Suryaa admins): `GET /v2/assistant/admin/platform`, `PUT|DELETE /v2/assistant/admin/flags/{flag}` (kill switches, no deploy).
+Operators (Suryaa admins): `GET /v2/assistant/admin/platform`, `PUT|DELETE /v2/assistant/admin/flags/{flag}` (kill switches, no deploy),
+`GET|PUT /v2/assistant/admin/users/{id}/tier` (move a user between `free` and `plus`).
+
+Conversation history (**off** until `AI_HISTORY_STORE_ANSWERS=true`; masked, owner-only, retention `AI_HISTORY_RETENTION_DAYS`):
+`GET /v2/assistant/conversations`, `.../export`, `.../{id}/messages`, `DELETE .../{id}` and `DELETE .../conversations`.
+A request that runs out of time answers with what finished (marked partial, confidence capped at medium) instead of a 504.
+
+Operating tools (all run from `backend/`; none calls a model unless stated):
+
+```bash
+python -m app.agents_platform.preflight --offline          # PASS/WARN/FAIL checklist for a real-model run; --ping --max-calls 1 makes ONE call
+python -m app.agents_platform.evals.redteam                # nightly guard red-team, exit 1 below a category floor (CI: redteam-nightly)
+python -m app.agents_platform.online.comparison            # recommend promote/hold/rollback for a canary prompt from sampled judge scores
+python -m app.workers.judge_sampler --once                 # SPENDS REAL MODEL CALLS under hard caps; needs Redis and AI_JUDGE_LLM_MODEL
+python -m app.agents_platform.evals.classifier --max-calls 30  # grey-zone classifier quality: prints the plan, sends nothing without --execute
+python -m app.agents_platform.evals.rules --max-calls 40       # rule-drafting quality: same, dry run by default
+PYTHONPATH=. python scripts/ingest_loadtest.py --timescale-url <scratch db> --rabbitmq-url <url>   # ingest throughput on real RabbitMQ and Timescale
+TEST_GATEWAY=1 pytest tests/test_gateway_live.py           # starts a throwaway Traefik container from deploy/gateway and tests it
+```
+
+Budgets, online judging, the canary, push, history and erasure are configured in `.env.example`; how each works and where it stops is in
+[docs/multi-agent/18-phase3-4-build-notes.md](../docs/multi-agent/18-phase3-4-build-notes.md) sections 12 to 14; every evaluation that needs a real model is in
+[docs/multi-agent/19-real-model-runbook.md](../docs/multi-agent/19-real-model-runbook.md).
 
 Set one provider key in `.env`. OpenRouter: `AI_LLM_PROVIDER=openrouter`,
 `AI_LLM_MODEL=openai/gpt-4o-mini` (any OpenRouter model id), `OPENROUTER_API_KEY=...`.

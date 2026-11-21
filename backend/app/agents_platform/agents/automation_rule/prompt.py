@@ -20,6 +20,9 @@ from app.agents_platform.automation.templates import TEMPLATES
 from app.agents_platform.automation.validation import ValidationContext
 
 PROMPT_VERSION = "2026-11-14.rules.v1"
+# Every drafting prompt that can run, oldest first. The prompt registry (`registry/prompts.py`) registers these under the name
+# `rules`; add a new version beside the old one, never edit one in place.
+PROMPT_VERSIONS: tuple[str, ...] = (PROMPT_VERSION,)
 
 _SYSTEM = """You translate one request from a homeowner into an automation rule for Suryaa, a home solar-energy assistant.
 You only translate. A validator checks your rule, the homeowner reads it in plain words and approves it, and only then does a
@@ -117,8 +120,14 @@ def _devices(ctx: ValidationContext, names: Mapping[str, str]) -> list[dict[str,
     ]
 
 
-def system_prompt(ctx: ValidationContext, names: Mapping[str, str], *, timezone: str) -> str:
-    return _SYSTEM.format(
+_SYSTEMS: dict[str, str] = {PROMPT_VERSION: _SYSTEM}
+
+
+def system_prompt(ctx: ValidationContext, names: Mapping[str, str], *, timezone: str, version: str = PROMPT_VERSION) -> str:
+    template = _SYSTEMS.get(version)
+    if template is None:  # the registry already refuses an unknown version at startup; this guards a direct caller
+        raise ValueError(f"no rules drafting prompt version {version!r}; known: {', '.join(_SYSTEMS)}")
+    return template.format(
         version="1.0",
         timezone=timezone,
         max_windows=MAX_SCHEDULE_WINDOWS,
@@ -149,9 +158,10 @@ def draft_messages(
     *,
     timezone: str,
     repair: RepairRequest | None = None,
+    version: str = PROMPT_VERSION,
 ) -> list[BaseMessage]:
     messages: list[BaseMessage] = [
-        SystemMessage(content=system_prompt(ctx, names, timezone=timezone)),
+        SystemMessage(content=system_prompt(ctx, names, timezone=timezone, version=version)),
         HumanMessage(content=f"<request>\n{question}\n</request>"),
     ]
     if repair is not None:

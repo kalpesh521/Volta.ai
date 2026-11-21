@@ -20,7 +20,8 @@ Every query is by the user's id (or by the ids of homes that user owns), so noth
 
 **Kept on purpose** (`KEPT`, each with its reason): see below. **Not reachable from here** (`NOT_COVERED`): the telemetry
 readings in TimescaleDB and the Redis live snapshot are keyed by home id only, live in other stores, and have no delete
-API; the Redis platform state (budgets, PII vault) expires by TTL.
+API; the Redis platform state (budgets, PII vault) expires by TTL. The user's semantic-cache entries (doc 21) are deleted
+here when a cache is passed (`semantic_cache`), and otherwise expire by their TTL.
 
 `test_erasure.py` checks two things: a deleted user leaves no row in any table of `ERASED`, and every table in the schema
 that holds a user or home id is listed in exactly one of `ERASED`, `KEPT` or `NOT_PERSONAL`, so a new table cannot be added
@@ -33,6 +34,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from typing import Protocol
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -105,6 +107,10 @@ NOT_COVERED = MappingProxyType(
         "telemetry_ticks (TimescaleDB)": "keyed by home id, a separate database, no delete API; the table's own retention applies",
         "live snapshot (Redis)": "keyed by home id; expires on its own",
         "platform state (Redis: budgets, PII vault, locks)": "expires by TTL; holds no text beyond masked tokens",
+    "semantic answer cache (Redis or process memory)": (
+        "erased by user id when `semantic_cache` is passed (the API does, see `cache_for_erasure`); if the store cannot be "
+        "reached the erasure fails before any row is deleted; otherwise every entry expires by AI_SEMANTIC_CACHE_TTL_SECONDS"
+    ),
         "shared knowledge documents the user uploaded as an administrator": "public documents, not personal data; the owner link is set to NULL by the database",
     }
 )
@@ -117,10 +123,15 @@ class ErasureReport:
     rows: dict[str, int] = field(default_factory=dict)
     checkpoint_threads: int = 0
     files: int = 0
+    cache_scopes: int = 0  # semantic-cache buckets removed (doc 21)
 
     @property
     def total_rows(self) -> int:
         return sum(self.rows.values())
+
+
+class CacheEraser(Protocol):
+    async def erase_user(self, user_id: uuid.UUID) -> int: ...
 
 
 class UserDataEraser:
@@ -131,11 +142,13 @@ class UserDataEraser:
         checkpoints: CheckpointerProvider | None = None,
         storage: DocumentStorage | None = None,
         memory: MemoryService | None = None,
+        semantic_cache: CacheEraser | None = None,
     ) -> None:
         self._db = db
         self._checkpoints = checkpoints
         self._storage = storage
         self._memory = memory or MemoryService(db)
+        self._semantic_cache = semantic_cache
 
     async def erase(self, user_id: uuid.UUID) -> ErasureReport:
         """Erase the user's data. The caller commits, and then deletes the account row (see the module docstring)."""
@@ -152,6 +165,9 @@ class UserDataEraser:
         if threads and self._checkpoints is not None:
             await self._checkpoints.delete_threads(threads)
         report.checkpoint_threads = len(threads) if self._checkpoints is not None else 0
+        # Like the checkpoints: outside the transaction and before any row goes, so a failure leaves a retryable erasure.
+        if self._semantic_cache is not None:
+            report.cache_scopes = await self._semantic_cache.erase_user(user_id)
 
         report.rows["user_memory_items"] = await self._memory.erase_user(user_id)
         recommender = RecommendationService(db)

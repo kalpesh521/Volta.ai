@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.agents_platform.contracts import AgentName, AgentStatus
 from app.agents_platform.agents.device_action.schemas import ActionResponse
-from app.modules.assistant.schemas import AskRequest, AssistantResponse
+from app.modules.assistant.schemas import AskRequest, AssistantMeta, AssistantResponse
 
 CONVERSATION_ID_PATTERN = r"^[a-f0-9]{32}$"
 
@@ -58,12 +58,26 @@ class BudgetOut(BaseModel):
     monthly: MonthlyBudgetOut | None = Field(default=None, description="The tenant's monthly budget; absent when it is off.")
 
 
+class CacheOut(BaseModel):
+    """Present on an answer reused from the semantic cache (docs/multi-agent/21)."""
+
+    hit: bool = True
+    similarity: float = Field(description="Cosine similarity between this question and the cached one.")
+    model: str = Field(description="The model that wrote the cached answer.")
+    tokens_saved: int = Field(description="Tokens the cached answer's original model call used: what this request did not spend.")
+
+
+class SupervisorMeta(AssistantMeta):
+    cache: CacheOut | None = Field(default=None, description="Set when the answer came from the semantic cache.")
+
+
 class SupervisorResponse(AssistantResponse):
     conversation_id: str
     route: str = Field(description="single, multi, exclusive or refusal")
     agents: list[AgentRunOut]
     guard: GuardOut | None = None
     budget: BudgetOut | None = None
+    meta: SupervisorMeta
     proposal: ActionResponse | None = Field(
         default=None,
         description="A device action waiting for confirmation. Confirm it with /assistant/actions/{id}/confirm.",

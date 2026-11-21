@@ -70,6 +70,10 @@ AC = {**HEATER, "device_id": "dev_air_conditioner", "device_name": "Air conditio
         ("stop the water heater now, do not set it to 60 percent", "water_heater", "off", None, None),
         ("turn on the water heater for 30 minutes", "water_heater", "on", None, 30),
         ("schedule the washing machine for 30 minutes at 50%", "washing_machine", "schedule", None, 30),
+        # "charge to N%" is a battery state-of-charge target, not a power level: it must never become a set_level command.
+        ("charge the EV to 80%", "ev_charger", None, None, None),
+        ("Charge my EV charger to 80 percent", "ev_charger", None, None, None),
+        ("put the geyser at 50%", "water_heater", "set_level", 50.0, None),
     ],
 )
 def test_a_level_is_read_only_from_an_explicit_percentage(question, device, command, level, minutes):
@@ -196,6 +200,12 @@ def test_the_wording_names_the_level_and_the_refusals_are_explained():
     assert "only goes on or off" in explain("rejected", ["level_unsupported"], "washing_machine", "set_level", 50.0)
 
 
+@pytest.mark.parametrize("decision", ["awaiting_confirmation", "queued", "applied"])
+def test_every_sentence_says_the_level_is_a_share_of_the_devices_rated_power(decision):
+    """A bare "80%" reads as a battery target or a temperature; the user confirms this sentence, so it must say what it is."""
+    assert "60% of its rated power" in explain(decision, [], "ev_charger", "set_level", 60.0)
+
+
 # -------------------------------------------------------------------------------------------- the device worker
 
 
@@ -305,13 +315,13 @@ async def test_a_level_is_proposed_with_its_checks_and_nothing_is_queued_before_
     body = await propose(client, headers, "Set the water heater to 60 percent")
 
     assert body["status"] == "awaiting_confirmation" and body["command"] == "set_level" and body["level_percent"] == 60.0
-    assert "60%" in body["message"] and "Nothing is sent until you confirm" in body["message"]
+    assert "60% of its rated power" in body["message"] and "Nothing is sent until you confirm" in body["message"]
     assert body["checks"]["level_bounds"] == "pass" and body["checks"]["kill_switch"] == "off"
     assert await counts(db_session) == (0, 0) and publisher.commands == []
     stored = await client.get(f"/assistant/actions/{body['proposal_id']}", headers=headers)
     assert stored.json()["level_percent"] == 60.0 and stored.json()["command"] == "set_level", "readable again from the stored proposal"
     waiting = (await client.get("/assistant/notifications", headers=headers)).json()
-    assert any("60%" in n["body"] for n in waiting if n["kind"] == "action_waiting_confirmation")
+    assert any("60% of its rated power" in n["body"] for n in waiting if n["kind"] == "action_waiting_confirmation")
 
 
 async def test_declining_or_rejecting_a_level_sends_nothing(client, db_session, publisher):
@@ -573,3 +583,69 @@ def test_the_outbox_and_the_publisher_carry_the_level_and_old_rows_still_load():
 
     old = DeviceCommand(**{"command_id": "c", "household_id": "h", "user_id": "u", "device": "water_heater", "command": "on", "duration_minutes": None, "power_kw": 2.0})
     assert old.level_percent is None, "a row written before this change has no level and loads as before"
+
+
+# ------------------------------------------------------------------------ the broker message
+
+
+class _FakeQueue:
+    async def bind(self, exchange, routing_key):
+        self.bound = (exchange, routing_key)
+
+
+class _FakeExchange:
+    def __init__(self) -> None:
+        self.published: list[tuple[object, str]] = []
+
+    async def publish(self, message, routing_key):
+        self.published.append((message, routing_key))
+
+
+class _FakeChannel:
+    def __init__(self, exchange: _FakeExchange) -> None:
+        self._exchange = exchange
+
+    async def declare_exchange(self, *args, **kwargs):
+        return self._exchange
+
+    async def declare_queue(self, *args, **kwargs):
+        return _FakeQueue()
+
+
+class _FakeConnection:
+    def __init__(self, exchange: _FakeExchange) -> None:
+        self._exchange = exchange
+        self.closed = False
+
+    async def channel(self, **kwargs):
+        return _FakeChannel(self._exchange)
+
+    async def close(self):
+        self.closed = True
+
+
+async def test_the_message_on_the_wire_carries_the_level_and_the_draw(monkeypatch):
+    """The simulator's consumer reads this JSON: a level that is dropped here would run the device at full power."""
+    from app.agents_platform.agents.device_action import publisher as publisher_module
+    from app.agents_platform.agents.device_action.publisher import DeviceCommand, RabbitDevicePublisher
+
+    exchange = _FakeExchange()
+    connection = _FakeConnection(exchange)
+
+    async def connect(*args, **kwargs):
+        return connection
+
+    monkeypatch.setattr(publisher_module.aio_pika, "connect_robust", connect)
+    command = DeviceCommand(
+        command_id="cmd-1", household_id="home_x", user_id="u1", device="water_heater", command="set_level",
+        duration_minutes=30, power_kw=1.2, level_percent=60.0,
+    )
+
+    assert await RabbitDevicePublisher("amqp://x", "telemetry", "q", "device.command").publish(command) == "cmd-1"
+
+    (message, routing_key), = exchange.published
+    body = json.loads(message.body)
+    assert routing_key == "device.command" and connection.closed
+    assert (body["command"], body["level_percent"], body["power_kw"], body["duration_minutes"]) == ("set_level", 60.0, 1.2, 30)
+    assert body["applied"] is False and body["command_id"] == "cmd-1"
+    assert handle_device_command(body)["applied"] is True, "what the publisher sends is what the worker accepts"

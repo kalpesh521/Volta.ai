@@ -438,3 +438,46 @@ async def test_record_turn_writes_nothing_when_off_or_blocked(db_session):
     assert await stored(db_session) == []
     assert await on.record_turn(ref, guard_decision="review", **common) is True  # grey-zone answers are answers
     assert len(await stored(db_session)) == 1
+
+
+# --- the list title ----------------------------------------------------------------------------------
+
+
+def test_a_long_first_question_becomes_a_short_one_line_title():
+    long_question = "Why   is my battery\ndraining so fast every single evening when the sun goes down and nobody is home at all?"
+    title = history_service._title(long_question)
+    assert len(title) <= history_service.TITLE_CHARS and title.endswith("…")  # a cut that ends on a space is trimmed
+    assert not title.endswith(" …")
+    assert "\n" not in title and "  " not in title
+    assert title.startswith("Why is my battery draining")
+
+
+def test_a_short_question_is_its_own_title_with_spacing_tidied():
+    assert history_service._title("  How much   solar today? ") == "How much solar today?"
+    exactly = "x" * history_service.TITLE_CHARS
+    assert history_service._title(exactly) == exactly
+
+
+# --- rate limits -------------------------------------------------------------------------------------
+
+
+async def test_the_export_and_the_deletes_are_rate_limited_like_other_writes_and_plain_reads_are_not(client, fake_llm, history_on):
+    headers, _, _ = await _home(client, "history-limit@example.com")
+    limit = int(AISettings().RATE_LIMIT_ASSISTANT.split("/")[0])
+
+    for _ in range(limit):
+        assert (await client.get(f"{CONVERSATIONS}/export", headers=headers)).status_code == 200
+    assert (await client.get(f"{CONVERSATIONS}/export", headers=headers)).status_code == 429
+
+    # Another user is counted separately (so the first user's limit did not touch them).
+    other, _, _ = await _home(client, "history-limit-2@example.com")
+    for _ in range(limit):
+        assert (await client.delete(CONVERSATIONS, headers=other)).status_code == 200
+    assert (await client.delete(CONVERSATIONS, headers=other)).status_code == 429
+    for _ in range(limit):  # one conversation: an id that is not theirs is a 404, and still counts against the limit
+        assert (await client.delete(f"{CONVERSATIONS}/not-mine", headers=other)).status_code == 404
+    assert (await client.delete(f"{CONVERSATIONS}/not-mine", headers=other)).status_code == 429
+
+    # Reads of the list are not limited by this decorator: the 21st call still answers.
+    for _ in range(limit + 1):
+        assert (await client.get(CONVERSATIONS, headers=other)).status_code == 200

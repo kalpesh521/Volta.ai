@@ -19,6 +19,7 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage
 
+from app.agents_platform.agents.automation_rule import prompt as rules_prompt
 from app.agents_platform.registry.canary import Arm, CanaryConfig, assign_arm
 from app.ai.config import AISettings
 from app.core.metrics import PROMPT_ARM_REQUESTS
@@ -26,6 +27,7 @@ from app.modules.assistant import prompts
 
 ANSWER = "answer"
 ROUTER = "router"
+RULES = "rules"  # the Automation Rule agent's drafting prompt
 
 # name -> (versions in release order, default). The default is the version that has been measured.
 _REGISTERED: dict[str, tuple[tuple[str, ...], str]] = {
@@ -34,6 +36,7 @@ _REGISTERED: dict[str, tuple[tuple[str, ...], str]] = {
         prompts.PROMPT_VERSION,
     ),
     ROUTER: ((prompts.PROMPT_VERSION,), prompts.PROMPT_VERSION),
+    RULES: (rules_prompt.PROMPT_VERSIONS, rules_prompt.PROMPT_VERSION),
 }
 
 
@@ -72,6 +75,7 @@ class ResolvedPrompts:
 
     answer_version: str = prompts.PROMPT_VERSION
     router_version: str = prompts.PROMPT_VERSION
+    rules_version: str = rules_prompt.PROMPT_VERSION
     canary: CanaryConfig = CanaryConfig()
     arm: str | None = None  # None: no canary is running
 
@@ -92,6 +96,7 @@ class ResolvedPrompts:
         return {
             ANSWER: {"active": self.answer_version, "registered": versions(ANSWER)},
             ROUTER: {"active": self.router_version, "registered": versions(ROUTER)},
+            RULES: {"active": self.rules_version, "registered": versions(RULES)},
         }
 
 
@@ -113,5 +118,6 @@ def resolve_prompts(settings: AISettings) -> ResolvedPrompts:
     return ResolvedPrompts(
         answer_version=answer,
         router_version=resolve(ROUTER, settings.AI_PROMPT_ROUTER_VERSION),
+        rules_version=resolve(RULES, settings.AI_PROMPT_RULES_VERSION),
         canary=resolve_canary(settings, answer),
     )

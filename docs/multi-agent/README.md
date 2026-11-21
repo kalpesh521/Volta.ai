@@ -27,6 +27,9 @@ Target architecture for moving Suryaa from one assistant graph to a production, 
 | 14 | [Phase 1 implementation](./14-phase1-implementation.md) | The supervisor, three agents, thread memory, regeneration, streaming and trajectory evals: how they work, configure and operate, known limits |
 | 15 | [Phase 2 implementation](./15-phase2-implementation.md) | Input guard, PII masking and vault, token budgets, policy checks, kill switches and the prompt and model registry; plus the Phase 1 wrap-up (the `actions/` move, conversation lock, real-model parity with a capped spend) |
 | 16 | [Phase 3 implementation](./16-phase3-implementation.md) | Carry-over gate, part 1: the L3 answer-quality judge (frozen cases, rubric, pairwise A/B, calibration, hard call cap) and answer prompt v6 |
+| 17 | [Phase 5 operations](./17-phase5-operations.md) | Batched ingest, several API workers, the gateway and the simulator's trace headers: what was verified and what was not |
+| 21 | [Semantic answer cache](./21-semantic-cache.md) | Reusing a model answer for a paraphrased knowledge question: what is cached and never is, keys and invalidation, privacy, offline threshold evaluation, limits SC1-SC10. Off by default |
+| 19 | [Real-model runbook](./19-real-model-runbook.md) | Every evaluation that needs a real model: exact command, call count, what it needs from you, and what the result means. Prepared, not run |
 | 18 | [Phase 3 and 4 build notes](./18-phase3-4-build-notes.md) | Forecast, optimizer, bill and tariff, long-term memory, ingest safety, retrieval, explain-and-do, multilingual guard, the device-command outbox, automation rules and their worker: what each does, how to run it, limits |
 
 ## The five rules that run through every document

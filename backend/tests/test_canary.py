@@ -277,6 +277,15 @@ def test_a_significant_but_tiny_difference_is_not_worth_acting_on():
     assert verdict.recommendation is Recommendation.HOLD
 
 
+def test_a_significant_but_tiny_drop_is_not_worth_a_rollback_either():
+    verdict = compare(
+        [*arm_samples("control", 4000, 4.04, seed=17, spread=0.3), *arm_samples("canary", 4000, 4.00, seed=18, spread=0.3)],
+        min_effect=0.1,
+    )
+    assert verdict.overall.high < 0 and verdict.overall.delta > -0.1, "significant, but smaller than the effect worth acting on"
+    assert verdict.recommendation is Recommendation.HOLD
+
+
 def test_a_big_difference_in_a_small_noisy_sample_is_not_significant_enough():
     def noisy(arm: str, centre: float, seed: int) -> list[Scored]:
         rng = random.Random(seed)  # one noisy draw per answer, shared by every criterion: a judge that swings answer to answer

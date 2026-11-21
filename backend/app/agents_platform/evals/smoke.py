@@ -67,14 +67,17 @@ from app.agents_platform.evals.synthetic_home import (
 )
 from app.agents_platform.guardrails.input_guard import Decision, InputGuard
 from app.agents_platform.guardrails.policy import AuthorizedTools
+from app.agents_platform.model_routing import build_router
 from app.agents_platform.orchestration.command_intents import detect_command
 from app.agents_platform.orchestration.runtime import SupervisorRuntime
 from app.agents_platform.orchestration.supervisor import build_supervisor
 from app.agents_platform.registry.prompts import resolve_prompts
-from app.ai.config import AISettings, LLMRole, get_ai_settings
+from app.ai.config import AISettings, LLMRole, ModelTarget, get_ai_settings
 from app.ai.errors import LLMInvocationError
 from app.ai.llm.factory import ChatModelFactory
 from app.ai.llm.gateway import LangChainStructuredLLM, StructuredLLM, StructuredResult
+from app.ai.llm.routed import TargetedLLM
+from app.ai.llm.routing import RequestFacts
 from app.modules.assistant.domain.intents import classify_by_rules
 from app.modules.assistant.evals.cases import EvalDatasetError
 from app.modules.assistant.tools.registry import build_energy_tools
@@ -224,17 +227,43 @@ class CallCappedLLM:
     async def ainvoke(
         self, role: LLMRole, schema: type, messages: Sequence[BaseMessage], *, config: Any = None
     ) -> StructuredResult:
+        return await self._spend(lambda: self._inner.ainvoke(role, schema, messages, config=config))
+
+    async def _spend(self, send: Callable[[], Awaitable[StructuredResult]]) -> StructuredResult:
+        """Check the cap, charge one call, send it. Every request to a provider goes through here."""
         if self.tripped or not self._budget.can_afford(1):
             self.refused += 1
             raise LLMInvocationError("model-call budget reached (smoke run cap)")
         self._budget.charge(1)
         try:
-            result = await self._inner.ainvoke(role, schema, messages, config=config)
+            result = await send()
         except Exception:
             self.consecutive_errors += 1
             raise
         self.consecutive_errors = 0
         return result
+
+
+class CallCappedTargetedLLM(CallCappedLLM):
+    """
+    The cap for a model that model routing can steer (doc 20): a call to a named model is charged exactly like any other,
+    so a routed attempt and its last-line retry are two charged calls and the cap still holds for every request sent.
+    """
+
+    def __init__(self, inner: TargetedLLM, budget: ModelCallBudget) -> None:
+        super().__init__(inner, budget)
+        self._targeted = inner
+
+    def role_target(self, role: LLMRole) -> ModelTarget:
+        return self._targeted.role_target(role)
+
+    def fallback_target(self) -> ModelTarget | None:
+        return self._targeted.fallback_target()
+
+    async def ainvoke_target(
+        self, target: ModelTarget, role: LLMRole, schema: type, messages: Sequence[BaseMessage], *, config: Any = None
+    ) -> StructuredResult:
+        return await self._spend(lambda: self._targeted.ainvoke_target(target, role, schema, messages, config=config))
 
 
 # --- report -----------------------------------------------------------------------------------------
@@ -263,6 +292,7 @@ class QuestionOutcome:
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
     capped: bool = False  # the cap stopped a call this question needed
+    answer_tier: str | None = None  # the routing tier that wrote the answer (doc 20); None when routing is off
 
 
 @dataclass
@@ -376,12 +406,18 @@ async def run_smoke(
     budget: ModelCallBudget,
     *,
     agents: dict[AgentName, Any] | None = None,
+    routing_plan: str = "plus",
 ) -> SmokeReport:
     """
     Ask each question once, in order. `llm` is wrapped so the cap holds for every call. Never raises for a question's
     failure: it is recorded and the next question runs, until the budget or the consecutive-error limit stops the run.
+
+    With AI_ROUTING_TIERS set, every call is routed as the service would route it for a `routing_plan` user with a full
+    budget (doc 20); the cap sits under the router, so each request actually sent is charged.
     """
-    capped = CallCappedLLM(llm, budget)
+    capped = CallCappedTargetedLLM(llm, budget) if isinstance(llm, TargetedLLM) else CallCappedLLM(llm, budget)
+    router = build_router(settings)
+    model: StructuredLLM = router.for_request(capped, RequestFacts(plan=routing_plan)) if router is not None else capped
     answer_target, router_target = settings.target(LLMRole.ANSWER), settings.target(LLMRole.ROUTER)
     prompts = resolve_prompts(settings)
     report = SmokeReport(
@@ -390,7 +426,7 @@ async def run_smoke(
         router_model=f"{router_target.provider}:{router_target.model}",
         prompt_version=prompts.answer_version,
     )
-    agents = agents if agents is not None else await synthetic_agents(capped, settings)
+    agents = agents if agents is not None else await synthetic_agents(model, settings)
     graph = build_supervisor(InMemorySaver())
     guard = InputGuard(settings)
     threads: dict[str, str] = {}
@@ -411,7 +447,7 @@ async def run_smoke(
         thread = thread or f"smoke:{question.id}"
         threads[question.id] = thread
 
-        runtime = SupervisorRuntime(agents=agents, llm=capped, settings=settings, prompts=prompts)  # type: ignore[arg-type]
+        runtime = SupervisorRuntime(agents=agents, llm=model, settings=settings, prompts=prompts)  # type: ignore[arg-type]
         outcome = QuestionOutcome(question.id, question.question, question.route, sorted(question.agents))
         before, refused_before, started = budget.used, capped.refused, time.perf_counter()
         try:
@@ -432,6 +468,7 @@ async def run_smoke(
             outcome.answer = dict(state.get("answer") or {})
             outcome.warnings = list(state.get("warnings", []))
             outcome.tokens = _tokens(state)
+            outcome.answer_tier = next((c.get("tier") for c in reversed(state.get("llm_calls", [])) if c.get("role") == "answer"), None)
             outcome.matched = outcome.route == question.route and set(outcome.agents) == set(question.agents)
         outcome.latency_ms = int((time.perf_counter() - started) * 1000)
         outcome.calls = budget.used - before
@@ -473,6 +510,13 @@ def render_plan(questions: Sequence[SmokeQuestion], settings: AISettings, budget
     ]
     if expected > budget.maximum:
         lines.append(f"the cap is below the expected cost: questions will be skipped once {budget.maximum} calls are spent")
+    router_plan = build_router(settings)
+    if router_plan is not None:
+        tiers = router_plan.describe()["tiers"]
+        lines.append(
+            "model routing ON (plan plus): " + "; ".join(f"{t}={','.join(m)}" for t, m in tiers.items())  # type: ignore[union-attr]
+            + ". A failed routed answer is retried once on the role model: each attempt is charged"
+        )
     for q, e in zip(questions, estimates):
         follows = f" (follows {q.follows})" if q.follows else ""
         lines.append(f"  {q.id:<38} {q.route:<9} {','.join(sorted(q.agents)) or '-':<42} ~{e.expected} call(s){follows}")

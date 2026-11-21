@@ -43,8 +43,10 @@ from app.agents_platform.agents.memory import MemoryAgent
 from app.agents_platform.agents.optimizer.agent import OptimizerAgent
 from app.agents_platform.agents.planning_data import AuthorizedData, GatewayPlanningData
 from app.agents_platform.api.admission import Admission, degraded_warning, hold_budget, settle_and_report
-from app.agents_platform.api.schemas import SupervisorResponse
+from app.agents_platform.model_routing import request_llm
+from app.agents_platform.api.schemas import CacheOut, SupervisorResponse
 from app.agents_platform.automation.service import AutomationService
+from app.agents_platform.cache import RequestCache
 from app.agents_platform.contracts import AgentName
 from app.agents_platform.conversations import ConversationRef, ConversationRepository
 from app.agents_platform.guardrails.input_guard import Decision, GuardedInput
@@ -60,12 +62,12 @@ from app.agents_platform.orchestration.runtime import SupervisorRuntime
 from app.agents_platform.orchestration.supervisor import RECURSION_LIMIT
 from app.agents_platform.platform import Platform
 from app.agents_platform.registry.entitlements import Entitlements
+from app.agents_platform.registry.prompts import ResolvedPrompts
 from app.agents_platform.response import results_of, to_response
-from app.ai.config import AISettings
-from app.ai.llm.gated import GatedLLM
+from app.ai.config import AISettings, LLMRole
 from app.ai.llm.gateway import StructuredLLM
 from app.core.exceptions import AppError
-from app.core.metrics import ASSISTANT_SECONDS, LLM_TOKENS, SUPERVISOR_REQUESTS
+from app.core.metrics import ASSISTANT_SECONDS, LLM_TOKENS, SEMANTIC_CACHE_LOOKUPS, SUPERVISOR_REQUESTS
 from app.modules.assistant.schemas import AssistantAnswer
 from app.modules.assistant.tools.gateway import EnergyDataGateway
 from app.modules.assistant.tools.registry import build_energy_tools
@@ -334,21 +336,19 @@ class SupervisorService:
         if vault_used:
             await self._platform.vault.store(request_id, guarded.tokens)
 
-        llm: StructuredLLM = (
-            self._llm
-            if admission.llm_allowed
-            else GatedLLM(self._llm, reason=admission.degraded_reason or "disabled")
-        )
+        # Off for this request (kill switch, spent budget) → gated; else routed when AI_ROUTING_TIERS is set (doc 20).
+        llm: StructuredLLM = request_llm(self._llm, admission, self._platform.router)
         entitlements = self._platform.entitlements.for_tier(admission.tier)
         prompts = self._platform.prompts.for_conversation(ref.id)  # the control, or the canary prompt for this conversation
         runtime = SupervisorRuntime(
-            agents=self._build_agents(system, user_id, request_id, llm, entitlements),
+            agents=self._build_agents(system, user_id, request_id, llm, entitlements, prompts),
             llm=llm,
             settings=self._settings,
             flags=admission.flags,
             prompts=prompts,
             entitlements=entitlements,
             memory=await self._read_memory(system, user_id, guarded, admission),
+            cache=self._request_cache(user_id, admission, prompts),
         )
         config = {
             "configurable": {"thread_id": ref.thread_id},
@@ -398,6 +398,44 @@ class SupervisorService:
             return {}
         return await self._memory.facts(user_id, system.household_id)
 
+    def _request_cache(
+        self, user_id: uuid.UUID, admission: Admission, prompts: ResolvedPrompts
+    ) -> RequestCache | None:
+        """
+        This request's semantic cache (doc 21), or None: the setting is off (the default, so `platform.semantic_cache` is
+        None), the runtime kill switch `ai.cache.semantic.enabled` is off, or the model is off for this request (a cached
+        answer is a model answer, so it follows the model's switch and budget).
+        """
+        cache = self._platform.semantic_cache
+        if cache is None:
+            return None
+        if not admission.flags.semantic_cache_enabled or not admission.llm_allowed:
+            SEMANTIC_CACHE_LOOKUPS.labels(outcome="skip", reason="disabled").inc()
+            return None
+        target, fallback = self._settings.target(LLMRole.ANSWER), self._settings.fallback_target()
+        return RequestCache(
+            cache,
+            user_id=user_id,
+            prompt_version=prompts.answer_version,
+            answer_model=f"{target.provider}:{target.model}",
+            fallback_model=fallback.model if fallback else None,
+        )
+
+    @staticmethod
+    def _with_cache_meta(response: SupervisorResponse, prepared: _Prepared) -> SupervisorResponse:
+        """On a cache hit, say so in `meta.cache`. Everything else in the response is this request's own."""
+        cache = prepared.runtime.cache
+        info = cache.meta() if cache is not None else None
+        if info is None:
+            return response
+        return response.model_copy(update={"meta": response.meta.model_copy(update={"cache": CacheOut(**info)})})
+
+    async def _commit_cache(self, prepared: _Prepared, state: dict[str, Any]) -> None:
+        """Store the request's model answer in the semantic cache if it is eligible. Never raises (`RequestCache.commit`)."""
+        cache = prepared.runtime.cache
+        if cache is not None:
+            await cache.commit(state, memory_in_prompt=bool(prepared.runtime.memory))
+
     async def _record_history(
         self, prepared: _Prepared, response: SupervisorResponse, answer: dict[str, str], state: dict[str, Any]
     ) -> None:
@@ -424,7 +462,13 @@ class SupervisorService:
         )
 
     def _build_agents(
-        self, system: SolarSystem, user_id: uuid.UUID, request_id: str, llm: StructuredLLM, entitlements: Entitlements
+        self,
+        system: SolarSystem,
+        user_id: uuid.UUID,
+        request_id: str,
+        llm: StructuredLLM,
+        entitlements: Entitlements,
+        prompts: ResolvedPrompts,
     ) -> dict[AgentName, Any]:
         gateway = EnergyDataGateway(self._energy, system)
         settings = self._settings
@@ -487,6 +531,7 @@ class SupervisorService:
                 settings=settings,
                 user_id=user_id,
                 household_id=system.household_id,
+                prompt_version=prompts.rules_version,
             )
         return agents
 
@@ -505,8 +550,10 @@ class SupervisorService:
             prompt_version=prepared.runtime.prompts.answer_version,
             prompt_arm=prepared.runtime.prompts.arm,
         )
+        response = self._with_cache_meta(response, prepared)
         unrestored = response.answer.model_dump()  # still holding guard tokens: the only form history may store
         response = await self._account(response, prepared, state)
+        await self._commit_cache(prepared, state)
         await self._record_history(prepared, response, unrestored, state)
         await self._record_memory_use(system, prepared, state)
         await self._conversations.touch(prepared.ref.id)

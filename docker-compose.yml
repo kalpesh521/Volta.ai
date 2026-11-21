@@ -246,7 +246,8 @@ services:
 
   automation-worker:
     # Evaluates users' approved automation rules on live telemetry (its own short-lived queue, so ingest is unaffected).
-    # Run ONE replica: rule state lives in the worker and two would both fire (see backend/app/workers/automation.py).
+    # Copies elect one leader through a Redis lease and the rest wait as standbys (failover, not scale-out: see
+    # backend/app/workers/automation.py). With AI_PLATFORM_STORE=memory the lease cannot see other processes: keep one replica.
     <<: *backend
     environment:
       <<: *backend-env

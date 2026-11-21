@@ -325,3 +325,48 @@ def test_an_ungated_turn_has_no_output_gate_in_its_path():
 def test_malformed_tier_and_disabled_fields_are_rejected(bad, message):
     with pytest.raises(EvalDatasetError, match=message):
         parse_trajectories([json.dumps({"id": "x", "turns": [{**GOOD_TURN, **bad}]})])
+
+
+# --- the compound cases (B5): composition is checked against what the clauses mean, not against the runner's own output -----
+
+# What a person asking each clause expects to need. Typed by hand and independent of the planner: a golden recorded from the
+# runner alone would pin whatever it did, including a half-answered question.
+CLAUSE_AGENTS = {
+    "battery": {"energy_insight"}, "solar": {"energy_insight"}, "device": {"energy_insight"}, "savings": {"energy_insight"},
+    "washer": {"energy_insight"}, "export": {"energy_insight"}, "fault": {"knowledge"}, "warranty": {"knowledge"},
+    "netmeter": {"knowledge"}, "forecast": {"forecast"}, "optimize": {"optimizer"}, "bill": {"bill_tariff"},
+}
+MERGE_RULE_EXTRAS = {"energy_insight", "knowledge"}  # what the merge rules may add (planner.py, planning_intents.merge_intents)
+
+
+def _compound_cases():
+    return [c for c in load_trajectories() if "compound" in c.tags]
+
+
+def test_there_are_at_least_80_compound_cases_across_every_kind_of_pair_and_twist():
+    cases = _compound_cases()
+    assert len(cases) >= 80
+    tags = set().union(*(c.tags for c in cases))
+    assert {"pair", "three_clauses", "tier", "killswitch", "guard", "memory", "followup", "router", "supplement", "joiner"} <= tags
+    pairs = [c for c in cases if "pair" in c.tags]
+    assert len(pairs) >= 59 and len({c.id for c in pairs}) == len(pairs)
+
+
+def test_every_pair_case_runs_the_agents_of_both_of_its_clauses_and_adds_only_what_the_merge_rules_add():
+    for case in (c for c in _compound_cases() if "pair" in c.tags):
+        first, second = case.id.split("-")[2:4]  # compound-pair-<clause>-<clause>
+        wanted = CLAUSE_AGENTS[first] | CLAUSE_AGENTS[second]
+        agents = set(case.turns[0].agents)
+        assert wanted <= agents, f"{case.id}: a clause's agent is missing, the question would be half answered"
+        assert agents - wanted <= MERGE_RULE_EXTRAS, f"{case.id}: unexpected extra agents {sorted(agents - wanted - MERGE_RULE_EXTRAS)}"
+        assert ("supplement" in case.tags) == bool(agents - wanted), f"{case.id}: the supplement tag must match what it pins"
+        assert case.turns[0].route == ("multi" if len(agents) > 1 else "single")
+
+
+def test_every_ordered_pair_of_the_clause_bank_is_covered_except_the_known_gaps():
+    from itertools import combinations
+
+    covered = {tuple(c.id.split("-")[2:4]) for c in _compound_cases() if "pair" in c.tags}
+    missing = {pair for pair in combinations(CLAUSE_AGENTS, 2)} - covered
+    # Pairs left out because the system answers only half of them today: see tests/test_compound_gaps.py (tracker 3.10a, 3.10b)
+    assert missing == {("washer", p) for p in ("fault", "warranty", "netmeter", "forecast", "optimize", "bill")} | {("export", "bill")}

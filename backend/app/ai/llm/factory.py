@@ -36,6 +36,24 @@ class ChatModelFactory:
             raise LLMNotConfiguredError("AI is disabled (AI_ENABLED=false).")
         return self.build(self.target(role))
 
+    def structured_method(self, target: ModelTarget) -> str | None:
+        """
+        The `method=` for `with_structured_output` for this model, or None to use the library's own default.
+
+        The override setting wins when the provider's adapter accepts it; otherwise a clear error (a typo or a method the
+        adapter lacks must not surface as a confusing failure inside a user's request).
+        """
+        spec = get_provider(target.provider)
+        override = self._settings.AI_LLM_STRUCTURED_OUTPUT_METHOD
+        if not override:
+            return spec.structured_output
+        if spec.structured_output_methods and override not in spec.structured_output_methods:
+            raise LLMNotConfiguredError(
+                f"AI_LLM_STRUCTURED_OUTPUT_METHOD={override} is not supported by provider '{spec.id}' "
+                f"(use one of: {', '.join(spec.structured_output_methods)})."
+            )
+        return override
+
     def fallback(self) -> BaseChatModel | None:
         target = self._settings.fallback_target()
         if target is None:

@@ -12,6 +12,7 @@ from app.agents_platform.registry.flags import (
     KNOWN_FLAGS,
     LLM_FLAG,
     MEMORY_READ_FLAG,
+    SEMANTIC_CACHE_FLAG,
     FeatureFlags,
     InMemoryFlagStore,
     RedisFlagStore,
@@ -33,7 +34,7 @@ def settings(**overrides) -> AISettings:
 
 
 def test_every_agent_and_the_model_have_a_kill_switch():
-    assert KNOWN_FLAGS == {LLM_FLAG, MEMORY_READ_FLAG, *(agent_flag(a) for a in AgentName)}
+    assert KNOWN_FLAGS == {LLM_FLAG, MEMORY_READ_FLAG, SEMANTIC_CACHE_FLAG, *(agent_flag(a) for a in AgentName)}
     assert agent_flag(AgentName.KNOWLEDGE) == "ai.agent.knowledge.enabled"
     assert MEMORY_READ_FLAG == "ai.memory.read.enabled"
 
@@ -224,3 +225,56 @@ def test_the_default_platform_needs_no_external_service():
 
     platform = build_platform(settings())
     assert isinstance(platform.vault, InMemoryVault) and isinstance(platform.locks, InMemoryConversationLock)
+
+
+# --- the Automation Rule agent's drafting prompt is registered like the others (B8) ----------------------------------------
+
+
+def test_the_rules_drafting_prompt_is_registered_with_a_default():
+    from app.agents_platform.agents.automation_rule import prompt as rules_prompt
+
+    assert registry.versions(registry.RULES) == rules_prompt.PROMPT_VERSIONS == (rules_prompt.PROMPT_VERSION,)
+    assert registry.default_version(registry.RULES) == rules_prompt.PROMPT_VERSION
+    assert registry.resolve(registry.RULES) == rules_prompt.PROMPT_VERSION
+    assert registry.resolve_prompts(settings()).rules_version == rules_prompt.PROMPT_VERSION
+
+
+def test_the_platform_reports_the_rules_prompt_beside_answer_and_router():
+    rows = build_platform(settings()).prompts.as_dict()
+    assert rows["rules"]["active"] == "2026-11-14.rules.v1" and tuple(rows["rules"]["registered"]) == ("2026-11-14.rules.v1",)
+
+
+def test_an_unknown_rules_version_stops_startup_and_an_explicit_known_one_is_accepted():
+    with pytest.raises(registry.UnknownPromptVersionError, match="rules"):
+        registry.resolve_prompts(settings(AI_PROMPT_RULES_VERSION="2099-01-01.rules.v9"))
+    assert registry.resolve_prompts(settings(AI_PROMPT_RULES_VERSION="2026-11-14.rules.v1")).rules_version == "2026-11-14.rules.v1"
+    with pytest.raises(registry.UnknownPromptVersionError):
+        build_platform(settings(AI_PROMPT_RULES_VERSION="nope"))
+
+
+def test_the_drafting_prompt_refuses_a_version_it_does_not_have():
+    from app.agents_platform.agents.automation_rule.prompt import system_prompt
+    from app.agents_platform.automation.validation import ValidationContext
+
+    with pytest.raises(ValueError, match="no rules drafting prompt version"):
+        system_prompt(ValidationContext(), {}, timezone="Asia/Kolkata", version="nope")
+
+
+def test_the_supervisor_gives_the_agent_the_active_rules_version(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agents_platform.service import SupervisorService
+
+    service = SupervisorService(
+        energy=None, llm=None, graph=None, settings=settings(), knowledge=None, actions=None,  # type: ignore[arg-type]
+        conversations=None, platform=None, automation=object(),  # type: ignore[arg-type]
+    )
+    system = SimpleNamespace(household_id="home_x", user_id=None, inverter_brand=None, __dict__={"grid_config": None})
+    # A second version, so "the active one" is distinguishable from "the default"; the agent only accepts registered versions.
+    from app.agents_platform.agents.automation_rule import agent as rule_agent
+
+    monkeypatch.setattr(rule_agent, "PROMPT_VERSIONS", ("2026-11-14.rules.v1", "2099-01-01.rules.v2"))
+    resolved = registry.ResolvedPrompts(rules_version="2099-01-01.rules.v2")
+    entitlements = SimpleNamespace(what_if_allowed=True)
+    agents = service._build_agents(system, __import__("uuid").uuid4(), "r1", None, entitlements, resolved)  # type: ignore[arg-type]
+    assert agents[AgentName.AUTOMATION_RULE]._prompt_version == "2099-01-01.rules.v2"

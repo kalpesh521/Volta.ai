@@ -157,6 +157,20 @@ KILL_SWITCH_HITS = Counter(
     "Requests affected by a disabled feature flag.",
     ["flag"],
 )
+SEMANTIC_CACHE_LOOKUPS = Counter(
+    "volta_semantic_cache_lookups_total",
+    "Semantic answer cache lookups (docs/multi-agent/21). outcome: hit | miss | skip | error; reason: why it was skipped or missed.",
+    ["outcome", "reason"],
+)
+SEMANTIC_CACHE_WRITES = Counter(
+    "volta_semantic_cache_writes_total",
+    "Semantic answer cache writes. outcome: stored | skipped | error; reason: the eligibility rule that refused it.",
+    ["outcome", "reason"],
+)
+SEMANTIC_CACHE_TOKENS_SAVED = Counter(
+    "volta_semantic_cache_tokens_saved_total",
+    "Estimated model tokens not spent thanks to cache hits: the tokens the cached answer's original call used.",
+)
 ACTION_PROPOSALS = Counter(
     "volta_action_proposals_total",
     "Device action proposals by resulting status.",
@@ -176,6 +190,11 @@ AUTOMATION_EVALUATIONS = Counter(
     "volta_automation_evaluations_total",
     "Readings evaluated against a home's active automation rules.",
     ["outcome"],  # evaluated | no_rules | error
+)
+AUTOMATION_LEADER = Gauge(
+    "volta_automation_leader",
+    "1 while this automation worker copy holds the leader lease and evaluates rules, 0 while it waits as a standby.",
+    multiprocess_mode="max",
 )
 OUTBOX_DISPATCH = Counter(
     "volta_device_outbox_dispatch_total",
@@ -273,6 +292,18 @@ CHECKPOINT_SERIALIZED_BYTES = Counter(
 CHECKPOINT_WRITES = Counter(
     "volta_checkpoint_pending_writes_total",
     "Individual pending writes stored with checkpoints.",
+)
+
+# --- Model routing (doc 20). Nothing is counted while AI_ROUTING_TIERS is empty. ---
+LLM_ROUTE_DECISIONS = Counter(
+    "volta_llm_route_decisions_total",
+    "Routed model calls by role, the tier that served them (fast | standard | strong | default) and the routing reason.",
+    ["role", "tier", "reason"],
+)
+LLM_BREAKER_TRANSITIONS = Counter(
+    "volta_llm_breaker_transitions_total",
+    "Per-model circuit breaker transitions (state: open | half_open | closed). Model is `provider:model` from the tier config.",
+    ["model", "state"],
 )
 
 

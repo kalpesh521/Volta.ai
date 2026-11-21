@@ -6,8 +6,8 @@ checks (`evals/judge/deterministic.py`) and the structured verdict. What is new 
 
 * **Two hard caps on real calls**, both checked *before* a call is sent and charged when it is sent (a failed request can still
   be billed): `AI_JUDGE_SAMPLE_MAX_CALLS_PER_RUN` through the existing `ModelCallBudget`, and `AI_JUDGE_SAMPLE_MAX_CALLS_PER_DAY`
-  in the platform store, so a restart does not reset the day. The daily check **fails closed**: if the store cannot say, nothing
-  is scored. (Everything else in the platform fails open; this is the one place where a cache outage must not spend money.)
+  in the platform store, so a restart does not reset the day. The daily check is atomic (check and charge in one step, so
+  workers sharing the store cannot overshoot it) and **fails closed**: if the store cannot say, nothing is scored. (Everything else in the platform fails open; this is the one place where a cache outage must not spend money.)
 * **Three model errors in a row stop the worker** (`ConsecutiveErrorsStop`), so a wrong key cannot walk through the caps.
 * **Metrics and a JSONL file.** Scores go to `volta_judge_score`; the hard checks, which are free, are recorded even for a
   sample the cap skipped. The file holds ids, versions and scores; the masked question and answer only if
@@ -20,13 +20,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.agents_platform.budgets.store import BudgetStore
+from app.agents_platform.budgets.store import BudgetStore, Scope
 from app.agents_platform.evals.budget import ModelCallBudget
 from app.agents_platform.evals.judge.deterministic import run_checks
 from app.agents_platform.evals.judge.rubric import CRITERIA, JudgeVerdict, judge_messages
@@ -46,6 +47,9 @@ logger = logging.getLogger("volta.agents.judge")
 
 MAX_CONSECUTIVE_ERRORS = 3
 _MODEL_ERRORS = (LLMInvocationError, LLMNotConfiguredError)
+# The daily check takes a one-call hold that is settled in the same breath; this is only how long a hold survives if the
+# process dies between the two (it then counts against the day until it expires, never for longer).
+_HOLD_SECONDS = 60.0
 
 
 def utc_now() -> datetime:
@@ -72,14 +76,22 @@ class CallCap:
         return f"judge:{self._clock():%Y%m%d}"
 
     async def try_charge(self) -> bool:
+        """
+        Take one call from this run's cap and from the day's cap, or refuse.
+
+        The day's cap is checked and charged in ONE atomic step on the store (the same check-and-hold the token budgets use),
+        so several workers sharing the store cannot each see the same headroom and overshoot it. A store that cannot answer,
+        or cannot record the charge, refuses: this is spend, so it fails closed.
+        """
         if not self._run.can_afford(1):
             return False
-        key = self._key()
-        used = await self._store.used(key)
-        if used is None or used >= self._per_day:  # unreadable counts as spent: this is spend, so it fails closed
+        scope = Scope(self._key(), self._per_day)
+        hold_id = uuid.uuid4().hex
+        outcome = await self._store.reserve((scope,), hold_id, 1, _HOLD_SECONDS)
+        if not outcome.known or not outcome.held:  # unreadable, or the day's calls are all spent
             return False
-        if not await self._store.add(key, 1):
-            return False
+        if not await self._store.settle((scope,), hold_id, 1, 1):  # replace the hold by a settled charge of one call
+            return False  # not recorded, so not sent; the hold expires by itself
         self._run.charge(1)
         return True
 

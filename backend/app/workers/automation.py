@@ -7,8 +7,11 @@ It reads its own copy of every tick (a second queue bound to the telemetry excha
 scales on its own. The queue is short-lived by design: a tick is only useful for seconds, so messages expire and the
 oldest are dropped if the worker is away, and a stopped worker cannot make the broker grow.
 
-Run ONE replica per home set. A rule's state (pending, firing, cooling) lives in the worker, and two workers evaluating
-the same home would both fire it. Scaling out means partitioning homes, which is Phase 5 work (tracker 5.2).
+Safe to start more than once. A rule's state (pending, firing, cooling) lives in the worker, and two workers evaluating the
+same home would both fire it, so the copies elect one leader with a lease in Redis (`agents_platform/leader.py`): the leader
+consumes, the others wait as standbys and take over within `AI_AUTOMATION_LEASE_SECONDS` if it dies. That is failover, not
+scale-out: one copy still does all the work. Scaling out means partitioning homes (tracker 5.2). With `AI_PLATFORM_STORE=memory`
+the lease cannot see other processes, so every copy would lead: use Redis whenever more than one copy runs.
 """
 from __future__ import annotations
 
@@ -24,10 +27,12 @@ from pydantic import ValidationError
 
 from app.agents_platform.automation.executor import ExecutionResult, RuleExecutor
 from app.agents_platform.automation.readings import reading_from_record
+from app.agents_platform.infra.redis import get_redis_provider
+from app.agents_platform.leader import InMemoryLeaderLease, LeaderLease, RedisLeaderLease, run_as_leader
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.logging_config import configure_logging
-from app.core.metrics import AUTOMATION_EVALUATIONS, start_worker_metrics_server
+from app.core.metrics import AUTOMATION_EVALUATIONS, AUTOMATION_LEADER, start_worker_metrics_server
 from app.core.telemetry import configure_telemetry, consumer_span, shutdown_telemetry
 from app.modules.energy.schemas import TelemetryRecord
 
@@ -81,23 +86,66 @@ async def declare_queue(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.A
     return queue
 
 
+LEASE_NAME = "automation-worker"
+
+
 async def consume() -> None:
+    """Consume ticks until cancelled. Runs only while this copy is the leader (see `run`); the connection closes on cancel."""
     from app.ai.config import ai_settings
 
     executor = RuleExecutor(cache_seconds=ai_settings.AI_AUTOMATION_CACHE_SECONDS)
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
-    channel = await connection.channel()
-    await channel.set_qos(prefetch_count=20)
-    queue = await declare_queue(channel)
+    try:
+        channel = await connection.channel()
+        await channel.set_qos(prefetch_count=20)
+        queue = await declare_queue(channel)
 
-    async def on_message(message: AbstractIncomingMessage) -> None:
-        with consumer_span("automation.evaluate", message.headers, **{"messaging.system": "rabbitmq"}):
-            async with message.process(requeue=False):
-                await process_payload(message.body, executor)
+        async def on_message(message: AbstractIncomingMessage) -> None:
+            with consumer_span("automation.evaluate", message.headers, **{"messaging.system": "rabbitmq"}):
+                async with message.process(requeue=False):
+                    await process_payload(message.body, executor)
 
-    await queue.consume(on_message)
-    logger.info("automation worker listening on %s", settings.RABBITMQ_AUTOMATION_QUEUE)
-    await asyncio.Future()
+        await queue.consume(on_message)
+        logger.info("automation worker listening on %s", settings.RABBITMQ_AUTOMATION_QUEUE)
+        await asyncio.Future()
+    finally:
+        await connection.close()  # a copy that lost the lease must stop taking ticks at once
+
+
+def build_lease() -> LeaderLease:
+    from app.ai.config import ai_settings
+
+    if ai_settings.AI_PLATFORM_STORE == "redis":
+        return RedisLeaderLease(get_redis_provider())
+    logger.warning("AI_PLATFORM_STORE=memory: the leader lease cannot see other processes, so run exactly one automation worker")
+    return InMemoryLeaderLease()
+
+
+def _report_leadership(leader: bool) -> None:
+    AUTOMATION_LEADER.set(1 if leader else 0)
+
+
+async def run(
+    lease: LeaderLease | None = None,
+    work=consume,
+    *,
+    stop: asyncio.Event | None = None,
+    sleep=asyncio.sleep,
+) -> None:
+    """Work as the leader, wait as a standby otherwise. Returns when `stop` is set."""
+    from app.ai.config import ai_settings
+
+    AUTOMATION_LEADER.set(0)
+    await run_as_leader(
+        lease or build_lease(),
+        LEASE_NAME,
+        work,
+        lease_seconds=ai_settings.AI_AUTOMATION_LEASE_SECONDS,
+        fail_open=ai_settings.AI_AUTOMATION_LEASE_FAIL_OPEN,
+        stop=stop,
+        on_change=_report_leadership,
+        sleep=sleep,
+    )
 
 
 def main() -> None:
@@ -105,7 +153,7 @@ def main() -> None:
     configure_telemetry(settings, service_name="volta-automation-worker")
     start_worker_metrics_server(settings.WORKER_METRICS_PORT)
     try:
-        asyncio.run(consume())
+        asyncio.run(run())
     finally:
         shutdown_telemetry()
 

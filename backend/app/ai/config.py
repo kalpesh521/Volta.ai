@@ -61,6 +61,25 @@ class AISettings(BaseSettings):
     AI_LLM_MAX_OUTPUT_TOKENS: int = 800
     AI_LLM_TIMEOUT_SECONDS: float = 20.0
     AI_LLM_MAX_RETRIES: int = 2
+    # How structured output is requested from every provider. Empty = the provider's pinned method (`llm/providers.py`).
+    # Set it when a routed model rejects the default, for example `function_calling` for an OpenRouter model without
+    # JSON-schema support. A method the provider's adapter does not accept stops startup of the first call, not a request.
+    AI_LLM_STRUCTURED_OUTPUT_METHOD: Literal["", "function_calling", "json_schema", "json_mode"] = ""
+
+    # --- Model routing (doc 20). Empty AI_ROUTING_TIERS = off: every call uses its role's model exactly as above. ---
+    # JSON: {"fast": ["provider:model", ...], "standard": [...], "strong": [...]}. Options within a tier are equivalent
+    # (ordered cheapest first when every one has a price in AI_LLM_PRICES_USD_PER_MILLION). A tier left out means "the
+    # role's own model". Router and guard calls use fast; a simple answer standard; multi-agent, planning and
+    # regenerated answers strong. Validated at startup: an unknown tier or provider stops the process.
+    AI_ROUTING_TIERS: str = ""
+    # Plans (comma-separated) whose answers may use the strong tier; any other plan is capped at standard.
+    AI_ROUTING_STRONG_PLANS: str = "plus"
+    # When less than this share of the user's daily (or the tenant's monthly) budget is left, every call uses fast.
+    AI_ROUTING_LOW_BUDGET_FRACTION: float = Field(default=0.1, ge=0.0, le=1.0)
+    # Per-model circuit breaker (in-process): this many consecutive failures skip the model for the cool-down, then
+    # one probe call decides whether it is back.
+    AI_ROUTING_BREAKER_FAILURES: int = Field(default=3, ge=1, le=100)
+    AI_ROUTING_BREAKER_COOLDOWN_SECONDS: float = Field(default=30.0, gt=0.0, le=3600.0)
 
     ANTHROPIC_API_KEY: SecretStr | None = None
     OPENAI_API_KEY: SecretStr | None = None
@@ -147,6 +166,11 @@ class AISettings(BaseSettings):
     AI_AUTOMATION_MAX_RULES: int = 10
     AI_AUTOMATION_MAX_PENDING: int = 5
     AI_AUTOMATION_CACHE_SECONDS: float = 15.0
+    # Several automation workers may run: one holds a lease in Redis and evaluates rules, the others wait as standbys and take
+    # over within one lease if it dies. `fail_open`: when Redis cannot be reached, a standby starts working anyway (so a cache
+    # outage never leaves nobody evaluating rules); with several replicas and an outage that can briefly double-fire a rule.
+    AI_AUTOMATION_LEASE_SECONDS: float = Field(default=30.0, ge=3.0, le=600.0)
+    AI_AUTOMATION_LEASE_FAIL_OPEN: bool = True
     # Times the Automation Rule agent may send the validator's problems back to the model to repair a draft. The agent
     # makes at most 1 + this many model calls per request; 0 means no repair.
     AI_AUTOMATION_AGENT_MAX_REPAIRS: int = Field(default=2, ge=0, le=5)
@@ -243,6 +267,21 @@ class AISettings(BaseSettings):
     # Redis for those stores. Empty = REDIS_URL. Use another database index than the live-telemetry one.
     AI_REDIS_URL: str = ""
 
+    # --- Semantic answer cache (docs/multi-agent/21) ---
+    # Reuses a model-written answer to a knowledge-only question for a paraphrase of it by the same user, with the same
+    # evidence, prompt version, answer model and script. OFF by default; runtime kill switch: flag `ai.cache.semantic.enabled`.
+    # The store follows AI_PLATFORM_STORE (memory = this process only, redis = shared). The question embedding uses the
+    # knowledge embedder (AI_EMBEDDING_*), so with a remote embedder every cache lookup is one embedding call.
+    AI_SEMANTIC_CACHE_ENABLED: bool = False
+    # Cosine similarity a cached question must reach. Conservative on purpose: a false hit is a wrong answer, a miss only
+    # costs one model call. Re-measure per embedder with `python -m app.agents_platform.cache.evaluate`.
+    AI_SEMANTIC_CACHE_SIMILARITY: float = Field(default=0.9, ge=0.5, le=1.0)
+    AI_SEMANTIC_CACHE_TTL_SECONDS: int = Field(default=86_400, ge=60)
+    AI_SEMANTIC_CACHE_MAX_ENTRIES_PER_SCOPE: int = Field(default=8, ge=1)
+    AI_SEMANTIC_CACHE_MAX_SCOPES_PER_USER: int = Field(default=64, ge=1)
+    # The in-memory store only: users kept before the least recently used one is dropped (bounds the process's memory).
+    AI_SEMANTIC_CACHE_MAX_USERS: int = Field(default=10_000, ge=1)
+
     # --- Token budgets (Phase 2) ---
     AI_BUDGET_ENABLED: bool = True
     # Tokens per user per UTC day, by plan tier. A typical question uses 150 to 2,000.
@@ -270,6 +309,7 @@ class AISettings(BaseSettings):
     # Which registered prompt version each prompt uses. Empty = the registry's default for that prompt.
     AI_PROMPT_ANSWER_VERSION: str = ""
     AI_PROMPT_ROUTER_VERSION: str = ""
+    AI_PROMPT_RULES_VERSION: str = ""  # the Automation Rule agent's drafting prompt; empty = the registry default
 
     # --- Online evaluation, canary and cost reporting (tracker 5.4). Everything here is OFF by default. ---
     # Share of eligible answers (model-written, trusted input, no memory) queued for the online judge. 0 = off.

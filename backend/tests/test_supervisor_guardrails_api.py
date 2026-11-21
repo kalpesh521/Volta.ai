@@ -355,7 +355,10 @@ async def test_the_platform_status_shows_what_is_on(client, db_session, fake_llm
 
     status = (await client.get(f"{ADMIN}/platform", headers=headers)).json()
 
-    assert set(status["flags"]) == {"ai.llm.enabled", "ai.memory.read.enabled", *(f"ai.agent.{a}.enabled" for a in (x.value for x in AgentName))}
+    assert set(status["flags"]) == {
+        "ai.llm.enabled", "ai.memory.read.enabled", "ai.cache.semantic.enabled",
+        *(f"ai.agent.{a}.enabled" for a in (x.value for x in AgentName)),
+    }
     assert status["prompts"]["answer"]["active"] == prompts.PROMPT_VERSION
     assert prompts.PROMPT_VERSION_V5 in status["prompts"]["answer"]["registered"]
     assert {m["role"] for m in status["models"]} == {r.value for r in LLMRole}

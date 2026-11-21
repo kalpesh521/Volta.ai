@@ -120,9 +120,10 @@ def evaluate_action(facts: ActionFacts, *, confirmed: bool | None = None) -> Act
 
 
 def _what(command: str | None, level_percent: float | None) -> str:
-    """'turn on' / 'turn off' / 'set ... to 60%' without the device, for the sentences below."""
+    """'turn on' / 'turn off' / '60% of its rated power' without the device, for the sentences below."""
     if command == LEVEL_COMMAND and level_percent is not None:
-        return f"{level_percent:g}%"
+        # A level is a share of the device's rating, never a target (a battery percentage, a temperature): say so every time.
+        return f"{level_percent:g}% of its rated power"
     return str(command)
 
 

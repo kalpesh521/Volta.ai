@@ -17,7 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -42,6 +42,7 @@ from app.agents_platform.registry.entitlements import EntitlementRules
 from app.agents_platform.registry.flags import FlagSnapshot, agent_flag
 from app.ai.config import AISettings, LLMRole
 from app.ai.errors import LLMInvocationError
+from app.ai.llm.gateway import StructuredLLM
 from app.modules.assistant.domain.intents import Intent, IntentClassification
 
 _AGENT_NODES = frozenset(agent.value for agent in AgentName)
@@ -208,7 +209,11 @@ def _verdict(outcome: str | None) -> InjectionVerdict | Exception | None:
     return None  # clean
 
 
-async def evaluate_case(case: TrajectoryCase) -> CaseResult:
+# Wraps the scripted model for one turn (the model-routing replay uses it to route every call); None = the model as is.
+TurnWrap = Callable[[ScriptedLLM, TurnExpectation], StructuredLLM]
+
+
+async def evaluate_case(case: TrajectoryCase, *, wrap: TurnWrap | None = None) -> CaseResult:
     graph = build_supervisor(InMemorySaver())
     results: list[TurnResult] = []
     for turn in case.turns:
@@ -220,7 +225,8 @@ async def evaluate_case(case: TrajectoryCase) -> CaseResult:
         entitlements = _entitlements(turn, settings)
         extra = {"entitlements": entitlements} if entitlements is not None else {}
         flags = FlagSnapshot(disabled=frozenset(agent_flag(AgentName(a)) for a in turn.disabled))
-        runtime = SupervisorRuntime(agents=default_stub_agents(), llm=llm, settings=settings, flags=flags, **extra)
+        model = wrap(llm, turn) if wrap is not None else llm
+        runtime = SupervisorRuntime(agents=default_stub_agents(), llm=model, settings=settings, flags=flags, **extra)
         final, path, routers, answers, guards = await _run_turn(
             graph, runtime, llm, case.id, turn, InputGuard(settings)
         )
@@ -242,8 +248,8 @@ async def evaluate_case(case: TrajectoryCase) -> CaseResult:
     return CaseResult(case.id, all(t.passed for t in results), tuple(results))
 
 
-async def evaluate(cases: Sequence[TrajectoryCase]) -> list[CaseResult]:
-    return [await evaluate_case(case) for case in cases]
+async def evaluate(cases: Sequence[TrajectoryCase], *, wrap: TurnWrap | None = None) -> list[CaseResult]:
+    return [await evaluate_case(case, wrap=wrap) for case in cases]
 
 
 def summarize(results: Sequence[CaseResult]) -> dict[str, object]:

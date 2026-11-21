@@ -5,6 +5,15 @@ from dataclasses import dataclass
 
 Priority = str
 
+# The thresholds of the built-in alerts, defined once. `alerts_from_home` (level-triggered) and the built-in automation rules
+# (`agents_platform/automation/alert_rules.py`, edge-triggered) both read them, so a change here changes both.
+LOW_BATTERY_FLOOR_PERCENT = 15.0  # low_battery fires at or below this, or at or below the home's own reserve if that is higher
+HIGH_GRID_IMPORT_KW = 1.0  # high_grid_import fires strictly above this
+LOW_SOLAR_RADIATION_WM2 = 500.0  # solar_generation_low needs at least this much sunlight ...
+LOW_SOLAR_OUTPUT_KW = 0.05  # ... and less than this solar power
+GRID_OUTAGE_STATES = frozenset({"outage", "off", "disconnected", "islanded"})
+UNHEALTHY_DATA_QUALITY = frozenset({"missing", "disconnected", "degraded"})
+
 PRIORITY_BY_KIND: dict[str, str] = {
     "low_battery": "critical",
     "grid_outage": "critical",
@@ -60,8 +69,8 @@ def alerts_from_home(
 ) -> list[AlertDraft]:
     found: list[AlertDraft] = []
     grid = (grid_status or "").lower()
-    outage = grid in {"outage", "off", "disconnected", "islanded"}
-    if soc_percent is not None and (soc_percent <= reserve_percent or soc_percent <= 15):
+    outage = grid in GRID_OUTAGE_STATES
+    if soc_percent is not None and (soc_percent <= reserve_percent or soc_percent <= LOW_BATTERY_FLOOR_PERCENT):
         found.append(
             _draft(
                 "low_battery",
@@ -73,7 +82,7 @@ def alerts_from_home(
         found.append(_draft("grid_outage", "Grid outage", "The grid supply is not available."))
     elif previous_outage:
         found.append(_draft("grid_restored", "Grid restored", "The grid supply is available again."))
-    if import_kw is not None and import_kw > 1.0:
+    if import_kw is not None and import_kw > HIGH_GRID_IMPORT_KW:
         found.append(
             _draft(
                 "high_grid_import",
@@ -84,8 +93,8 @@ def alerts_from_home(
     if (
         solar_kw is not None
         and radiation_wm2 is not None
-        and radiation_wm2 >= 500
-        and solar_kw < 0.05
+        and radiation_wm2 >= LOW_SOLAR_RADIATION_WM2
+        and solar_kw < LOW_SOLAR_OUTPUT_KW
     ):
         found.append(
             _draft(
@@ -94,7 +103,7 @@ def alerts_from_home(
                 "Sunlight is strong but solar power is near zero.",
             )
         )
-    if (data_quality or "").lower() in {"missing", "disconnected", "degraded"}:
+    if (data_quality or "").lower() in UNHEALTHY_DATA_QUALITY:
         found.append(
             _draft(
                 "sensor_offline",

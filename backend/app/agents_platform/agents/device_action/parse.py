@@ -24,8 +24,10 @@ _ON = re.compile(
 _SCHEDULE = re.compile(r"\bschedule\b", re.I)
 # "set the water heater to 60%", "run the ev charger at 50 percent", "reduce the ac to 70 per cent": an explicit level. The
 # number is read as written (decimals allowed); the safety checks, not this parser, decide whether it is in bounds.
+# "charge" is deliberately NOT a verb here: "charge the EV to 80%" asks for a battery state-of-charge target, not for the
+# charger to draw 80% of its rating, and reading it as a power level would send a command nobody asked for.
 _LEVEL = re.compile(
-    r"\b(?:set|change|adjust|reduce|lower|raise|increase|decrease|limit|cap|dial|run|charge|put)\b[^.?!\d]{0,60}?"
+    r"\b(?:set|change|adjust|reduce|lower|raise|increase|decrease|limit|cap|dial|run|put)\b[^.?!\d]{0,60}?"
     r"\b(?:to|at)\s+(\d{1,3}(?:\.\d{1,2})?)\s*(?:%|percent|per\s*cent)",
     re.I,
 )

@@ -4,6 +4,8 @@ Feature flags and kill switches (doc 04 §6).
     ai.llm.enabled               off → every answer is the deterministic one built from verified facts
     ai.agent.<name>.enabled      off → that agent is not run; the answer says its information is unavailable
     ai.memory.read.enabled       off → saved long-term memory is not shown to the answer model (still saved and listed)
+    ai.cache.semantic.enabled    off → the semantic answer cache is neither read nor written (it is also off unless
+                                 AI_SEMANTIC_CACHE_ENABLED=true; docs/multi-agent/21)
 
 A flag is on unless it is switched off. There are two places to switch one off:
 
@@ -31,13 +33,16 @@ logger = logging.getLogger("volta.agents.flags")
 
 LLM_FLAG = "ai.llm.enabled"
 MEMORY_READ_FLAG = "ai.memory.read.enabled"
+SEMANTIC_CACHE_FLAG = "ai.cache.semantic.enabled"
 
 
 def agent_flag(agent: AgentName) -> str:
     return f"ai.agent.{agent.value}.enabled"
 
 
-KNOWN_FLAGS: frozenset[str] = frozenset({LLM_FLAG, MEMORY_READ_FLAG, *(agent_flag(a) for a in AgentName)})
+KNOWN_FLAGS: frozenset[str] = frozenset(
+    {LLM_FLAG, MEMORY_READ_FLAG, SEMANTIC_CACHE_FLAG, *(agent_flag(a) for a in AgentName)}
+)
 
 
 def parse_disabled(csv: str) -> frozenset[str]:
@@ -63,6 +68,10 @@ class FlagSnapshot:
     @property
     def memory_read_enabled(self) -> bool:
         return self.enabled(MEMORY_READ_FLAG)
+
+    @property
+    def semantic_cache_enabled(self) -> bool:
+        return self.enabled(SEMANTIC_CACHE_FLAG)
 
     def agent_enabled(self, agent: AgentName) -> bool:
         return self.enabled(agent_flag(agent))

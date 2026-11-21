@@ -11,11 +11,14 @@ OFF by default (`AI_HISTORY_STORE_ANSWERS=false`, tracker decision Y10): every e
 `history_disabled` and nothing is stored. A conversation id that does not exist or belongs to another user is a 404,
 never a 403, so ids cannot be probed.
 
+The export and both deletes are rate limited like the other writes (`RATE_LIMIT_ASSISTANT`): they are the expensive and the
+destructive calls. Plain reads are not, as with the memory endpoints.
+
 Do not add `from __future__ import annotations` in this file (the other routers here avoid it for slowapi).
 """
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Path, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.history.schemas import (
@@ -26,9 +29,10 @@ from app.agents_platform.history.schemas import (
 )
 from app.agents_platform.history.service import HistoryStore
 from app.ai.checkpointer import checkpointer_provider
-from app.ai.config import AISettings
+from app.ai.config import AISettings, ai_settings
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.rate_limit import limiter
 from app.models.user import User
 from app.modules.assistant.deps import get_assistant_settings
 
@@ -57,7 +61,9 @@ async def list_conversations(
 
 
 @router.get("/export", response_model=HistoryExportOut, summary="Download everything stored for the caller")
+@limiter.limit(ai_settings.RATE_LIMIT_ASSISTANT)
 async def export_history(
+    request: Request,
     response: Response,
     user: User = Depends(get_current_user),
     store: HistoryStore = Depends(get_history_store),
@@ -82,7 +88,10 @@ async def conversation_messages(
 
 
 @router.delete("/{conversation_id}", response_model=HistoryDeleteOut, summary="Delete one conversation for good")
+@limiter.limit(ai_settings.RATE_LIMIT_ASSISTANT)
 async def delete_conversation(
+    request: Request,
+    response: Response,
     conversation_id: str = ConversationId,
     user: User = Depends(get_current_user),
     store: HistoryStore = Depends(get_history_store),
@@ -91,7 +100,10 @@ async def delete_conversation(
 
 
 @router.delete("", response_model=HistoryDeleteOut, summary="Delete all of the caller's conversations for good")
+@limiter.limit(ai_settings.RATE_LIMIT_ASSISTANT)
 async def delete_all_conversations(
+    request: Request,
+    response: Response,
     user: User = Depends(get_current_user),
     store: HistoryStore = Depends(get_history_store),
 ) -> HistoryDeleteOut:

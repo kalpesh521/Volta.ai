@@ -74,6 +74,10 @@ class AssistantMeta(BaseModel):
     prompt_version: str
     # "control" or "canary" while a prompt canary runs (tracker 5.4b); absent when none does. v2 only.
     prompt_arm: str | None = None
+    # Model routing (doc 20), v2 only: the tier that wrote the answer (fast | standard | strong | default) and the rule
+    # that chose it. Absent (null) when routing is off or no model wrote the answer.
+    model_tier: str | None = None
+    route_reason: str | None = None
     latency_ms: int
     usage: UsageOut
     tool_calls: list[ToolCallOut]

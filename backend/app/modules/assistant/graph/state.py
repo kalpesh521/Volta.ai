@@ -12,7 +12,7 @@ import operator
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from langchain_core.tools import BaseTool
 
@@ -36,10 +36,13 @@ class LLMCallRecord(TypedDict):
     input_tokens: int
     output_tokens: int
     total_tokens: int
+    # Present only when model routing chose the model (doc 20): the tier that served the call and the rule that chose it.
+    tier: NotRequired[str]
+    route_reason: NotRequired[str]
 
 
 def llm_record(role: LLMRole, result: StructuredResult[Any]) -> LLMCallRecord:
-    return LLMCallRecord(
+    record = LLMCallRecord(
         role=role.value,
         model=result.model,
         latency_ms=result.latency_ms,
@@ -47,6 +50,10 @@ def llm_record(role: LLMRole, result: StructuredResult[Any]) -> LLMCallRecord:
         output_tokens=result.usage.output_tokens,
         total_tokens=result.usage.total_tokens,
     )
+    if result.tier is not None:  # routed: keys absent otherwise, so an unrouted record is exactly what it always was
+        record["tier"] = result.tier
+        record["route_reason"] = result.route_reason or ""
+    return record
 
 
 class AssistantState(TypedDict, total=False):

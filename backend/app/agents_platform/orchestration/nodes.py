@@ -35,6 +35,7 @@ from app.agents_platform.guardrails.input_guard import Decision
 from app.agents_platform.guardrails.messages import Refusal, refusal_parts
 from app.agents_platform.guardrails.output_guard import check_answer
 from app.agents_platform.guardrails.pii.masker import redact_leaks
+from app.agents_platform.model_routing import answer_hint
 from app.agents_platform.orchestration.command_intents import CommandIntent, detect_command
 from app.agents_platform.orchestration.events import status_event
 from app.agents_platform.orchestration.explain_and_do import offer_text, split_explain_and_do
@@ -62,6 +63,7 @@ from app.agents_platform.registry.flags import agent_flag
 from app.ai.config import AISettings, LLMRole
 from app.ai.errors import LLMInvocationError, LLMNotConfiguredError
 from app.ai.llm.gated import GatedLLM
+from app.ai.llm.routing import with_route_hint
 from app.core.metrics import (
     AGENT_RUNS,
     AGENT_SECONDS,
@@ -404,12 +406,23 @@ async def synthesize(
         )
 
     attempts = state.get("attempts", 0)
+    memory = _memory_for_prompt(state, runtime)
     facts, analytics, freshness = prompt_payload(
         good,
         max_facts_chars=ctx.settings.AI_MAX_FACTS_CHARS,
         threshold_seconds=ctx.settings.AI_STALE_DATA_SECONDS,
-        memory=_memory_for_prompt(state, runtime),
+        memory=memory,
     )
+    if ctx.cache is not None:
+        # Semantic cache (doc 21): a knowledge-only answer written for a paraphrase on the same evidence. A hit still goes
+        # through the output gate (policy, grounding against today's facts) and finalize (citations, redaction). It counts
+        # as attempt 1, so a gate failure regenerates with the model instead of coming back here.
+        cached = await ctx.cache.lookup(
+            state=state, results=_results(state), facts=facts, analytics=analytics, freshness=freshness,
+            memory_in_prompt=bool(memory),
+        )
+        if cached is not None:
+            return {"answer": cached, "llm_used": False, "attempts": attempts + 1, "route": OUTPUT_GATE}
     messages = ctx.prompts.answer_messages(
         question=state["effective_question"],
         intents=state["intents"],
@@ -419,7 +432,9 @@ async def synthesize(
         ungrounded_numbers=state.get("ungrounded") or (),
     )
     try:
-        result = await ctx.llm.ainvoke(LLMRole.ANSWER, AnswerDraft, messages, config=config)
+        # The hint (agents merged, planning, regeneration) lets model routing pick a tier; without routing it is unread.
+        routed_config = with_route_hint(config, answer_hint(good, attempts))
+        result = await ctx.llm.ainvoke(LLMRole.ANSWER, AnswerDraft, messages, config=routed_config)  # type: ignore[arg-type]
     except (LLMInvocationError, LLMNotConfiguredError) as exc:
         logger.warning("answer LLM failed, using deterministic answer: %s", exc)
         return _answer_update(
@@ -428,10 +443,13 @@ async def synthesize(
             errors=[str(exc)],
             route=FINALIZE,
         )
+    record = llm_record(LLMRole.ANSWER, result)
+    if ctx.cache is not None:
+        ctx.cache.record(result.output.model_dump(), record)  # a candidate only; stored if the request ends cleanly
     return {
         "answer": result.output.model_dump(),
         "llm_used": True,
-        "llm_calls": [llm_record(LLMRole.ANSWER, result)],
+        "llm_calls": [record],
         "attempts": attempts + 1,
         "route": OUTPUT_GATE,
     }

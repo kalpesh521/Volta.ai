@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from langchain_core.runnables import RunnableConfig
 
@@ -20,6 +20,9 @@ from app.agents_platform.registry.flags import FlagSnapshot
 from app.agents_platform.registry.prompts import ResolvedPrompts
 from app.ai.config import AISettings
 from app.ai.llm.gateway import StructuredLLM
+
+if TYPE_CHECKING:  # the cache package imports contracts and guardrails; keep this module import-light
+    from app.agents_platform.cache.request import RequestCache
 
 
 class SpecialistAgent(Protocol):
@@ -47,6 +50,9 @@ class SupervisorRuntime:
     # Results of the agents that have finished, in the order they finished. Request-scoped and never checkpointed: it is
     # what the service reads when the whole-request deadline cancels the graph (partial answer).
     collector: ResultCollector = field(default_factory=ResultCollector)
+    # This request's view of the semantic answer cache (docs/multi-agent/21), or None when it is off. Request-scoped like
+    # the collector: `synthesize` looks up and records, the service commits at the end. Never checkpointed.
+    cache: RequestCache | None = None
 
     def deadlines(self) -> dict[AgentName, float]:
         return {

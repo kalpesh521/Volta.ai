@@ -10,12 +10,14 @@ import logging
 from dataclasses import dataclass
 
 from app.agents_platform.budgets.service import TokenBudget
+from app.agents_platform.cache import SemanticCache, build_semantic_cache
 from app.agents_platform.budgets.store import BudgetStore, InMemoryBudgetStore, RedisBudgetStore
 from app.agents_platform.guardrails.abuse import AbuseGuard, AbuseStore, InMemoryAbuseStore, RedisAbuseStore
 from app.agents_platform.guardrails.input_guard import InputGuard
 from app.agents_platform.guardrails.pii.vault import InMemoryVault, RedisVault, Vault, parse_key
 from app.agents_platform.infra.redis import RedisProvider, get_redis_provider
 from app.agents_platform.locks import ConversationLock, InMemoryConversationLock, RedisConversationLock
+from app.agents_platform.model_routing import build_router
 from app.agents_platform.online.pricing import publish_prices
 from app.agents_platform.online.queue import InMemorySampleQueue, RedisSampleQueue, SampleQueue
 from app.agents_platform.online.sampler import JudgeSampler
@@ -29,6 +31,7 @@ from app.agents_platform.registry.flags import (
 )
 from app.agents_platform.registry.prompts import ResolvedPrompts, resolve_prompts
 from app.ai.config import AISettings
+from app.ai.llm.routed import ModelRouter
 
 logger = logging.getLogger("volta.agents.platform")
 
@@ -46,6 +49,10 @@ class Platform:
     entitlements: EntitlementRules
     # Online judge sampling (tracker 5.4a). None unless AI_JUDGE_SAMPLE_RATE > 0.
     judge_sampler: JudgeSampler | None = None
+    # Semantic answer cache for knowledge questions (docs/multi-agent/21). None unless AI_SEMANTIC_CACHE_ENABLED.
+    semantic_cache: SemanticCache | None = None
+    # Model routing (doc 20). None while AI_ROUTING_TIERS is empty: every call uses its role's model.
+    router: ModelRouter | None = None
 
 
 def _vault(settings: AISettings, provider: RedisProvider) -> Vault:
@@ -87,6 +94,8 @@ def build_platform(settings: AISettings, provider: RedisProvider | None = None) 
         locks=RedisConversationLock(provider) if shared else InMemoryConversationLock(),
         entitlements=EntitlementRules.from_settings(settings),  # a typo in the agent list stops startup
         judge_sampler=_judge_sampler(settings, provider, shared),
+        semantic_cache=build_semantic_cache(settings, provider),
+        router=build_router(settings),  # a bad tier, plan or provider stops startup
     )
 
 

@@ -216,8 +216,8 @@ def configure(monkeypatch, *, deadline: float = 1.0, durability: str = "exit", s
     )
     real = SupervisorService._build_agents
 
-    def build(self, system, user_id, request_id, llm, entitlements):
-        agents = real(self, system, user_id, request_id, llm, entitlements)
+    def build(self, *args, **kwargs):  # whatever the real signature is: this wrapper only swaps agents afterwards
+        agents = real(self, *args, **kwargs)
         for name in slow:
             agents[name] = StubAgent(name, delay=30.0)
         if tokens:

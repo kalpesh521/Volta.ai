@@ -14,10 +14,13 @@ from typing import Generic, TypeVar
 
 from sqlalchemy.engine import make_url
 
+from app.agents_platform.budgets.tiers import Tier
+from app.agents_platform.online.pricing import parse_price_table
 from app.agents_platform.registry.flags import KNOWN_FLAGS, LLM_FLAG, parse_disabled
 from app.agents_platform.registry.prompts import UnknownPromptVersionError, resolve_prompts
 from app.ai.config import AISettings, LLMRole
 from app.ai.llm.providers import PROVIDERS, ProviderSpec
+from app.ai.llm.routing import ModelTier, build_table, target_key
 
 T = TypeVar("T")
 
@@ -165,6 +168,57 @@ def _judge_check(ai: AISettings, installed: Callable[[ProviderSpec], bool]) -> C
     if base.status is Status.PASS:
         return Check(base.id, base.title, Status.PASS, f"{base.detail}; differs from the answer model ({answer.provider}:{answer.model}). Whether it is the STRONGER one is for you to check")
     return base
+
+
+def check_routing(ai: AISettings, *, installed: Callable[[ProviderSpec], bool] | None = None) -> Check:
+    """
+    Model routing (doc 20). Off passes. A table that would stop startup, or a tier model that cannot be built (package
+    missing, key unset), fails: that tier would fail every call until its breaker opens. A routed model that is also the
+    judge warns, because the judge would then grade answers it wrote itself.
+    """
+    installed = installed or (lambda spec: importlib.util.find_spec(spec.module) is not None)
+    title = "Model routing"
+    try:
+        table = build_table(ai, plans=[t.value for t in Tier], providers=tuple(PROVIDERS))
+    except ValueError as exc:
+        return Check("llm.routing", title, Status.FAIL, str(exc), "fix AI_ROUTING_TIERS / AI_ROUTING_STRONG_PLANS (doc 20 §3)")
+    if not table.enabled:
+        return Check("llm.routing", title, Status.PASS, "off (AI_ROUTING_TIERS empty): every call uses its role's model")
+    problems: list[str] = []
+    fixes: list[str] = []
+    for tier in ModelTier:
+        for target in table.options(tier):
+            spec = PROVIDERS[target.provider]
+            where = f"{tier.value} {target_key(target)}"
+            if not installed(spec):
+                problems.append(f"{where}: package {spec.package} is not installed")
+                fixes.append(f"pip install {spec.package}")
+            elif problem := _key_problem(spec, ai):
+                problems.append(f"{where}: {problem}")
+                fixes.append(f"set {spec.api_key_setting}")
+    shape = "; ".join(f"{t.value}=" + ",".join(target_key(o) for o in table.options(t)) for t in ModelTier if table.options(t))
+    if problems:
+        return Check("llm.routing", title, Status.FAIL, "; ".join(problems), "; ".join(dict.fromkeys(fixes)))
+    judge = ai.target(LLMRole.JUDGE)
+    if ai.AI_JUDGE_LLM_MODEL.strip() and any(
+        (o.provider, o.model) == (judge.provider.strip().lower(), judge.model.strip()) for t in ModelTier for o in table.options(t)
+    ):
+        return Check(
+            "llm.routing", title, Status.WARN, f"{shape}; the judge model {judge.provider}:{judge.model} also writes answers",
+            "route answers to models other than the judge, or pick a different judge",
+        )
+    try:
+        prices = parse_price_table(ai.AI_LLM_PRICES_USD_PER_MILLION)
+    except ValueError as exc:
+        return Check("llm.routing", title, Status.FAIL, f"{shape}; {exc}", "fix AI_LLM_PRICES_USD_PER_MILLION (startup would stop too)")
+    unpriced = [t.value for t in ModelTier if len(table.options(t)) > 1 and not all(o.model in prices for o in table.options(t))]
+    cost = f"; configured order kept in {', '.join(unpriced)} (not every option priced)" if unpriced else ""
+    plans = ",".join(sorted(table.strong_plans)) or "no plan"
+    return Check(
+        "llm.routing", title, Status.PASS,
+        f"{shape}; strong for {plans}; fast below {table.low_budget_fraction:.0%} budget left; breaker "
+        f"{ai.AI_ROUTING_BREAKER_FAILURES} failures / {ai.AI_ROUTING_BREAKER_COOLDOWN_SECONDS:g}s{cost}",
+    )
 
 
 # ------------------------------------------------------------------------------------------------ embeddings
@@ -320,11 +374,15 @@ def check_prompts(ai: AISettings) -> Check:
     try:
         resolved = resolve_prompts(ai)
     except (UnknownPromptVersionError, ValueError) as exc:
-        return Check("prompts", "Prompt versions", Status.FAIL, str(exc), "set AI_PROMPT_ANSWER_VERSION / AI_PROMPT_ROUTER_VERSION to a registered version, or empty")
-    detail = f"answer {resolved.answer_version}, router {resolved.router_version}"
+        return Check("prompts", "Prompt versions", Status.FAIL, str(exc), "set AI_PROMPT_ANSWER_VERSION / AI_PROMPT_ROUTER_VERSION / AI_PROMPT_RULES_VERSION to a registered version, or empty")
+    detail = f"answer {resolved.answer_version}, router {resolved.router_version}, rules {resolved.rules_version}"
     notes = []
     if ai.AI_PROMPT_ANSWER_VERSION.strip():
         notes.append("answer version overridden by AI_PROMPT_ANSWER_VERSION (the registry default is the measured one)")
+    if ai.AI_PROMPT_ROUTER_VERSION.strip():
+        notes.append("router version overridden by AI_PROMPT_ROUTER_VERSION")
+    if ai.AI_PROMPT_RULES_VERSION.strip():
+        notes.append("rules drafting version overridden by AI_PROMPT_RULES_VERSION")
     if resolved.canary.enabled:
         notes.append(f"canary {resolved.canary.version} at {resolved.canary.fraction:.0%}")
     if notes:
@@ -433,6 +491,26 @@ def check_push(ai: AISettings) -> Check:
     return Check("push", title, Status.PASS, f"on: signed webhook to {safe_endpoint(ai.AI_PUSH_WEBHOOK_URL)}, secret {secret_state(ai.AI_PUSH_WEBHOOK_SECRET)}")
 
 
+def check_semantic_cache(ai: AISettings, core) -> Check:
+    """The semantic answer cache (doc 21): off by default; when on, would it store anything and is it shared?"""
+    title = "Semantic answer cache"
+    if not ai.AI_SEMANTIC_CACHE_ENABLED:
+        return Check("cache.semantic", title, Status.PASS, "off: every knowledge answer is written by the model")
+    if ai.AI_GROUNDING_MODE == "off":
+        return Check("cache.semantic", title, Status.WARN, "on, but AI_GROUNDING_MODE=off: nothing is ever stored (only grounded answers are cached)", "use AI_GROUNDING_MODE=enforce or switch the cache off")
+    if ai.AI_SEMANTIC_CACHE_SIMILARITY < 0.85:
+        return Check("cache.semantic", title, Status.WARN, f"similarity threshold {ai.AI_SEMANTIC_CACHE_SIMILARITY} is below the lowest value measured without a false hit (0.85, local hasher)", "measure: python -m app.agents_platform.cache.evaluate --threshold <value>")
+    if ai.AI_PLATFORM_STORE != "redis" and _production(core):
+        return Check("cache.semantic", title, Status.WARN, "on with AI_PLATFORM_STORE=memory: each API process keeps its own entries", "use AI_PLATFORM_STORE=redis")
+    return Check(
+        "cache.semantic",
+        title,
+        Status.PASS,
+        f"on: threshold {ai.AI_SEMANTIC_CACHE_SIMILARITY}, TTL {ai.AI_SEMANTIC_CACHE_TTL_SECONDS}s, store {ai.AI_PLATFORM_STORE}, "
+        f"embedder {ai.AI_EMBEDDING_PROVIDER or 'local hashing'} (kill switch: ai.cache.semantic.enabled)",
+    )
+
+
 # ------------------------------------------------------------------------------------------------- the run
 
 
@@ -449,6 +527,7 @@ def run_checks(
     return [
         check_environment(core),
         *check_models(ai, installed=installed),
+        check_routing(ai, installed=installed),
         *check_embedding(ai, probes, installed=installed),
         *check_platform(ai, core),
         check_migrations(probes, alembic_head),
@@ -460,6 +539,7 @@ def run_checks(
         check_call_caps(ai),
         check_tariffs(tariffs),
         check_push(ai),
+        check_semantic_cache(ai, core),
     ]
 
 

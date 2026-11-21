@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agents_platform.api.schemas import AgentRunOut, GuardOut, SupervisorResponse
+from app.agents_platform.api.schemas import AgentRunOut, GuardOut, SupervisorMeta, SupervisorResponse
 from app.agents_platform.contracts import AgentResult, Plan
 from app.agents_platform.orchestration.state import SupervisorState
 from app.agents_platform.orchestration.synthesis import (
@@ -16,7 +16,6 @@ from app.agents_platform.agents.device_action.schemas import ActionResponse
 from app.modules.assistant.prompts import PROMPT_VERSION
 from app.modules.assistant.schemas import (
     AssistantAnswer,
-    AssistantMeta,
     FreshnessOut,
     GroundingOut,
     SourceOut,
@@ -53,9 +52,8 @@ def to_response(
         output_tokens=sum(c["output_tokens"] for c in llm_calls),
         total_tokens=sum(c["total_tokens"] for c in llm_calls),
     )
-    answer_model = next(
-        (c["model"] for c in reversed(llm_calls) if c["role"] == LLMRole.ANSWER.value), None
-    )
+    answer_call = next((c for c in reversed(llm_calls) if c["role"] == LLMRole.ANSWER.value), None)
+    answer_model = answer_call["model"] if answer_call else None
     llm_used = bool(state.get("llm_used"))
     freshness = merge_freshness(good, threshold_seconds=stale_threshold_seconds)
     tool_calls = [ToolCallOut.model_validate(c) for r in results for c in r.tool_calls]
@@ -96,7 +94,7 @@ def to_response(
         if guard
         else None,
         proposal=ActionResponse.model_validate(proposals[0]) if proposals else None,
-        meta=AssistantMeta(
+        meta=SupervisorMeta(
             request_id=request_id,
             llm_used=llm_used,
             model=answer_model if llm_used else None,
@@ -104,6 +102,8 @@ def to_response(
             fallback_reason=None if llm_used else state.get("fallback_reason"),
             prompt_version=prompt_version,
             prompt_arm=prompt_arm,
+            model_tier=answer_call.get("tier") if answer_call and llm_used else None,
+            route_reason=answer_call.get("route_reason") if answer_call and llm_used else None,
             latency_ms=latency_ms,
             usage=usage,
             tool_calls=tool_calls,

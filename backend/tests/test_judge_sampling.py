@@ -452,6 +452,71 @@ async def test_the_daily_cap_is_shared_through_redis():
         assert outcomes.count("scored") == 3 and llm.calls == 3
 
 
+class YieldingStore(InMemoryBudgetStore):
+    """Hands control to the other workers before every operation, like a network round trip would."""
+
+    async def used(self, key, *args, **kwargs):
+        await asyncio.sleep(0)
+        return await super().used(key, *args, **kwargs)
+
+    async def add(self, key, tokens, *args, **kwargs):
+        await asyncio.sleep(0)
+        return await super().add(key, tokens, *args, **kwargs)
+
+    async def reserve(self, *args, **kwargs):
+        await asyncio.sleep(0)
+        return await super().reserve(*args, **kwargs)
+
+    async def settle(self, *args, **kwargs):
+        await asyncio.sleep(0)
+        return await super().settle(*args, **kwargs)
+
+
+def cap_for(store, per_day, *, per_run=1000) -> CallCap:
+    return CallCap(ModelCallBudget(per_run), store, per_day, clock=lambda: datetime(2026, 11, 15, 12, tzinfo=timezone.utc))
+
+
+async def test_workers_sharing_a_store_cannot_overshoot_the_daily_cap_together():
+    """Check-then-add lets every worker see the same headroom; the day's cap must be one atomic step."""
+    store = YieldingStore()
+    caps = [cap_for(store, per_day=7) for _ in range(5)]
+
+    granted = await asyncio.gather(*(caps[i % 5].try_charge() for i in range(40)))
+
+    assert sum(granted) == 7
+    assert (await store.used("judge:20261115")) == 7, "every granted call is counted once, and nothing else is"
+
+
+async def test_a_day_with_no_calls_allowed_grants_none():
+    assert not await cap_for(InMemoryBudgetStore(), per_day=0).try_charge()
+
+
+async def test_a_refused_call_is_not_charged_to_the_run():
+    run = ModelCallBudget(10)
+    cap = CallCap(run, InMemoryBudgetStore(), 0)
+    assert not await cap.try_charge() and run.used == 0
+
+
+async def test_a_charge_the_store_cannot_record_refuses_the_call_and_the_run_is_not_charged():
+    class CannotRecord(InMemoryBudgetStore):
+        async def settle(self, *args, **kwargs):
+            await super().settle(*args, **kwargs)
+            return False
+
+    run = ModelCallBudget(10)
+    assert not await CallCap(run, CannotRecord(), 5).try_charge() and run.used == 0
+
+
+@needs_redis
+async def test_redis_workers_cannot_overshoot_the_daily_cap_together():
+    async with fresh_provider() as provider:
+        store = RedisBudgetStore(provider)
+        caps = [cap_for(store, per_day=7) for _ in range(5)]
+        granted = await asyncio.gather(*(caps[i % 5].try_charge() for i in range(40)))
+        assert sum(granted) == 7
+        assert (await store.used("judge:20261115")) == 7
+
+
 async def test_a_call_that_fails_is_still_charged_because_it_may_have_been_billed():
     llm = FakeJudge(fail=True)
     judge = judge_for(llm, per_run=2)

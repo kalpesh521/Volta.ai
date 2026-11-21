@@ -33,7 +33,7 @@ from typing import Any, Protocol
 from langchain_core.runnables import RunnableConfig
 
 from app.agents_platform.agents.automation_rule import wording
-from app.agents_platform.agents.automation_rule.prompt import draft_messages
+from app.agents_platform.agents.automation_rule.prompt import PROMPT_VERSION, PROMPT_VERSIONS, draft_messages
 from app.agents_platform.agents.automation_rule.repair import DraftOutcome, DraftStatus, RepairRequest, draft_rule
 from app.agents_platform.agents.automation_rule.schema import RuleDraft
 from app.agents_platform.agents.planning_data import PlanningData
@@ -93,6 +93,7 @@ class AutomationRuleAgent:
         user_id: uuid.UUID,
         household_id: str,
         new_rule_id: Callable[[], str] = _new_rule_id,
+        prompt_version: str = PROMPT_VERSION,
     ) -> None:
         self._llm = llm
         self._data = data
@@ -101,6 +102,9 @@ class AutomationRuleAgent:
         self._user_id = user_id
         self._household_id = household_id
         self._new_rule_id = new_rule_id
+        if prompt_version not in PROMPT_VERSIONS:  # the registry refuses this at startup; this guards a direct construction
+            raise ValueError(f"unknown rules drafting prompt version {prompt_version!r}; known: {', '.join(PROMPT_VERSIONS)}")
+        self._prompt_version = prompt_version  # the registry's active `rules` version
 
     async def run(self, call: AgentCall, *, config: RunnableConfig | None = None) -> AgentResult:
         started = time.perf_counter()
@@ -136,7 +140,7 @@ class AutomationRuleAgent:
             reply = await self._llm.ainvoke(
                 LLMRole.ANSWER,
                 RuleDraft,
-                draft_messages(call.question, ctx, names, timezone=home_tz, repair=repair),
+                draft_messages(call.question, ctx, names, timezone=home_tz, repair=repair, version=self._prompt_version),
                 config=config,
             )
             llm_calls.append(llm_record(LLMRole.ANSWER, reply))

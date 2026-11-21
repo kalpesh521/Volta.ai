@@ -293,7 +293,7 @@ class ActionService:
             kind="action_waiting_confirmation",
             title="Action waiting for confirmation",
             body=(
-                f"Confirm setting the {device} to {response.level_percent:g}%."
+                f"Confirm setting the {device} to {response.level_percent:g}% of its rated power."
                 if response.command == LEVEL_COMMAND and response.level_percent is not None
                 else f"Confirm turning {response.command} the {device}."
             ),
