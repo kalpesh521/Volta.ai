@@ -24,6 +24,7 @@ from app.agents_platform.ambient.history import load_days, sum_days
 from app.agents_platform.ambient.narration import NarrationItem, Narrator, NarrationSource
 from app.agents_platform.ambient.reporter.bill import estimate_bill
 from app.agents_platform.ambient.reporter.engine import build_report
+from app.agents_platform.ambient.reporter.notify import ReportEmailer
 from app.agents_platform.ambient.reporter.periods import Period, previous_period
 from app.agents_platform.ambient.reporter.render import render_html, render_text
 from app.agents_platform.ambient.reporter.service import ReportAlreadyExistsError, ReportService
@@ -53,7 +54,9 @@ class ReporterRunner:
         settings: AISettings,
         clock: Clock = utcnow,
         gateway_factory: GatewayFactory | None = None,
+        emailer: ReportEmailer | None = None,
     ) -> None:
+        self._emailer = emailer
         self._narrator = narrator
         self._settings = settings
         self._clock = clock
@@ -114,9 +117,15 @@ class ReporterRunner:
         if narrated.source is NarrationSource.LLM:
             body = body.model_copy(update={"narrative": narrated.text, "narration": "llm"})
 
+        html, text = render_html(body), render_text(body)
         try:
-            await service.store(target, period, body, html=render_html(body), text=render_text(body))
+            await service.store(target, period, body, html=html, text=text)
         except ReportAlreadyExistsError:
             return RunResult("skipped")
         AMBIENT_ITEMS.labels(job=JOB, kind=period.kind.value).inc()
+        if self._emailer is not None:
+            try:
+                await self._emailer.send(db, target.user_id, body, html, text)
+            except Exception:  # noqa: BLE001 - the stored report is the product; its email is a copy
+                logger.exception("report email could not be prepared for home %s", target.household_id)
         return RunResult("generated")

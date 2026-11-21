@@ -54,6 +54,8 @@ def describe_condition(condition: Condition) -> str:
 
 def describe_action(action, device_names: Mapping[str, str]) -> str:
     if isinstance(action, NotifyAction):
+        if action.channel == "email":
+            return "send you a notification and an email"
         return f"send you a {'push ' if action.channel == 'push' else ''}notification"
     if isinstance(action, ProposeDeviceAction):
         name = device_names.get(action.device, action.device.replace("_", " "))

@@ -1,12 +1,17 @@
 """Email/password auth endpoints: signup, login, refresh, logout, /me, password reset."""
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import HTMLResponse
 
 from app.core.deps import get_current_user
 from app.modules.auth.deps import get_auth_service, get_token_service
 from app.core.rate_limit import limiter
 from app.core.config import settings
+from app.core.exceptions import AppError
 from app.models.user import User
 from app.modules.auth.schemas import (
+    EmailPreferences,
+    EmailPreferencesOut,
+    EmailVerificationConfirm,
     LoginRequest,
     LogoutRequest,
     PasswordResetConfirm,
@@ -78,3 +83,67 @@ async def confirm_password_reset(
 ) -> None:
     """Consumes a (single-use, time-limited) reset token and sets the new password."""
     await auth_service.reset_password(data.token, data.new_password)
+
+
+# --- Email: address verification, preferences, one-click unsubscribe (docs/multi-agent/22-email.md) -------------------
+
+
+@router.post("/email-verification/request", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(settings.RATE_LIMIT_EMAIL_VERIFICATION)
+async def request_email_verification(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> None:
+    """Emails a fresh verification link to the signed-in user. Nothing is sent when the address is already verified."""
+    await auth_service.request_email_verification(current_user)
+
+
+@router.post("/email-verification/confirm", status_code=status.HTTP_204_NO_CONTENT)
+async def confirm_email_verification(
+    data: EmailVerificationConfirm, auth_service: AuthService = Depends(get_auth_service)
+) -> None:
+    """Consumes a single-use, time-limited token from the emailed link and marks the address verified."""
+    await auth_service.confirm_email_verification(data.token)
+
+
+@router.get("/me/email-preferences", response_model=EmailPreferencesOut)
+async def get_email_preferences(current_user: User = Depends(get_current_user)) -> EmailPreferencesOut:
+    return EmailPreferencesOut(reports=current_user.email_reports_enabled, email_verified=current_user.email_verified)
+
+
+@router.put("/me/email-preferences", response_model=EmailPreferencesOut)
+async def update_email_preferences(
+    data: EmailPreferences,
+    current_user: User = Depends(get_current_user),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> EmailPreferencesOut:
+    user = await auth_service.set_email_reports(current_user, data.reports)
+    return EmailPreferencesOut(reports=user.email_reports_enabled, email_verified=user.email_verified)
+
+
+_UNSUBSCRIBE_PAGE = (
+    "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>Report emails</title><body style='font-family:system-ui,sans-serif;max-width:480px;margin:15vh auto;padding:0 16px'>"
+    "<h1 style='font-size:1.3rem'>Turn off report emails?</h1>"
+    "<p>You will stop getting the weekly and monthly report by email. Critical alerts and account emails are not affected.</p>"
+    "<form method=post action=''><button style='padding:10px 18px;font-size:1rem'>Turn off report emails</button></form></body>"
+)
+
+
+@router.get("/email/unsubscribe", response_class=HTMLResponse, include_in_schema=False)
+async def unsubscribe_page(token: str = Query(min_length=10, max_length=400)) -> HTMLResponse:
+    """
+    Shows a confirmation page and changes nothing. Mail scanners fetch links in emails, so a GET that unsubscribed would
+    switch reports off for people who never clicked. The button posts to this same address.
+    """
+    return HTMLResponse(_UNSUBSCRIBE_PAGE, headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"})
+
+
+@router.post("/email/unsubscribe", status_code=status.HTTP_204_NO_CONTENT)
+async def unsubscribe(
+    token: str = Query(min_length=10, max_length=400), auth_service: AuthService = Depends(get_auth_service)
+) -> None:
+    """RFC 8058 one-click unsubscribe (the `List-Unsubscribe-Post` header points mail apps here). The signed token is the credential."""
+    if not await auth_service.unsubscribe_from_token(token):
+        raise AppError("This unsubscribe link is not valid.", code="invalid_unsubscribe_token")

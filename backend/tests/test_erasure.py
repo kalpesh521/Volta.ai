@@ -25,6 +25,7 @@ from app.agents_platform.memory_store.models import UserMemoryItem
 from app.agents_platform.memory_store.service import MemoryService
 from app.core.database import Base
 from app.models.auth_provider import AuthProvider
+from app.models.email_verification_token import EmailVerificationToken
 from app.models.password_reset_token import PasswordResetToken
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
@@ -134,6 +135,7 @@ async def populate(db, p: Person, storage: DocumentStorage) -> None:
     db.add(AuthProvider(user_id=uid, provider="google", provider_user_id=f"sub-{p.key}"))
     db.add(RefreshToken(user_id=uid, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
     db.add(PasswordResetToken(user_id=uid, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
+    db.add(EmailVerificationToken(user_id=uid, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
     await db.flush()
 
 
@@ -164,6 +166,7 @@ def owned(p: Person) -> dict[str, tuple]:
         "auth_providers": (AuthProvider, AuthProvider.user_id == uid),
         "refresh_tokens": (RefreshToken, RefreshToken.user_id == uid),
         "password_reset_tokens": (PasswordResetToken, PasswordResetToken.user_id == uid),
+        "email_verification_tokens": (EmailVerificationToken, EmailVerificationToken.user_id == uid),
         "users": (User, User.id == uid),
     }
 
@@ -288,8 +291,8 @@ async def test_erasure_without_a_checkpoint_store_or_file_store_still_erases_the
     await UserDataEraser(db_session).erase(doomed.user.id)
 
     remaining = await counts(db_session, doomed)
-    assert {t: n for t, n in remaining.items() if t not in {"users", "auth_providers", "refresh_tokens", "password_reset_tokens"}} == {
-        t: 0 for t in ERASED if t not in {"users", "auth_providers", "refresh_tokens", "password_reset_tokens"}
+    assert {t: n for t, n in remaining.items() if t not in {"users", "auth_providers", "refresh_tokens", "password_reset_tokens", "email_verification_tokens"}} == {
+        t: 0 for t in ERASED if t not in {"users", "auth_providers", "refresh_tokens", "password_reset_tokens", "email_verification_tokens"}
     }
 
 

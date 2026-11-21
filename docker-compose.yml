@@ -225,6 +225,29 @@ services:
         limits:
           memory: 512m
 
+  email-worker:
+    # Sends every email the product queues: password reset, welcome and address verification, critical alerts, a rule's
+    # "email me" action and the weekly and monthly report (docs/multi-agent/22-email.md). A Celery worker on the
+    # `suryaa.notifications` queue of RabbitMQ. With no EMAIL_PROVIDER and key in backend/.env it still runs, but nothing
+    # is ever queued, so it idles. Safe to scale: each message goes to one worker; a failed send is retried with a doubling
+    # pause (EMAIL_MAX_RETRIES, EMAIL_RETRY_BASE_SECONDS). Threads, not processes: sending is network wait, and one process
+    # keeps the counters on one /metrics port. Check the setup first:  docker compose run --rm email-worker python -m app.modules.mail status
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_METRICS_PORT: "9100"
+    command: ["celery", "-A", "app.modules.mail.tasks:celery_app", "worker", "--loglevel=info", "-Q", "suryaa.notifications", "-P", "threads", "--concurrency=4"]
+    stop_grace_period: 30s
+    healthcheck:
+      disable: true
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
   outbox-relay:
     # Delivers confirmed device commands to the broker after the database commit (transactional outbox). The API also
     # delivers each command right after the response; this process is the safety net and does the retries. Safe to scale:
@@ -298,7 +321,8 @@ services:
     # Asia/Kolkata (AI_AMBIENT_TIMEZONE):
     #   docker compose --profile reports run --rm reporter python -m app.workers.reporter --period weekly    # Mondays 01:00
     #   docker compose --profile reports run --rm reporter python -m app.workers.reporter --period monthly   # the 1st, 02:00
-    # Idempotent per home and period; exit status 1 when any home failed (so cron notices). Email and PDF are not built.
+    # Idempotent per home and period; exit status 1 when any home failed (so cron notices). A new report is also emailed (queued for
+    # the email-worker) unless the user turned report emails off. PDF is not built.
     profiles: [reports]
     <<: *backend
     environment:
@@ -314,6 +338,8 @@ services:
       timescaledb:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     deploy:
       resources:

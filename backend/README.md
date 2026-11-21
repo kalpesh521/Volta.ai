@@ -224,6 +224,10 @@ Postgres in production and SQLite in tests. Google OAuth tests use a fake
 | Method | Path                          | Auth        | Notes |
 |--------|-------------------------------|-------------|-------|
 | POST   | `/auth/signup`                | -           | 201 + user (`name`, email; no password) or 409 if email taken |
+| POST   | `/auth/email-verification/request` | Bearer | emails a fresh verification link (204, rate limited) |
+| POST   | `/auth/email-verification/confirm` | -           | consumes the emailed token, marks the address verified (204) |
+| GET/PUT | `/auth/me/email-preferences` | Bearer      | whether the weekly and monthly report is emailed |
+| POST   | `/auth/email/unsubscribe?token=` | signed token | one-click unsubscribe from report emails (204) |
 | POST   | `/auth/login`                 | -           | rate-limited; generic 401 on any failure |
 | POST   | `/auth/refresh`               | -           | rotates refresh token |
 | POST   | `/auth/logout`                | -           | revokes a refresh token |
@@ -369,7 +373,17 @@ All errors use the shape:
 
 ## Not implemented (explicitly out of scope per request)
 
-- Email verification on signup (stub only: the reset-password "email" is
-  simulated via a `print()` in `AuthService.request_password_reset` - swap
-  in a real mail provider there).
+- Enforcing email verification: verification emails and the confirm endpoint exist, but an unverified address can still log in
+  (a product decision, tracker Y19).
 - Docker/docker-compose (explicitly skipped per request).
+
+## Email
+
+Password reset and change, welcome and address verification, critical alerts, a rule's "email me" action and the weekly and monthly
+report are all sent by one queue and one worker (`docker compose up -d email-worker`). Email is off until a provider is set. See
+[docs/multi-agent/22-email.md](../docs/multi-agent/22-email.md) for the provider choice, the credentials you need and the operations notes.
+
+```bash
+python -m app.modules.mail status                          # what is configured (never prints a key)
+python -m app.modules.mail send-test --to you@example.com  # one real message through the configured provider
+```

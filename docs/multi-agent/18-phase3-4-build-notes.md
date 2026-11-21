@@ -332,7 +332,7 @@ Growth is linear: about 34 KB per turn for `sync` and `async`, about 6.3 KB per 
 | 4.4c | Reporter aggregates daily reads, not continuous aggregates |
 | 4.4d | Recommendation and report retention and erasure are not called from `maintenance.py` or account deletion. The recommender worker and the reporter job purge themselves |
 | 4.4e | The service timezone is used, not each home's own |
-| 4.4f | Report email and PDF delivery are not built |
+| 4.4f | Report PDF is not built. **Report email is built** (4.7, [22](./22-email.md)) |
 | 4.4g | No screen or notification for recommendations and reports: API only |
 | 4.4h | The LLM polish step and how often grounding rejects it are unmeasured on a real model (Y12). It is off by default |
 | 4.4i | The paging-cursor test is caught by a hang, not an assertion: give it a deadline so a regression fails cleanly |

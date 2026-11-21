@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, String, func
+from sqlalchemy import Boolean, DateTime, String, func, true
 from app.core.types import GUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -17,6 +17,7 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.auth_provider import AuthProvider
+    from app.models.email_verification_token import EmailVerificationToken
     from app.models.password_reset_token import PasswordResetToken
     from app.models.refresh_token import RefreshToken
 
@@ -35,9 +36,17 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Which daily AI token budget applies: "free" or "plus" (see app/agents_platform/budgets/tiers.py).
     plan_tier: Mapped[str] = mapped_column(String(16), default="free", server_default="free", nullable=False)
+    # Set when the user proves they own the address (the emailed link) or when Google vouched for it at sign-in.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Whether the weekly and monthly report is emailed. Every report email carries a one-click way to turn this off.
+    email_reports_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
 
     auth_providers: Mapped[list["AuthProvider"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -46,5 +55,8 @@ class User(Base):
         back_populates="user", cascade="all, delete-orphan"
     )
     password_reset_tokens: Mapped[list["PasswordResetToken"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    email_verification_tokens: Mapped[list["EmailVerificationToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )

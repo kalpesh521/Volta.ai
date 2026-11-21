@@ -1,4 +1,5 @@
-"""Business logic for signup, login, password reset (email/password flows) and account deletion."""
+"""Business logic for signup, login, password reset, email verification (email/password flows) and account deletion."""
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
@@ -7,11 +8,17 @@ from app.core.config import settings
 from app.core.exceptions import EmailAlreadyRegisteredError, InvalidCredentialsError, InvalidTokenError
 from app.core.security import generate_opaque_token, hash_password, hash_token, verify_password
 from app.models.user import User
+from app.modules.auth.repositories.email_verification_repository import EmailVerificationRepository
 from app.modules.auth.repositories.password_reset_repository import PasswordResetRepository
 from app.modules.auth.repositories.user_repository import UserRepository
 from app.modules.auth.schemas import TokenResponse
 from app.modules.auth.user_schemas import UserCreate
 from app.modules.auth.token_service import TokenService
+from app.modules.mail import links
+from app.modules.mail.mailer import MailPort
+from app.modules.mail.unsubscribe import SCOPE_REPORTS, verify_unsubscribe
+
+logger = logging.getLogger("volta.auth")
 
 
 class AuthService:
@@ -22,6 +29,9 @@ class AuthService:
         password_reset_repo: PasswordResetRepository,
         erase_memory: Callable[[uuid.UUID], Awaitable[int]] | None = None,
         erase_user_data: Callable[[uuid.UUID], Awaitable[object]] | None = None,
+        *,
+        verification_repo: EmailVerificationRepository | None = None,
+        mailer: MailPort | None = None,
     ):
         self.user_repo = user_repo
         self.token_service = token_service
@@ -33,6 +43,10 @@ class AuthService:
         # reports, automation rules, queued commands, proposals, notifications, private documents and homes
         # (`UserDataEraser.erase`, which also covers memory). None of those tables has a foreign key to `users` either.
         self.erase_user_data = erase_user_data
+        # Email (docs/multi-agent/22-email.md). Without a mailer nothing is sent and the flows still work; the reset and
+        # verification tokens are then simply never delivered.
+        self.verification_repo = verification_repo
+        self.mailer = mailer
 
     async def signup(self, data: UserCreate) -> User:
         existing = await self.user_repo.get_by_email(data.email)
@@ -40,9 +54,74 @@ class AuthService:
             raise EmailAlreadyRegisteredError()
 
         hashed = hash_password(data.password)
-        return await self.user_repo.create(
+        user = await self.user_repo.create(
             email=data.email, hashed_password=hashed, name=data.name.strip()
         )
+        await self._send_welcome(user)
+        return user
+
+    async def _send_welcome(self, user: User) -> None:
+        """One email after signup: a welcome with the verification link, or the link alone when welcomes are switched off."""
+        if self.mailer is None:
+            return
+        if self.verification_repo is None:
+            if settings.EMAIL_SEND_WELCOME:
+                self.mailer.send("welcome", user.email, name=user.name, app_url=links.app_url())
+            return
+        raw = await self._new_verification_token(user)
+        template = "welcome_verify" if settings.EMAIL_SEND_WELCOME else "email_verification"
+        self.mailer.send(
+            template, user.email, name=user.name, verify_url=links.verify_email_url(raw),
+            expires_hours=str(settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS),
+        )
+
+    async def _new_verification_token(self, user: User) -> str:
+        assert self.verification_repo is not None
+        raw = generate_opaque_token()
+        await self.verification_repo.create(
+            user_id=user.id, token_hash=hash_token(raw),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS),
+        )
+        return raw
+
+    async def request_email_verification(self, user: User) -> bool:
+        """Send a fresh verification link. False when the address is already verified (nothing is sent)."""
+        if user.email_verified or self.verification_repo is None or self.mailer is None:
+            return False
+        raw = await self._new_verification_token(user)
+        self.mailer.send(
+            "email_verification", user.email, name=user.name, verify_url=links.verify_email_url(raw),
+            expires_hours=str(settings.EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS),
+        )
+        return True
+
+    async def confirm_email_verification(self, raw_token: str) -> None:
+        if self.verification_repo is None:
+            raise InvalidTokenError("Email verification token is invalid or expired")
+        stored = await self.verification_repo.get_by_hash(hash_token(raw_token))
+        if stored is None or not self.verification_repo.is_valid(stored):
+            raise InvalidTokenError("Email verification token is invalid or expired")
+        user = await self.user_repo.get_by_id(stored.user_id)
+        if user is None:
+            raise InvalidTokenError("Email verification token is invalid or expired")
+        await self.user_repo.set_email_verified(user)
+        await self.verification_repo.mark_used(stored)
+
+    async def set_email_reports(self, user: User, enabled: bool) -> User:
+        return await self.user_repo.set_email_reports(user, enabled)
+
+    async def unsubscribe_from_token(self, token: str) -> bool:
+        """Switch off the email kind a signed link names. False for a token that is not valid or whose user is gone."""
+        verified = verify_unsubscribe(token)
+        if verified is None:
+            return False
+        user_id, scope = verified
+        user = await self.user_repo.get_by_id(user_id)
+        if user is None:
+            return False
+        if scope == SCOPE_REPORTS:
+            await self.user_repo.set_email_reports(user, False)
+        return True
 
     async def login(self, email: str, password: str) -> TokenResponse:
         user = await self.user_repo.get_by_email(email)
@@ -83,8 +162,7 @@ class AuthService:
         """
         Always returns successfully regardless of whether the email exists,
         so this endpoint can't be used to enumerate registered accounts.
-        The raw token would normally be emailed to the user; here we log it
-        (see note in the router) since sending real email is out of scope.
+        The raw token goes only into the emailed link; it is never logged.
         """
         user = await self.user_repo.get_by_email(email)
         if user is None:
@@ -97,10 +175,13 @@ class AuthService:
         await self.password_reset_repo.create(
             user_id=user.id, token_hash=hash_token(raw_token), expires_at=expires_at
         )
-
-        # STUB: in production this would enqueue a "reset your password" email
-        # containing a link with `raw_token`. We simulate that by logging it.
-        print(f"[password-reset] simulated email to {email}: reset token = {raw_token}")
+        if self.mailer is None:
+            logger.warning("password reset requested but no mailer is configured: the link was not delivered")
+            return
+        self.mailer.send(
+            "password_reset", user.email, name=user.name, reset_url=links.password_reset_url(raw_token),
+            expires_minutes=str(settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES),
+        )
 
     async def reset_password(self, raw_token: str, new_password: str) -> None:
         token_hash = hash_token(raw_token)
@@ -115,3 +196,5 @@ class AuthService:
 
         await self.user_repo.set_password(user, hash_password(new_password))
         await self.password_reset_repo.mark_used(stored_token)
+        if self.mailer is not None:
+            self.mailer.send("password_changed", user.email, name=user.name)  # so an unexpected reset is noticed

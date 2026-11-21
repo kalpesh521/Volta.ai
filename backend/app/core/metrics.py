@@ -186,6 +186,11 @@ NOTIFICATION_DELIVERIES = Counter(
     "Notification deliveries by channel and outcome. The in-app row always exists; a push failure never removes it.",
     ["channel", "outcome"],  # channel: push. outcome: sent | failed | skipped (no provider configured) | dropped (too many in flight)
 )
+EMAIL_DELIVERIES = Counter(
+    "volta_email_deliveries_total",
+    "Emails handled by the mail worker, by template and outcome.",
+    ["template", "outcome"],  # outcome: sent | skipped (no provider) | retried | failed (rejected, or retries used up)
+)
 AUTOMATION_EVALUATIONS = Counter(
     "volta_automation_evaluations_total",
     "Readings evaluated against a home's active automation rules.",

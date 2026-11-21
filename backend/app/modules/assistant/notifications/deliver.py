@@ -28,7 +28,10 @@ from app.modules.assistant.notifications.push import build_push_channel
 from app.modules.assistant.domain.alerts import priority_for
 from app.modules.assistant.notifications.bus import publish
 from app.modules.assistant.notifications.cache import notification_cache
-from app.modules.assistant.notifications.email import email_configured
+from app.modules.assistant.notifications.email_channel import EmailNotificationChannel
+from app.modules.mail import links
+from app.modules.mail.mailer import DeferredMailer
+from app.modules.mail.providers import email_configured
 from app.modules.assistant.notifications.serialize import notification_event
 
 logger = logging.getLogger("volta.notifications")
@@ -86,9 +89,14 @@ class InAppChannel:
 
 @lru_cache
 def channel_dispatcher() -> ChannelDispatcher:
-    """The extra channels the configuration enables (today: the signed webhook, if its URL and secret are set)."""
+    """The extra channels the configuration enables: the signed webhook (URL and secret set), email (a provider is set)."""
+    channels = {}
     push = build_push_channel(get_ai_settings())
-    return ChannelDispatcher({push.name: push} if push is not None else {})
+    if push is not None:
+        channels[push.name] = push
+    if email_configured():
+        channels["email"] = EmailNotificationChannel()
+    return ChannelDispatcher(channels)
 
 
 def reset_channel_dispatcher() -> None:
@@ -139,20 +147,18 @@ async def fan_out(db: AsyncSession, row: HomeNotification) -> None:
     await notification_cache.invalidate(str(row.user_id), row.household_id)
     if row.priority != "critical":
         return
-    email = await _user_email(db, row.user_id)
-    row.email_status = enqueue_alert_email(email, row.title, row.body)
+    row.email_status = await _queue_critical_email(db, row)
 
 
-def enqueue_alert_email(to_email: str | None, subject: str, text: str) -> str:
-    if not to_email or not email_configured():
+async def _queue_critical_email(db: AsyncSession, row: HomeNotification) -> str:
+    """
+    Email a critical notification once the transaction commits (a rolled-back alert is never emailed).
+    The status is "queued", or "skipped" with no provider or no usable address. Delivery trouble later is the worker's.
+    """
+    address = await _user_email(db, row.user_id)
+    if not address or not email_configured():
         return "skipped"
-    try:
-        from app.modules.assistant.notifications.tasks import send_alert_email
-
-        send_alert_email.delay(to_email, subject, text)
-    except Exception:
-        logger.warning("alert email enqueue failed", exc_info=True)
-        return "failed"
+    DeferredMailer(db).send("critical_alert", address, title=row.title, body=row.body, app_url=links.app_url())
     return "queued"
 
 

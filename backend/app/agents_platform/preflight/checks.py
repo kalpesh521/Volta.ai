@@ -491,6 +491,36 @@ def check_push(ai: AISettings) -> Check:
     return Check("push", title, Status.PASS, f"on: signed webhook to {safe_endpoint(ai.AI_PUSH_WEBHOOK_URL)}, secret {secret_state(ai.AI_PUSH_WEBHOOK_SECRET)}")
 
 
+def check_email(core) -> Check:
+    """Email (doc 22): which provider is used, whether the sender and the links are fit for real recipients."""
+    from app.modules.mail.message import split_address
+    from app.modules.mail.providers import resolved_provider_name
+
+    title = "Email"
+    explicit = (core.EMAIL_PROVIDER or "").strip().lower()
+    name = resolved_provider_name(core)
+    if explicit == "console" and _production(core):
+        return Check("email", title, Status.FAIL, "EMAIL_PROVIDER=console in production: messages, reset links included, would be printed to the log and nobody would receive them", "set EMAIL_PROVIDER=resend or sendgrid with its key")
+    if not name:
+        why = f"EMAIL_PROVIDER={explicit} but its API key is empty" if explicit in {"resend", "sendgrid"} else "no provider is configured"
+        return Check("email", title, Status.WARN, f"off ({why}): password reset, address verification, alert and report emails are not sent", "set EMAIL_PROVIDER and RESEND_API_KEY or SENDGRID_API_KEY, then run python -m app.modules.mail send-test --to you@example.com")
+    problems: list[str] = []
+    _, sender = split_address(core.EMAIL_FROM)
+    if not sender or sender.endswith("@localhost"):
+        problems.append("EMAIL_FROM is still the placeholder (use an address on a domain verified with the provider)")
+    if name != "console" and _production(core):
+        for label, url in (("FRONTEND_URL", core.FRONTEND_URL), ("API_PUBLIC_URL", core.API_PUBLIC_URL)):
+            if "localhost" in url or "127.0.0.1" in url or not url.startswith("https://"):
+                problems.append(f"{label} is not a public https address, so links in emails would not work for recipients")
+    key = "" if name == "console" else f", key {secret_state(core.RESEND_API_KEY if name == 'resend' else core.SENDGRID_API_KEY)}"
+    detail = f"{name}, sender {sender or '(none)'}{key}"
+    if name == "console":
+        detail += ", development only: messages go to the worker log"
+    if problems:
+        return Check("email", title, Status.WARN, f"{detail}; " + "; ".join(problems), "fix the settings named above")
+    return Check("email", title, Status.PASS, detail)
+
+
 def check_semantic_cache(ai: AISettings, core) -> Check:
     """The semantic answer cache (doc 21): off by default; when on, would it store anything and is it shared?"""
     title = "Semantic answer cache"
@@ -539,6 +569,7 @@ def run_checks(
         check_call_caps(ai),
         check_tariffs(tariffs),
         check_push(ai),
+        check_email(core),
         check_semantic_cache(ai, core),
     ]
 

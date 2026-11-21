@@ -16,7 +16,7 @@ day through the existing energy service and sums in Python (see `ambient/history
 
 Known limits (each has a tracker number, see docs/multi-agent/18):
 
-* Email and PDF delivery are not built. A report is stored and served over HTTP only (4.4f).
+* Email delivery is built (`notify.py`, doc 22): a newly generated report is emailed to its owner unless they opted out. PDF is not built (4.4f).
 * The wording step is synchronous, one model call per report when `AI_AMBIENT_LLM_ENABLED`; a provider batch API plugs
   in behind the `Narrator` protocol and is not built (4.4a).
 * Per-day reads instead of continuous aggregates: a monthly report is up to 62 daily range queries per home (4.4c).

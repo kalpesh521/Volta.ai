@@ -41,6 +41,9 @@ from app.modules.assistant.notifications.deliver import save_notification
 
 logger = logging.getLogger("volta.automation")
 
+# The in-app notification always exists; the rule's channel adds one more copy (both after the row is committed).
+_CHANNELS_FOR: dict[str, tuple[str, ...]] = {"app": ("in_app",), "push": ("in_app", "push"), "email": ("in_app", "email")}
+
 SUGGESTION_KIND = "automation_suggestion"
 PAUSED_KIND = "automation_paused"
 
@@ -190,7 +193,7 @@ class RuleExecutor:
                 await save_notification(
                     db, user_id=item.user_id, household_id=household_id, kind=rendered.kind,
                     title=rendered.title, body=rendered.body, ref_id=str(item.row_id), dedupe="none",
-                    channels=("in_app", "push") if rendered.channel == "push" else ("in_app",),
+                    channels=_CHANNELS_FOR.get(rendered.channel, ("in_app",)),
                 )
                 AUTOMATION_FIRINGS.labels(action="notify").inc()
                 result.notified += 1

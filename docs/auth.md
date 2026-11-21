@@ -84,7 +84,7 @@ backend/
       oauth_router.py     /auth/google/login|callback|link-confirm
       schemas.py          Login, TokenResponse, Refresh, Reset, OAuth link
       user_schemas.py     UserCreate, UserOut
-      service.py          signup, login, password reset
+      service.py          signup, login, password reset, email verification (emails: docs/multi-agent/22-email.md)
       token_service.py    issue / rotate / revoke tokens
       oauth_service.py    account linking policy
       deps.py             FastAPI Depends (repos, services, Google client)
@@ -157,7 +157,11 @@ Four tables. `auth_providers` is separate so many providers can be linked later 
 | `POST` | `/auth/logout` | Revoke refresh token (`204`) |
 | `GET` | `/auth/me` | Current user (Bearer access JWT) |
 | `POST` | `/auth/password-reset/request` | Always `204` (no email enumeration) |
-| `POST` | `/auth/password-reset/confirm` | Set new password via token |
+| `POST` | `/auth/password-reset/confirm` | Set new password via token (a `password_changed` email follows) |
+| `POST` | `/auth/email-verification/request` | Email a fresh verification link to the signed-in user (rate limited, `204`) |
+| `POST` | `/auth/email-verification/confirm` | Consume the emailed token and mark the address verified |
+| `GET` / `PUT` | `/auth/me/email-preferences` | Read or set whether the weekly and monthly report is emailed |
+| `GET` / `POST` | `/auth/email/unsubscribe?token=` | `GET` shows a confirm page, `POST` is the one-click unsubscribe (no login; the signed token is the credential) |
 
 ### Google OAuth
 

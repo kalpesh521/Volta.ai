@@ -67,7 +67,10 @@ def ai(**kw) -> AISettings:
 
 
 def core(**kw) -> Settings:
-    base = dict(ENVIRONMENT="development", DEVICE_CONTROL_ENABLED=True, DEVICE_KILL_SWITCH=False)
+    base = dict(
+        ENVIRONMENT="development", DEVICE_CONTROL_ENABLED=True, DEVICE_KILL_SWITCH=False,
+        EMAIL_PROVIDER="resend", RESEND_API_KEY="re_TESTKEY", EMAIL_FROM="Suryaa <alerts@example.com>",  # a deployment with email set up
+    )
     base.update(kw)
     return Settings(_env_file=None, **base)
 

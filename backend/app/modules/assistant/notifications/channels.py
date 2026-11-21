@@ -30,7 +30,8 @@ logger = logging.getLogger("volta.notifications.channels")
 
 IN_APP = "in_app"
 PUSH = "push"
-KNOWN_CHANNELS = frozenset({IN_APP, PUSH})
+EMAIL = "email"
+KNOWN_CHANNELS = frozenset({IN_APP, PUSH, EMAIL})
 
 
 @dataclass(frozen=True)

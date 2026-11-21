@@ -125,7 +125,7 @@ def referenced_metrics(node: Compare | AllOf | AnyOf | NotOf) -> frozenset[str]:
 
 class NotifyAction(StrictModel):
     kind: Literal["notify"] = "notify"
-    channel: Literal["app", "push"]
+    channel: Literal["app", "push", "email"]
     template: str
     params: dict[str, float] = Field(default_factory=dict)
 

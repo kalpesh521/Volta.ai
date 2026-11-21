@@ -37,3 +37,15 @@ class OAuthLinkConfirmRequest(BaseModel):
     link_token: str
     password: str
 
+
+class EmailVerificationConfirm(BaseModel):
+    token: str
+
+
+class EmailPreferences(BaseModel):
+    """What the user can switch for themselves. Account-security and critical-alert emails are not optional."""
+    reports: bool
+
+
+class EmailPreferencesOut(EmailPreferences):
+    email_verified: bool

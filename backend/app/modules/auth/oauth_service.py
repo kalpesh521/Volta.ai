@@ -25,6 +25,8 @@ from app.modules.auth.repositories.user_repository import UserRepository
 from app.modules.auth.schemas import TokenResponse
 from app.modules.auth.oauth.base import OAuthProviderClient, OAuthUserInfo
 from app.modules.auth.token_service import TokenService
+from app.modules.mail import links
+from app.modules.mail.mailer import MailPort
 
 _LINK_TOKEN_TYPE = "oauth_link"
 _LINK_TOKEN_EXPIRE_MINUTES = 10
@@ -36,10 +38,12 @@ class OAuthService:
         user_repo: UserRepository,
         auth_provider_repo: AuthProviderRepository,
         token_service: TokenService,
+        mailer: MailPort | None = None,
     ):
         self.user_repo = user_repo
         self.auth_provider_repo = auth_provider_repo
         self.token_service = token_service
+        self.mailer = mailer
 
     async def authenticate(self, client: OAuthProviderClient, code: str) -> TokenResponse:
         """
@@ -65,10 +69,15 @@ class OAuthService:
                 email=info.email, hashed_password=None, name=display_name
             )
             await self.auth_provider_repo.create(new_user.id, info.provider, info.provider_user_id)
+            if info.email_verified:
+                await self.user_repo.set_email_verified(new_user)
+            if self.mailer is not None and settings.EMAIL_SEND_WELCOME:
+                self.mailer.send("welcome", new_user.email, name=new_user.name, app_url=links.app_url())
             return await self.token_service.issue_token_pair(new_user.id)
 
         if info.email_verified:
             await self.auth_provider_repo.create(existing_user.id, info.provider, info.provider_user_id)
+            await self.user_repo.set_email_verified(existing_user)  # the provider vouched for this address
             return await self.token_service.issue_token_pair(existing_user.id)
 
         # Email exists but Google didn't vouch for it - could be a spoofed/unverified

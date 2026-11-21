@@ -4,6 +4,7 @@ verification, no "does this email already exist -> raise" logic) - that
 belongs in `services/`. Repositories just read/write rows.
 """
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,5 +38,16 @@ class UserRepository:
 
     async def set_password(self, user: User, hashed_password: str) -> User:
         user.hashed_password = hashed_password
+        await self.db.flush()
+        return user
+
+    async def set_email_verified(self, user: User) -> User:
+        if user.email_verified_at is None:
+            user.email_verified_at = datetime.now(timezone.utc)
+            await self.db.flush()
+        return user
+
+    async def set_email_reports(self, user: User, enabled: bool) -> User:
+        user.email_reports_enabled = enabled
         await self.db.flush()
         return user

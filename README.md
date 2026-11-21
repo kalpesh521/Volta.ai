@@ -29,6 +29,7 @@ docker compose down                    # stop, keep data   (down -v wipes all da
 | `migrate` | one-shot `alembic upgrade head` | n/a |
 | `api` | FastAPI | http://127.0.0.1:8000/docs, `/ui/energy` |
 | `ingest-worker`, `device-worker` | RabbitMQ consumers | n/a |
+| `email-worker` | Celery worker that sends every email (password reset, verification, alerts, reports). Needs a provider key in `backend/.env`; see [docs/multi-agent/22-email.md](docs/multi-agent/22-email.md) | n/a |
 | `simulator` | telemetry generator + dashboard | http://127.0.0.1:8765 |
 
 Hostnames inside the stack override anything in `backend/.env`, so that file only needs secrets and AI keys.

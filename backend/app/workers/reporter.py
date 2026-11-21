@@ -38,6 +38,7 @@ from app.agents_platform.ambient.common import (
 )
 from app.agents_platform.ambient.narration import narrator_from_settings
 from app.agents_platform.ambient.reporter.periods import Period, PeriodKind, last_complete_period
+from app.agents_platform.ambient.reporter.notify import ReportEmailer
 from app.agents_platform.ambient.reporter.runner import JOB, ReporterRunner
 from app.agents_platform.ambient.reporter.service import ReportService
 from app.agents_platform.ambient.reporter.sources import homes_without_report
@@ -118,7 +119,9 @@ async def _main(args: argparse.Namespace) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     async with open_energy_service() as energy:
-        runner = ReporterRunner(energy=energy, narrator=narrator_from_settings(ai_settings), settings=ai_settings)
+        runner = ReporterRunner(
+            energy=energy, narrator=narrator_from_settings(ai_settings), settings=ai_settings, emailer=ReportEmailer()
+        )
         summary = await run_report_job(runner, period, ai_settings, household_id=args.household_id, stop=stop)
     return 1 if summary.errors else 0
 

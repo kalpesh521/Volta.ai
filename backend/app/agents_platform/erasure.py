@@ -83,6 +83,7 @@ ERASED = frozenset(
         "auth_providers",  # with the user row
         "refresh_tokens",
         "password_reset_tokens",
+        "email_verification_tokens",
         "users",
     }
 )

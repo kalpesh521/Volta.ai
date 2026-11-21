@@ -51,8 +51,9 @@ Values are plain numbers in the metric's unit and must lie inside its min and ma
 up and 0 during an outage: compare it with == or != to 0 or 1. Use time.hour_local or a schedule for times of day.
 
 Actions (1 to {max_actions}; a rule can only notify or ask the homeowner to confirm a device change, it never switches anything itself):
-- {{"kind":"notify","channel":"app"|"push","template":"<template id>","params":{{...exactly the template's params...}}}}
+- {{"kind":"notify","channel":"app"|"push"|"email","template":"<template id>","params":{{...exactly the template's params...}}}}
 - {{"kind":"propose_device_action","action":"turn_on"|"turn_off"|"set_level","device":"<device key>","level_percent":<0-100, set_level only>,"duration_minutes":<1-1440, optional, not for turn_off>}}
+Use channel "email" only when the homeowner asks to be emailed, and "push" only when they ask for a push notification; otherwise "app".
 Use "rule_triggered" when no other template fits the condition. A template that names a metric needs a rule that checks that metric.
 Never switch off a critical device. One proposal per device.
 

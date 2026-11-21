@@ -181,13 +181,32 @@ class Settings(BaseSettings):
     # confirmation given ten minutes ago, after an outage, is not what the user asked for.
     DEVICE_COMMAND_MAX_AGE_SECONDS: int = 300
 
-    # Critical alerts only. Leave EMAIL_PROVIDER empty to keep email off.
+    # --- Email (docs/multi-agent/22-email.md) ---
+    # Every email the product sends goes through one queue and one worker (`app.modules.mail`): password reset, welcome and
+    # address verification, critical alerts, a rule's "email me" action and the weekly and monthly report.
     # Celery broker defaults to RABBITMQ_URL. Queue: suryaa.notifications.
     CELERY_BROKER_URL: str = ""
+    # "resend", "sendgrid" or "console" (development only: prints the message, links included, to the worker log).
+    # Empty picks whichever provider has a key; with no key, email is off and nothing is queued.
     EMAIL_PROVIDER: str = ""
     RESEND_API_KEY: str = ""
     SENDGRID_API_KEY: str = ""
+    # The sender must belong to a domain verified with the provider (SPF and DKIM), or the provider rejects the message.
     EMAIL_FROM: str = "Suryaa <alerts@localhost>"
+    EMAIL_REPLY_TO: str = ""
+    EMAIL_BRAND_NAME: str = "Suryaa"
+    EMAIL_TIMEOUT_SECONDS: float = 10.0
+    EMAIL_MAX_RETRIES: int = 3
+    EMAIL_RETRY_BASE_SECONDS: int = 30
+    # Links in emails. The frontend owns the pages; the API owns the one-click unsubscribe endpoint.
+    API_PUBLIC_URL: str = "http://localhost:8000"
+    PASSWORD_RESET_URL_PATH: str = "/reset-password"
+    EMAIL_VERIFY_URL_PATH: str = "/verify-email"
+    EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS: int = 48
+    EMAIL_SEND_WELCOME: bool = True
+    # Global switch for emailing the weekly and monthly report; a user can still opt out for themselves.
+    EMAIL_REPORTS_ENABLED: bool = True
+    RATE_LIMIT_EMAIL_VERIFICATION: str = "3/minute"
 
     # --- Observability ---
     LOG_LEVEL: str = "INFO"
