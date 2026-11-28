@@ -5,6 +5,7 @@ from pydantic import BaseModel, EmailStr, Field
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    remember: bool = True
 
 
 class TokenResponse(BaseModel):
@@ -14,12 +15,18 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class AccessTokenResponse(BaseModel):
+    """Cookie-transport variant: the refresh token travels only in the httpOnly cookie."""
+    access_token: str
+    token_type: str = "bearer"
+
+
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
 
 
 class LogoutRequest(BaseModel):
-    refresh_token: str
+    refresh_token: str | None = None
 
 
 class PasswordResetRequest(BaseModel):

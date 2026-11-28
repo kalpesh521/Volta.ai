@@ -1,0 +1,98 @@
+import { request } from '../http'
+
+export type AnswerBody = {
+  observation: string
+  explanation: string
+  recommendation: string
+  estimated_impact: string
+  data_time: string | null
+}
+
+export type ActionProposal = {
+  proposal_id: string
+  status: 'rejected' | 'awaiting_confirmation' | 'expired' | 'cancelled' | 'queued' | 'applied' | 'failed'
+  device: string | null
+  command: string | null
+  duration_minutes: number | null
+  level_percent: number | null
+  reasons: string[]
+  checks: Record<string, unknown>
+  message: string
+  expires_at: string | null
+}
+
+export type SupervisorResponse = {
+  household_id: string
+  question: string
+  conversation_id: string | null
+  answer: AnswerBody
+  confidence: 'high' | 'medium' | 'low'
+  warnings: string[]
+  tools_used: string[]
+  data_freshness: {
+    status: 'fresh' | 'stale' | 'missing'
+    data_time: string | null
+    age_seconds: number | null
+  } | null
+  sources: { document_id: string; title: string; doc_type: string; page: number | null; excerpt: string }[]
+  route: 'single' | 'multi' | 'exclusive' | 'refusal'
+  proposal: ActionProposal | null
+}
+
+export type Conversation = {
+  id: string
+  household_id: string
+  title: string
+  turns: number
+  created_at: string
+  last_active_at: string
+}
+export type ConversationMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at: string
+  answer?: AnswerBody | null
+  confidence?: SupervisorResponse['confidence'] | null
+}
+
+export type MemoryItem = {
+  id: string
+  kind: 'preference' | 'appliance_habit' | 'goal' | 'equipment' | 'other'
+  text: string
+  source: string
+  created_at: string
+  updated_at: string
+  last_used_at: string | null
+  expires_at: string | null
+}
+
+export const assistantApi = {
+  conversations: () =>
+    request<{ conversations: Conversation[]; count: number; retention_days: number }>(
+      '/v2/assistant/conversations',
+      {
+        query: { limit: 30 },
+      },
+    ),
+  messages: (conversationId: string) =>
+    request<{ conversation_id: string; messages: ConversationMessage[] }>(
+      `/v2/assistant/conversations/${conversationId}/messages`,
+    ),
+  deleteConversation: (conversationId: string) =>
+    request<void>(`/v2/assistant/conversations/${conversationId}`, { method: 'DELETE' }),
+  deleteAllConversations: () =>
+    request<{ deleted_conversations: number }>('/v2/assistant/conversations', { method: 'DELETE' }),
+  memory: () => request<{ items: MemoryItem[]; count: number; max_items: number }>('/v2/assistant/memory'),
+  addMemory: (text: string) =>
+    request<MemoryItem>('/v2/assistant/memory', { method: 'POST', body: { text } }),
+  deleteMemory: (id: string) => request<void>(`/v2/assistant/memory/${id}`, { method: 'DELETE' }),
+  clearMemory: () => request<void>('/v2/assistant/memory', { method: 'DELETE' }),
+  confirmAction: (proposalId: string, confirmed: boolean) =>
+    request<ActionProposal>(`/assistant/actions/${proposalId}/confirm`, {
+      method: 'POST',
+      body: { confirmed },
+    }),
+  rejectAction: (proposalId: string) =>
+    request<ActionProposal>(`/assistant/actions/${proposalId}/reject`, { method: 'POST' }),
+}

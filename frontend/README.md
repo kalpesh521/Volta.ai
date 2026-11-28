@@ -1,8 +1,52 @@
 # Volta.ai frontend
 
-Static HTML only — **no npm, Vite, or React yet**. These pages exist so
-backend and AI work can be tested in a browser. A React app will replace
-them later. **Do not change the API contract to suit this HTML.**
+Two things live here:
+
+1. **The React app** (`src/`): Vite, React 19, TypeScript. It starts with the
+   marketing landing page and its WebGL scroll story.
+2. **Static HTML probes** (`public/`): served by FastAPI so backend and AI work
+   can be tested in a browser. The React app will replace them. **Do not
+   change the API contract to suit this HTML.**
+
+## React app
+
+```bash
+cd frontend
+npm install
+npm run dev         # http://localhost:5173
+npm run build       # typecheck + production build to dist/
+npm run lint
+npm run test        # vitest (scene timeline, what-if maths)
+```
+
+Set `VITE_API_BASE_URL` to point API calls at the backend (default: same origin).
+
+| Concern | Choice |
+|---|---|
+| Routing | React Router 7 data router, every page lazy-loaded (`src/app/router.tsx`) with auth, onboarding and admin guards |
+| Client/UI state | Redux Toolkit slices: `auth` (access token in memory only), `household`, `suryaa` (chat thread), `ui`, `theme`, `story` |
+| Server state | TanStack Query with a central key factory (`src/api/queryKeys.ts`); live energy pushed into the cache from `WS /ws/energy` |
+| Auth | httpOnly refresh cookie (`X-Auth-Transport: cookie`), silent refresh on boot, single-flight refresh serialised across tabs |
+| Forms | react-hook-form + zod |
+| 3D | three + React Three Fiber, landing only, lazy chunk |
+| Styling | Tailwind v4, tokens in `src/styles/index.css` (dark/light via `data-theme`) |
+
+```
+src/
+├── api/            http client, error envelope, SSE parser, WebSocket URL, typed endpoints, query keys
+├── app/            store, router, query client
+├── features/       auth, onboarding, energy, suryaa, automation, alerts, reports, documents, settings, admin, landing
+├── pages/          auth/, onboarding/, app/ (one file per screen), app/settings/
+├── layouts/        AppShell (sidebar + top bar + mobile tab bar), AuthLayout
+├── components/     ui/ (buttons, icons), app/ (cards, fields, states, modal), charts/
+├── mocks/          sample data for screens without an API (see docs/frontend-api-integration-report.md)
+```
+
+The dev and preview servers proxy `/api` to `API_PROXY_TARGET` (default `http://localhost:8000`).
+
+Vite's `publicDir` is `static/` so the probe pages in `public/` are not bundled.
+
+## Static probes
 
 ```
 frontend/

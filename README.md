@@ -1,17 +1,75 @@
 # Volta.ai
 
-Monorepo for the Suryaa / Volta solar-home product: FastAPI backend, static frontend, and a standalone telemetry simulator.
+Monorepo for the Suryaa / Volta solar-home product: FastAPI backend, React web app, and a standalone telemetry simulator.
 
 ```
 volta.ai/
 ├── backend/          FastAPI API (auth, onboarding, energy, AI assistant) — PostgreSQL + Alembic
-├── frontend/         Static HTML (dashboard + demo)
-│   └── public/
+├── frontend/         React 19 + Vite web app (landing, login, onboarding, dashboard); public/ = old HTML probes
 ├── simulator/        Standalone solar-home telemetry generator
-└── docs/             Design / interview notes
+├── scripts/          dev-up / dev-down / dev-status helpers
+└── docs/             Design, API and integration notes
 ```
 
 Each package has its own README, dependencies, and virtualenv. They do not share a runtime.
+
+## Quick start (local development)
+
+Prerequisites: Docker, Node 20.19+, Python 3.12.
+
+**1. One-time setup**
+
+```bash
+cp backend/.env.example backend/.env        # set JWT_SECRET_KEY and an LLM key; keep FRONTEND_URL=http://localhost:5173
+cd frontend && npm install && cd ..
+```
+
+**2. Start the backend stack** (databases, queues, API, workers, simulator)
+
+```bash
+docker compose up -d --build --wait         # --build picks up your latest backend code
+docker compose ps                           # every service should be "running" / "healthy"
+```
+
+**3. Start the web app**
+
+```bash
+cd frontend
+npm run dev                                 # http://localhost:5173
+```
+
+The web app calls the API through its own `/api` proxy (to `http://localhost:8000`), so login cookies work without CORS setup.
+Open http://localhost:5173, click **Get started**, create an account, finish onboarding, and the dashboard fills with live
+simulator data.
+
+**4. Stop**
+
+```bash
+# Ctrl+C in the frontend terminal, then:
+docker compose stop                         # keeps all data. `docker compose down -v` WIPES databases.
+```
+
+| What | URL |
+|---|---|
+| Web app | http://localhost:5173 |
+| API docs | http://127.0.0.1:8000/docs |
+| API health | http://127.0.0.1:8000/health and `/ready` |
+| Simulator dashboard | http://127.0.0.1:8765 |
+| RabbitMQ UI | http://127.0.0.1:15672 (volta / volta) |
+
+### Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `container volta-api-1 is unhealthy` / `dependency api failed to start` | The `ambient` worker starts first and holds long reads on `telemetry_ticks`, so the API's startup schema check waits on a table lock. Start the API first: `docker compose stop ambient && docker compose up -d --wait api && docker compose start ambient`. Logs: `docker compose logs -f api`. |
+| Changed `backend/.env` but nothing changed (e.g. AI still fails after adding a key) | Containers read `.env` only when created. Recreate them (no rebuild needed): `docker compose stop ambient && docker compose up -d --force-recreate --no-deps --wait api && docker compose up -d --force-recreate --no-deps ambient automation-worker`. Code changes instead need `docker compose up -d --build --wait`. |
+| `No module named app.workers.…` in a container | The image is older than the code. Rebuild: `docker compose up -d --build --wait`. |
+| Port already in use (8000, 5173, …) | Stop the other process, or set `API_PORT=8010` in a root `.env` and `API_PROXY_TARGET=http://localhost:8010` in `frontend/.env.local`. |
+| Login works but the session is lost on reload | Check `AUTH_COOKIE_PATH=/api/auth` in `backend/.env` and open the app on `localhost:5173`, not `127.0.0.1`. |
+| Dashboard shows "Waiting for data" | The simulator is not sending ticks: `docker compose logs -f simulator ingest-worker`. |
+
+`./scripts/dev-up.sh` is the older flow that runs uvicorn, the ingest worker and the simulator from your local venvs. Don't use it
+while the Docker `api` service is running: both want port 8000.
 
 ## Run everything with Docker (one command)
 
@@ -102,4 +160,16 @@ Dashboard: http://127.0.0.1:8765
 
 ## Frontend
 
-Static pages in `frontend/public/`. The live energy dashboard is served by the simulator (`--dashboard`); open `suryaa_demo.html` in a browser for the onboarding demo.
+React app in `frontend/src` (see [frontend/README.md](frontend/README.md)):
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173 (proxies /api to http://localhost:8000)
+npm run build      # typecheck + production build
+npm run lint
+npm run test
+```
+
+Which screens use live APIs and which still show sample data: [docs/frontend-api-integration-report.md](docs/frontend-api-integration-report.md).
+The old static probes stay in `frontend/public/` and are served by the API at `/ui/energy`.

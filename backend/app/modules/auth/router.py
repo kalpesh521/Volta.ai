@@ -1,14 +1,23 @@
 """Email/password auth endpoints: signup, login, refresh, logout, /me, password reset."""
-from fastapi import APIRouter, Depends, Query, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from app.core.deps import get_current_user
 from app.modules.auth.deps import get_auth_service, get_token_service
 from app.core.rate_limit import limiter
 from app.core.config import settings
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, InvalidTokenError
 from app.models.user import User
+from app.modules.auth.cookies import (
+    clear_refresh_cookie,
+    ensure_trusted_origin,
+    is_persistent_session,
+    read_refresh_cookie,
+    set_refresh_cookie,
+    wants_cookie,
+)
 from app.modules.auth.schemas import (
+    AccessTokenResponse,
     EmailPreferences,
     EmailPreferencesOut,
     EmailVerificationConfirm,
@@ -33,31 +42,82 @@ async def signup(data: UserCreate, auth_service: AuthService = Depends(get_auth_
     return UserOut.model_validate(user)
 
 
-@router.post("/login", response_model=TokenResponse)
+def _issue(request: Request, response: Response, tokens: TokenResponse, *, persistent: bool) -> TokenResponse | AccessTokenResponse:
+    if not wants_cookie(request):
+        return tokens
+    set_refresh_cookie(response, tokens.refresh_token, persistent=persistent)
+    return AccessTokenResponse(access_token=tokens.access_token, token_type=tokens.token_type)
+
+
+def _refresh_token_from(request: Request, body_token: str | None) -> str:
+    if body_token:
+        return body_token
+    if wants_cookie(request):
+        ensure_trusted_origin(request)
+        cookie_token = read_refresh_cookie(request)
+        if cookie_token:
+            return cookie_token
+    raise InvalidTokenError("Refresh token missing")
+
+
+@router.post("/login", response_model=TokenResponse | AccessTokenResponse)
 @limiter.limit(settings.RATE_LIMIT_LOGIN)
 async def login(
     request: Request,  # required by slowapi to read the client IP for rate limiting
+    response: Response,
     data: LoginRequest,
     auth_service: AuthService = Depends(get_auth_service),
-) -> TokenResponse:
-    """Issues an access + refresh token pair. Errors are intentionally generic (401)."""
-    return await auth_service.login(data.email, data.password)
+) -> TokenResponse | AccessTokenResponse:
+    """Issues an access + refresh token pair. Errors are intentionally generic (401).
+    With `X-Auth-Transport: cookie` the refresh token is set as an httpOnly cookie instead of returned."""
+    if wants_cookie(request):
+        ensure_trusted_origin(request)
+    tokens = await auth_service.login(data.email, data.password)
+    return _issue(request, response, tokens, persistent=data.remember)
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh", response_model=TokenResponse | AccessTokenResponse, responses={401: {"description": "Invalid or expired refresh token"}})
 async def refresh(
-    data: RefreshRequest, token_service: TokenService = Depends(get_token_service)
-) -> TokenResponse:
-    """Rotates the refresh token: the old one is revoked, a new pair is issued."""
-    return await token_service.rotate_refresh_token(data.refresh_token)
+    request: Request,
+    response: Response,
+    data: RefreshRequest | None = None,
+    token_service: TokenService = Depends(get_token_service),
+) -> TokenResponse | AccessTokenResponse | JSONResponse:
+    """Rotates the refresh token: the old one is revoked, a new pair is issued (body or httpOnly cookie)."""
+    raw = _refresh_token_from(request, data.refresh_token if data else None)
+    try:
+        tokens = await token_service.rotate_refresh_token(raw)
+    except InvalidTokenError as exc:
+        if not wants_cookie(request):
+            raise
+        rejected = JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"success": False, "error": {"code": exc.code, "message": exc.message}},
+        )
+        clear_refresh_cookie(rejected)
+        return rejected
+    return _issue(request, response, tokens, persistent=is_persistent_session(request))
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
-    data: LogoutRequest, token_service: TokenService = Depends(get_token_service)
+    request: Request,
+    response: Response,
+    data: LogoutRequest | None = None,
+    token_service: TokenService = Depends(get_token_service),
 ) -> None:
-    """Revokes the given refresh token. Idempotent - no error if already revoked."""
-    await token_service.revoke_refresh_token(data.refresh_token)
+    """Revokes the given refresh token and clears the session cookie. Idempotent - no error if already revoked."""
+    body_token = data.refresh_token if data else None
+    if wants_cookie(request):
+        ensure_trusted_origin(request)
+        raw = body_token or read_refresh_cookie(request)
+        clear_refresh_cookie(response)
+    else:
+        if not body_token:
+            raise InvalidTokenError("Refresh token missing")
+        raw = body_token
+    if raw:
+        await token_service.revoke_refresh_token(raw)
 
 
 @router.get("/me", response_model=UserOut)

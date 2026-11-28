@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     # future" because the validating clock is slightly behind the issuing one.
     JWT_LEEWAY_SECONDS: int = 10
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # Browser sessions (`X-Auth-Transport: cookie`) keep the refresh token in this httpOnly cookie.
+    # The path must match the browser-visible path of /auth (e.g. "/api/auth" behind the /api gateway or dev proxy).
+    AUTH_COOKIE_NAME: str = "volta_rt"
+    AUTH_COOKIE_PATH: str = "/auth"
+    AUTH_COOKIE_SECURE: bool = True
+    AUTH_COOKIE_SAMESITE: str = "strict"
     PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 30
 
     # --- CORS ---

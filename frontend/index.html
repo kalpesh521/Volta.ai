@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0A0A0B" />
+    <meta
+      name="description"
+      content="AI energy co-pilot for solar homes. Live monitoring, plain-language answers, solar forecasts, bill analysis and safe automation, all in one app."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Volta.ai · Your sun, fully understood</title>
+    <script>
+      try {
+        var p = localStorage.getItem('volta-theme') || 'system'
+        var t = p === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : p
+        document.documentElement.dataset.theme = t
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
