@@ -2,7 +2,6 @@ import { RoundedBox } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
 import { Group } from 'three'
-import { SceneAnchor } from './SceneAnchor'
 import { useScene } from './SceneContext'
 
 const BARS = [0.42, 0.95, 0.62, 0.55, 0.78, 0.4, 0.6]
@@ -55,7 +54,6 @@ export function ReportTablet() {
           </mesh>
         ))}
       </group>
-      <SceneAnchor id="tablet-best-day" position={[0.1, 1.5, 0]} />
     </group>
   )
 }

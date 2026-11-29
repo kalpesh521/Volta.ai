@@ -7,8 +7,8 @@ import { SceneAnchor } from './SceneAnchor'
 import { useScene } from './SceneContext'
 
 const DANGER = new Color('#E5484D')
-const START = [-HOUSE.width / 2, 0.03, HOUSE.depth / 2] as const
-const END = [-HOUSE.width / 2 - 1.5, 0.03, HOUSE.depth / 2 + 1.0] as const
+const START = [HOUSE.width / 2 - 0.3, 0.03, HOUSE.depth / 2] as const
+const END = [HOUSE.width / 2 + 0.4, 0.03, HOUSE.depth / 2 + 1.5] as const
 const MID: [number, number, number] = [(START[0] + END[0]) / 2, 0.1, (START[2] + END[2]) / 2]
 
 export function GridLine() {

@@ -83,8 +83,10 @@ export function SunRay() {
     const shader = tube.current.material as ShaderMaterial
     shader.uniforms.uTime!.value = clock.elapsedTime
     shader.uniforms.uHead!.value = arcLengths[Math.min(Math.round(u * TUBE_SEGMENTS), TUBE_SEGMENTS)]!
-    tube.current.visible = p.head > 0.002
-    photon.current.visible = p.head > 0.002 && p.head < 0.995
+    const between = (p.head * (RAY_WAYPOINTS.length - 1)) % 1
+    const travelling = p.head > 0.002 && p.head < 0.995 && between > 0.06 && between < 0.94
+    tube.current.visible = travelling
+    photon.current.visible = travelling
     curve.getPoint(u, photon.current.position)
     photon.current.scale.setScalar(1 + Math.sin(clock.elapsedTime * 6) * 0.12)
   })

@@ -11,6 +11,7 @@ import { HeroCopy } from './HeroCopy'
 import { ScenePoster } from './ScenePoster'
 import { StoryCardLayers, StoryCopyLayers } from './StoryLayers'
 import { useStoryProgress } from './useStoryProgress'
+import { useStorySnap } from './useStorySnap'
 
 const SceneCanvas = lazy(() => import('../scene/SceneCanvas'))
 
@@ -18,6 +19,7 @@ export function PinnedStory() {
   const section = useRef<HTMLElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const { progress, goToStop } = useStoryProgress(section)
+  useStorySnap(section)
   const activeStop = useAppSelector(selectActiveStop)
   const theme = useResolvedTheme()
   const desktop = useIsDesktop()
@@ -55,6 +57,10 @@ export function PinnedStory() {
           </ErrorBoundary>
         </motion.div>
 
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[62%] bg-[linear-gradient(0deg,var(--t-bg)_0%,color-mix(in_srgb,var(--t-bg)_88%,transparent)_55%,transparent_100%)] lg:hidden"
+        />
         <div className="pointer-events-none absolute inset-0 mx-auto flex max-w-[1440px] flex-col justify-end gap-4 px-4 pt-16 pb-6 sm:px-8 lg:flex-row lg:items-center lg:justify-between lg:px-12 lg:pb-0">
           <div className="w-full max-w-[560px] lg:w-[42%]">
             <StoryCopyLayers progress={progress} activeStop={activeStop} />

@@ -1,4 +1,3 @@
-import { motion, useScroll, useSpring } from 'motion/react'
 import { useState } from 'react'
 import { ButtonLink } from '@/components/ui/Button'
 import { CloseIcon, MenuIcon, MoonIcon, SunIcon } from '@/components/ui/icons'
@@ -16,23 +15,14 @@ export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false)
   const signedIn = useAppSelector(selectAuthStatus) === 'authenticated'
   const scrolled = useScrolledPast(24)
-  const { scrollYProgress } = useScroll()
-  const progress = useSpring(scrollYProgress, { stiffness: 200, damping: 40, mass: 0.4 })
 
   return (
     <header
       className={cn(
-        'fixed inset-x-0 top-0 z-50 transition-[background-color,border-color,backdrop-filter] duration-300',
-        scrolled || menuOpen
-          ? 'border-b border-line bg-bg/70 backdrop-blur-xl'
-          : 'border-b border-transparent',
+        'fixed inset-x-0 top-0 z-50 transition-[background-color,backdrop-filter] duration-300',
+        (scrolled || menuOpen) && 'bg-bg/70 backdrop-blur-xl',
       )}
     >
-      <motion.div
-        aria-hidden
-        className="absolute inset-x-0 top-0 h-[2px] origin-left bg-sunrise"
-        style={{ scaleX: progress }}
-      />
       <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-4 sm:px-8 lg:px-12">
         <a href="#top" aria-label="Volta home">
           <Logo />

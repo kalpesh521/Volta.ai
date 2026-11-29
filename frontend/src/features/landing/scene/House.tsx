@@ -4,16 +4,17 @@ import { useMemo, useRef } from 'react'
 import { ExtrudeGeometry, Group, MathUtils, Mesh, MeshStandardMaterial, Shape } from 'three'
 import { ALERT_PANEL, HOUSE, PANEL_GRID, ROOF } from './geometry'
 import { createWindowMaterial } from './materials'
+import { SceneAnchor } from './SceneAnchor'
 import { useScene } from './SceneContext'
 
 type Vec3 = [number, number, number]
-type Appliance = { key: string; position: Vec3; size: Vec3; critical: boolean }
+type Appliance = { key: string; position: Vec3; size: Vec3; critical: boolean; labelLift: number }
 
 const APPLIANCES: readonly Appliance[] = [
-  { key: 'geyser', position: [-0.75, 0.75, -0.62], size: [0.28, 0.5, 0.2], critical: false },
-  { key: 'washer', position: [-0.2, 0.22, -0.55], size: [0.38, 0.4, 0.36], critical: false },
-  { key: 'ev', position: [0.55, 0.32, -0.6], size: [0.22, 0.5, 0.14], critical: false },
-  { key: 'fridge', position: [0.95, 0.42, -0.5], size: [0.34, 0.8, 0.34], critical: true },
+  { key: 'geyser', position: [-0.86, 0.7, -0.62], size: [0.14, 0.46, 0.14], critical: false, labelLift: 0.3 },
+  { key: 'washer', position: [-0.62, 0.22, 0.42], size: [0.38, 0.42, 0.38], critical: false, labelLift: 0.28 },
+  { key: 'ev', position: [0.3, 0.32, -0.66], size: [0.22, 0.6, 0.12], critical: false, labelLift: 0.38 },
+  { key: 'fridge', position: [0.78, 0.42, 0.36], size: [0.34, 0.82, 0.34], critical: true, labelLift: 0.28 },
 ]
 
 function useGableGeometry() {
@@ -45,6 +46,8 @@ export function House() {
   const root = useRef<Group>(null)
   const roof = useRef<Group>(null)
   const body = useRef<Group>(null)
+  const frontWall = useRef<Group>(null)
+  const sideWall = useRef<Group>(null)
   const interior = useRef<Group>(null)
   const target = useRef<Group>(null)
   const panelMaterials = useRef<MeshStandardMaterial[]>([])
@@ -72,9 +75,13 @@ export function House() {
     root.current.position.set(p.houseX, 0, p.houseZ)
     root.current.visible = p.houseScale > 0.01
 
-    roof.current.position.y = p.explode * 1.7
-    roof.current.rotation.z = p.explode * 0.04
-    body.current.position.y = p.explode * 0.55
+    roof.current.position.y = p.explode * 1.85
+    roof.current.position.z = -p.explode * 1.05
+    roof.current.rotation.x = -p.explode * 0.1
+    body.current.position.y = p.explode * 0.12
+    const cutaway = 1 - p.explode * 0.74
+    frontWall.current?.scale.set(1, cutaway, 1)
+    sideWall.current?.scale.set(1, cutaway, 1)
     interior.current.visible = p.explode > 0.02
 
     target.current.visible = p.alert > 0.01
@@ -97,8 +104,8 @@ export function House() {
       const material = mesh.material as MeshStandardMaterial
       const on = MathUtils.clamp(p.appliances * APPLIANCES.length - i, 0, 1)
       material.emissiveIntensity = APPLIANCES[i]?.critical
-        ? 0.9 * p.explode
-        : on * (1.1 + 0.25 * Math.sin(t * 3 + i))
+        ? 0.45 * p.explode
+        : on * (0.4 + 0.12 * Math.sin(t * 3 + i))
     })
   })
 
@@ -127,7 +134,7 @@ export function House() {
           <meshStandardMaterial color={palette.wallL} roughness={0.8} />
         </mesh>
 
-        <group>
+        <group ref={frontWall}>
           <mesh position={[0, HOUSE.height / 2, halfD - HOUSE.wall / 2]}>
             <boxGeometry args={[HOUSE.width, HOUSE.height, HOUSE.wall]} />
             <meshStandardMaterial color={palette.wallL} roughness={0.8} />
@@ -137,7 +144,7 @@ export function House() {
           ))}
         </group>
 
-        <group>
+        <group ref={sideWall}>
           <mesh position={[halfW - HOUSE.wall / 2, HOUSE.height / 2, 0]}>
             <boxGeometry args={[HOUSE.wall, HOUSE.height, HOUSE.depth]} />
             <meshStandardMaterial color={palette.wallR} roughness={0.8} />
@@ -152,22 +159,42 @@ export function House() {
             <meshStandardMaterial color={palette.slab} roughness={1} />
           </mesh>
           {APPLIANCES.map((a, i) => (
-            <mesh
-              key={a.key}
-              position={a.position}
-              ref={(mesh) => {
-                if (mesh) applianceMeshes.current[i] = mesh
-              }}
-            >
-              <boxGeometry args={a.size} />
-              <meshStandardMaterial
-                color={palette.wallR}
-                emissive={a.critical ? '#FF6A13' : '#FFC72C'}
-                emissiveIntensity={0}
-                roughness={0.5}
-                toneMapped={false}
-              />
-            </mesh>
+            <group key={a.key} position={a.position}>
+              <mesh
+                ref={(mesh) => {
+                  if (mesh) applianceMeshes.current[i] = mesh
+                }}
+              >
+                {a.key === 'geyser' ? <cylinderGeometry args={[a.size[0], a.size[0], a.size[1], 24]} /> : <boxGeometry args={a.size} />}
+                <meshStandardMaterial
+                  color={palette.wallR}
+                  emissive={a.critical ? '#FF6A13' : '#FFC72C'}
+                  emissiveIntensity={0}
+                  roughness={0.45}
+                  metalness={0.2}
+                  toneMapped={false}
+                />
+              </mesh>
+              {a.key === 'washer' && (
+                <mesh position={[0, 0.02, a.size[2] / 2 + 0.005]}>
+                  <circleGeometry args={[0.12, 32]} />
+                  <meshBasicMaterial color="#0D0F13" />
+                </mesh>
+              )}
+              {a.key === 'ev' && (
+                <mesh position={[0, 0.12, a.size[2] / 2 + 0.005]}>
+                  <planeGeometry args={[0.1, 0.06]} />
+                  <meshBasicMaterial color="#3DBE8B" toneMapped={false} />
+                </mesh>
+              )}
+              {a.key === 'fridge' && (
+                <mesh position={[a.size[0] / 2 - 0.06, 0.08, a.size[2] / 2 + 0.005]}>
+                  <planeGeometry args={[0.025, 0.22]} />
+                  <meshBasicMaterial color="#C7CBD1" />
+                </mesh>
+              )}
+              <SceneAnchor id={`appliance-${a.key}`} position={[0, a.size[1] / 2 + a.labelLift, 0]} />
+            </group>
           ))}
         </group>
       </group>

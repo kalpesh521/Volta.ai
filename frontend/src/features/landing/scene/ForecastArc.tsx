@@ -9,14 +9,15 @@ import {
   QuadraticBezierCurve3,
   Vector3,
 } from 'three'
+import { SUN_HOME } from './geometry'
 import { useScene } from './SceneContext'
 
 const SEGMENTS = 96
-const curve = new QuadraticBezierCurve3(
-  new Vector3(-3.4, 0.6, 1.8),
-  new Vector3(-0.6, 5.6, -1.6),
-  new Vector3(2.8, 1.4, -2.4),
-)
+const ARC_START = new Vector3(-2.6, 0.6, 2.6)
+const ARC_END = new Vector3(5.4, 1.2, -0.6)
+const SUN = new Vector3(SUN_HOME.x, SUN_HOME.y, SUN_HOME.z)
+const ARC_CONTROL = SUN.clone().multiplyScalar(2).sub(ARC_START.clone().add(ARC_END).multiplyScalar(0.5))
+const curve = new QuadraticBezierCurve3(ARC_START, ARC_CONTROL, ARC_END)
 
 export function ForecastArc() {
   const { sceneRef } = useScene()

@@ -23,7 +23,7 @@ import { Savings } from './Savings'
 import { SceneContext, type SceneContextValue } from './SceneContext'
 import { SceneOverlay } from './SceneOverlay'
 import { initialScene, type SceneParams } from './sceneTimeline'
-import { INTRO_DROP, Stage } from './Stage'
+import { INTRO_DROP, INTRO_SHIFT, Stage } from './Stage'
 import { Sun } from './Sun'
 import { SuryaaPrompts } from './SuryaaPrompts'
 import { SunRay } from './SunRay'
@@ -31,7 +31,7 @@ import { Twin } from './Twin'
 
 const introScene = (): SceneParams => {
   const scene = initialScene()
-  return { ...scene, sunY: scene.sunY - INTRO_DROP }
+  return { ...scene, sunY: scene.sunY - INTRO_DROP, sunX: scene.sunX + INTRO_SHIFT }
 }
 
 type SceneCanvasProps = {
@@ -115,6 +115,10 @@ export default function SceneCanvas({
           )}
         </SceneContext>
       </Canvas>
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 left-0 hidden w-[48%] bg-[linear-gradient(90deg,var(--t-bg)_0%,var(--t-bg)_45%,color-mix(in_srgb,var(--t-bg)_80%,transparent)_72%,transparent_100%)] lg:block"
+      />
       <SceneOverlay registryRef={labelsRef} />
     </>
   )

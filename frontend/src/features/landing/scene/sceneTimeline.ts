@@ -1,4 +1,5 @@
 import { clamp, lerp, smoothstep } from '@/lib/motion'
+import { SUN_HOME, SUN_ORB } from './geometry'
 
 export type SceneParams = {
   sun: number
@@ -34,9 +35,9 @@ export type SceneKey = keyof SceneParams
 
 const BASE: SceneParams = {
   sun: 0,
-  sunX: 0.5,
-  sunY: 3.5,
-  sunZ: -0.9,
+  sunX: SUN_HOME.x,
+  sunY: SUN_HOME.y,
+  sunZ: SUN_HOME.z,
   sunScale: 1,
   orb: 0,
   houseScale: 1,
@@ -62,7 +63,7 @@ const BASE: SceneParams = {
   head: 0,
 }
 
-const SIDE_HOUSE: Partial<SceneParams> = { houseScale: 0.75, houseX: -1.1, houseZ: 1.1 }
+const SIDE_HOUSE: Partial<SceneParams> = { houseScale: 0.75, houseX: -0.8, houseZ: 1.0 }
 
 const KEYFRAMES: readonly Partial<SceneParams>[] = [
   { sun: 1, arc: 1, beam: 1, panelGlow: 0.6 },
@@ -73,9 +74,9 @@ const KEYFRAMES: readonly Partial<SceneParams>[] = [
   {
     sun: 1,
     orb: 1,
-    sunX: -1.5,
-    sunY: 2.7,
-    sunZ: 0.1,
+    sunX: SUN_ORB.x,
+    sunY: SUN_ORB.y,
+    sunZ: SUN_ORB.z,
     sunScale: 1.25,
     houseScale: 0.62,
     houseX: 1.2,
@@ -122,7 +123,6 @@ export type CameraParams = {
 }
 
 const ISO_AZIMUTH = Math.PI / 4
-const ISO_ELEVATION = 0.54
 
 const cam = (
   azimuth: number,
@@ -143,13 +143,13 @@ const cam = (
 })
 
 const CAMERA_KEYS: readonly CameraParams[] = [
-  cam(ISO_AZIMUTH, ISO_ELEVATION, 1, 0, 1.5, 0, 0.09),
-  cam(0.66, 0.6, 1.04, 0.1, 1.8, 0.2, 0.035),
+  cam(0.3, 0.5, 1, 0.3, 1.7, 0.4, 0.09),
+  cam(0.35, 0.55, 0.96, 0.4, 2.4, 0.8, 0.015),
   cam(0.85, 0.5, 0.9, -0.3, 1.5, 0, 0.0),
   cam(0.6, 0.32, 1.02, 0, 1.6, 0),
   cam(0.8, 0.52, 0.93, -0.3, 1.6, 0, 0.0),
   cam(0.68, 0.4, 0.98, 0.1, 1.9, 0.3),
-  cam(0.95, 0.78, 0.92, 0, 1.7, 0, 0.025),
+  cam(0.9, 0.62, 0.98, 0, 1.45, 0, -0.005),
   cam(ISO_AZIMUTH, 0.5, 0.84, 0, 1.4, 0, 0.02),
   cam(0.58, 0.5, 0.88, -0.3, 1.5, 0.3, 0.02),
   cam(ISO_AZIMUTH, 0.4, 1.08, 0, 1.7, 0),

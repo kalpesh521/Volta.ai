@@ -9,7 +9,6 @@ import { ForInstallers } from './sections/ForInstallers'
 import { HowSuryaaAnswers } from './sections/HowSuryaaAnswers'
 import { NumbersBand } from './sections/NumbersBand'
 import { SafetyPrivacy } from './sections/SafetyPrivacy'
-import { Testimonials } from './sections/Testimonials'
 import { ThreeSteps } from './sections/ThreeSteps'
 import { WhatIfTeaser } from './sections/WhatIfTeaser'
 import { PinnedStory } from './story/PinnedStory'
@@ -29,14 +28,13 @@ export default function LandingPage() {
       <Navbar />
       <main id="main">
         <PinnedStory />
+        <NumbersBand />
         <FeatureBento />
         <HowSuryaaAnswers />
-        <ThreeSteps />
         <SafetyPrivacy />
+        <ThreeSteps />
         <WhatIfTeaser />
-        <NumbersBand />
         <ForInstallers />
-        <Testimonials />
         <Faq />
         <FinalCta />
       </main>

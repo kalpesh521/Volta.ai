@@ -6,7 +6,7 @@ import { SceneAnchor } from './SceneAnchor'
 import { useScene } from './SceneContext'
 
 export function Devices() {
-  const { sceneRef, palette } = useScene()
+  const { sceneRef, palette, lowPower } = useScene()
   const group = useRef<Group>(null)
   const orb = useRef<Group>(null)
 
@@ -25,8 +25,8 @@ export function Devices() {
     const p = sceneRef.current
     if (!group.current || !orb.current) return
     group.current.visible = p.devices > 0.01
-    group.current.scale.setScalar(Math.max(p.devices, 0.001) * 1.15)
-    group.current.position.y = (1 - p.devices) * -0.6
+    group.current.scale.setScalar(Math.max(p.devices, 0.001) * (lowPower ? 0.78 : 1.15))
+    group.current.position.y = (1 - p.devices) * -0.6 + (lowPower ? 0.7 : 0)
     orb.current.scale.setScalar(1 + Math.sin(clock.elapsedTime * 1.6) * 0.05)
   })
 

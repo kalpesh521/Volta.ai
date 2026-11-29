@@ -111,7 +111,7 @@ export function Sun() {
     core.current.rotation.y = t * 0.05
 
     ring.current.visible = p.orb > 0.01
-    ring.current.rotation.z = t * 0.25
+    ring.current.children[0]!.rotation.z = t * 0.25
     ring.current.scale.setScalar(0.6 + p.orb * 0.4)
     ring.current.children.forEach((child) => {
       const mesh = child as Mesh
@@ -136,7 +136,7 @@ export function Sun() {
             <torusGeometry args={[1.05, 0.006, 8, 160]} />
             <meshBasicMaterial color="#FF6A13" transparent opacity={0} toneMapped={false} />
           </mesh>
-          <mesh rotation={[0, 0, -0.25]} scale={[1.9, 0.42, 1]}>
+          <mesh rotation={[0, 0, -0.12]} scale={[1.55, 0.34, 1]}>
             <torusGeometry args={[1.05, 0.005, 8, 160]} />
             <meshBasicMaterial color="#FFC72C" transparent opacity={0} toneMapped={false} />
           </mesh>

@@ -15,7 +15,8 @@ import { useScene } from './SceneContext'
 
 const MAX_TILT = MathUtils.degToRad(8)
 const INTRO_SECONDS = 1.6
-export const INTRO_DROP = 3.2
+export const INTRO_DROP = 1.6
+export const INTRO_SHIFT = 2.6
 const FIT_WIDTH = 11.5
 const FIT_HEIGHT = 7.8
 const SCENE_DAMPING = 5
@@ -51,7 +52,9 @@ export function Stage({ progress, zoomScale, allowShift, still, children }: Stag
       still ? to : MathUtils.damp(from, to, lambda, dt)
 
     const next = sceneAt(p, sceneTarget.current)
-    next.sunY -= (1 - easeOutExpo(intro.current)) * INTRO_DROP
+    const rising = 1 - easeOutExpo(intro.current)
+    next.sunY -= rising * INTRO_DROP
+    next.sunX += rising * INTRO_SHIFT
     const current = sceneRef.current
     for (const key of Object.keys(next) as SceneKey[]) {
       current[key] = settle(current[key], next[key], SCENE_DAMPING)
@@ -70,7 +73,8 @@ export function Stage({ progress, zoomScale, allowShift, still, children }: Stag
       FIT_HEIGHT / 2 / Math.tan(halfFov),
       FIT_WIDTH / 2 / (Math.tan(halfFov) * aspect),
     )
-    const distance = fitDistance / (cam.zoom * zoomScale)
+    const widthFactor = allowShift ? MathUtils.clamp(Math.pow(size.width / 1440, 1.4), 0.6, 1) : 1
+    const distance = fitDistance / (cam.zoom * zoomScale * widthFactor)
     const visibleWidth = 2 * distance * Math.tan(halfFov) * aspect
 
     right.current.set(Math.cos(cam.azimuth), 0, -Math.sin(cam.azimuth))

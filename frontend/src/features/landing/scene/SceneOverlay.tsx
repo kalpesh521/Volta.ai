@@ -2,11 +2,24 @@ import type { ReactNode } from 'react'
 import { CheckIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/cn'
 import type { RefObject } from 'react'
+import { BillScanCard } from './BillScanCard'
 import type { LabelRegistry } from './labels'
 import type { SceneParams } from './sceneTimeline'
 import { HERO_CHIPS, linkedToSideHouse, SURYAA_PROMPTS } from './sceneData'
 
-type LabelDef = { id: string; visibility: (p: SceneParams) => number; content: ReactNode }
+const APPLIANCE_CHIPS = [
+  { key: 'geyser', name: 'Geyser', when: '12:30', critical: false },
+  { key: 'washer', name: 'Washer', when: '10:00', critical: false },
+  { key: 'ev', name: 'EV charger', when: '11:00', critical: false },
+  { key: 'fridge', name: 'Fridge', when: 'locked', critical: true },
+] as const
+
+type LabelDef = {
+  id: string
+  visibility: (p: SceneParams) => number
+  content: ReactNode
+  desktopOnly?: boolean
+}
 
 const mono = 'font-mono text-[11px] whitespace-nowrap'
 const chip =
@@ -31,7 +44,8 @@ function CheckChip({ label }: { label: string }) {
 const LABELS: readonly LabelDef[] = [
   ...HERO_CHIPS.map((c, i) => ({
     id: `hero-${c.key}`,
-    visibility: (p: SceneParams) => p.arc * 1.4 - i * 0.2,
+    visibility: (p: SceneParams) => p.arc * 2 - 1 - i * 0.2,
+    desktopOnly: c.key === 'forecast',
     content: (
       <span className="flex items-center gap-2 rounded-full border border-line bg-chip px-3 py-1.5 whitespace-nowrap shadow-card backdrop-blur-md">
         <span className={`size-1.5 rounded-full ${c.dot}`} />
@@ -52,6 +66,7 @@ const LABELS: readonly LabelDef[] = [
   },
   {
     id: 'battery-percent',
+    desktopOnly: true,
     visibility: (p) => p.battery * 1.6 - 0.5,
     content: (
       <div className="text-right">
@@ -62,13 +77,33 @@ const LABELS: readonly LabelDef[] = [
   },
   {
     id: 'battery-reserve',
+    desktopOnly: true,
     visibility: (p) => p.battery * 1.6 - 0.5,
     content: <p className={cn(mono, 'text-ink-2')}>20% reserve</p>,
   },
   ...SURYAA_PROMPTS.map((prompt, i) => ({
     id: `prompt-${i}`,
     visibility: (p: SceneParams) => p.orb * 1.6 - 0.5 - i * 0.15,
+    desktopOnly: i > 0,
     content: <span className={chip}>{prompt.text}</span>,
+  })),
+  { id: 'bill-scan', desktopOnly: true, visibility: (p) => p.docs * 1.6 - 0.5, content: <BillScanCard /> },
+  ...APPLIANCE_CHIPS.map((a, i) => ({
+    id: `appliance-${a.key}`,
+    desktopOnly: true,
+    visibility: (p: SceneParams) => p.explode * 2.2 - 1.2 - i * 0.08,
+    content: (
+      <span
+        className={cn(
+          'flex items-center gap-1.5 rounded-full border bg-chip px-2.5 py-1 text-[11px] whitespace-nowrap backdrop-blur-md',
+          a.critical ? 'border-volta/50 text-ink' : 'border-solar/40 text-ink',
+        )}
+      >
+        <span className={cn('size-1.5 rounded-full', a.critical ? 'bg-volta' : 'bg-solar')} />
+        {a.name}
+        <span className={cn('font-mono', a.critical ? 'text-volta' : 'text-accent-ink')}>{a.when}</span>
+      </span>
+    ),
   })),
   { id: 'hex-safety', visibility: (p) => p.hex * 1.6 - 0.5, content: <CheckChip label="Safety check" /> },
   { id: 'hex-conflict', visibility: (p) => p.hex * 1.6 - 0.7, content: <CheckChip label="Conflict check" /> },
@@ -82,9 +117,19 @@ const LABELS: readonly LabelDef[] = [
     visibility: (p) => p.rupees * 1.5 - 0.4,
     content: (
       <div className="relative h-[200px] w-[240px]">
-        <div className="absolute top-0 left-0 h-[190px] w-[150px] rounded-[10px] border border-dashed border-line-strong">
+        <div className="absolute top-0 left-0 h-[190px] w-[150px] rounded-[10px] border border-dashed border-line-strong p-3 opacity-70">
+          <div className="h-2 w-3/4 rounded bg-ink/15" />
+          <div className="mt-3 space-y-1.5">
+            {[100, 85, 92, 70, 80].map((w) => (
+              <div key={w} className="h-px bg-line-strong" style={{ width: `${w}%` }} />
+            ))}
+          </div>
+          <p className="absolute right-3 bottom-3 font-mono text-[12px] text-mute line-through">₹3,120</p>
           <span className={cn(mono, 'absolute -bottom-6 left-1 text-[10px] text-mute')}>Before</span>
         </div>
+        <span aria-hidden className="absolute top-[96px] left-[150px] text-[18px] text-accent-ink">
+          →
+        </span>
         <div className="absolute right-0 bottom-2 h-[130px] w-[100px] rounded-[10px] border border-solar bg-surface/90 p-2.5 shadow-[0_0_40px_rgba(255,199,44,0.35)]">
           <div className="h-2 w-full rounded bg-surface-2" />
           <div className="mt-3 space-y-1.5">
@@ -101,12 +146,8 @@ const LABELS: readonly LabelDef[] = [
     ),
   },
   {
-    id: 'tablet-best-day',
-    visibility: (p) => p.tablet * 1.6 - 0.6,
-    content: <p className={cn(mono, 'text-mute')}>Best day: Tuesday, 24.6 kWh</p>,
-  },
-  {
     id: 'devices-channels',
+    desktopOnly: true,
     visibility: (p) => p.devices * 1.6 - 0.6,
     content: (
       <ul className="flex gap-2">
@@ -129,10 +170,10 @@ const LABELS: readonly LabelDef[] = [
 export function SceneOverlay({ registryRef }: { registryRef: RefObject<LabelRegistry> }) {
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-      {LABELS.map(({ id, visibility, content }) => (
+      {LABELS.map(({ id, visibility, content, desktopOnly }) => (
         <div
           key={id}
-          className="absolute top-0 left-0 will-change-transform"
+          className={cn('absolute top-0 left-0 will-change-transform', desktopOnly && 'max-lg:hidden')}
           style={{ opacity: 0, visibility: 'hidden' }}
           ref={(element) => {
             if (!element) return

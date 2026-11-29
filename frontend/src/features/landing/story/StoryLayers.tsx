@@ -46,12 +46,15 @@ function CopyLayer({ stop, index, progress, active }: LayerProps) {
       </motion.h2>
       <motion.p
         style={body}
-        className="mt-3 max-w-[440px] text-[14px] leading-relaxed text-ink-2 sm:text-[15px] lg:mt-6 lg:text-[16px]"
+        className="mt-3 max-w-[400px] text-[14px] leading-relaxed text-ink-2 sm:text-[15px] lg:mt-6 lg:text-[16px]"
       >
         {stop.body}
       </motion.p>
       {finale && (
-        <motion.div style={body} className="mt-6 flex flex-wrap gap-3 lg:mt-8">
+        <motion.div
+          style={body}
+          className="mt-4 flex gap-2 sm:gap-3 lg:mt-8 [&>a]:max-sm:h-11 [&>a]:max-sm:px-4 [&>a]:max-sm:text-[13px]"
+        >
           <ButtonLink href="/register" size="lg" icon={<ArrowRightIcon size={16} />}>
             Create free account
           </ButtonLink>

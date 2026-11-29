@@ -201,26 +201,6 @@ export const NUMBERS = [
   { value: '0', label: 'actions without consent' },
 ] as const
 
-export const TESTIMONIALS = [
-  {
-    quote:
-      'I finally know why the bill was high. The geyser moved to lunchtime and the import dropped in a week.',
-    name: 'Priya N.',
-    meta: 'Pune · 5 kW Hybrid',
-  },
-  {
-    quote:
-      'During the last outage it told us we had six hours left and kept the fridge and Wi-Fi running. No panic.',
-    name: 'Arjun M.',
-    meta: 'Delhi · 6 kW Hybrid',
-  },
-  {
-    quote: 'I like that nothing turns on by itself unless I approved the rule. The dry run sold me.',
-    name: 'Sneha K.',
-    meta: 'Bengaluru · 4 kW On-grid',
-  },
-] as const
-
 export const FAQS = [
   {
     q: 'Does Volta control my appliances without asking?',

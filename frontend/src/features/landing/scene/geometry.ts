@@ -19,21 +19,26 @@ export const ROOF = {
   centerZ: run / 2,
 } as const
 
+// The front roof slope (panels) faces +z and up. The sun must sit on that side so light lands on the panel faces.
+export const SUN_HOME = { x: 1.6, y: 5.0, z: 2.6 } as const
+export const SUN_ORB = { x: 0.05, y: 2.9, z: 2.0 } as const
+export const PANEL_NORMAL = new Vector3(0, Math.cos(ROOF.angle), Math.sin(ROOF.angle))
+
 export const PANEL_GRID = { cols: 3, rows: 2, width: 0.68, depth: 0.5, gap: 0.08 } as const
 export const ALERT_PANEL = 4
 
 export const PANEL_CENTER = new Vector3(0, ROOF.centerY + 0.08, ROOF.centerZ)
 export const INVERTER_POINT = new Vector3(HOUSE.width / 2, 0.6, HOUSE.depth / 2)
-export const TWIN_POSITION = new Vector3(0.35, 1.25, -1.05)
+export const TWIN_POSITION = new Vector3(0.2, 1.25, -1.0)
 export const TWIN_SCALE = 0.75
 
 export const RAY_WAYPOINTS = [
-  new Vector3(0.5, 3.5, -0.9),
+  new Vector3(SUN_HOME.x, SUN_HOME.y, SUN_HOME.z),
   new Vector3(0, 1.8, 0.55),
-  new Vector3(0.35, 2.4, -1.05),
+  new Vector3(0.2, 2.4, -1.0),
   new Vector3(0, 2.9, 0),
-  new Vector3(0.35, 2.4, -1.05),
-  new Vector3(-1.5, 2.7, 0.1),
+  new Vector3(0.2, 2.4, -1.0),
+  new Vector3(SUN_ORB.x, SUN_ORB.y, SUN_ORB.z),
   new Vector3(0, 1.0, 0),
   new Vector3(0, 3.1, 0),
   new Vector3(0, 2.0, 0.95),

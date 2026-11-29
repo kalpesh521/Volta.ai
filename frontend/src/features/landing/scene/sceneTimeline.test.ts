@@ -47,3 +47,17 @@ describe('sceneTimeline', () => {
     expect(b).not.toBeCloseTo(c)
   })
 })
+
+describe('sun placement', () => {
+  it('keeps the sun on the panel-facing side and above the roof, so light lands on the panel faces', async () => {
+    const { PANEL_CENTER, PANEL_NORMAL, HOUSE } = await import('./geometry')
+    for (const stop of [0, 1]) {
+      const p = sceneAt(at(stop))
+      const toSun = { x: p.sunX - PANEL_CENTER.x, y: p.sunY - PANEL_CENTER.y, z: p.sunZ - PANEL_CENTER.z }
+      const facing = toSun.x * PANEL_NORMAL.x + toSun.y * PANEL_NORMAL.y + toSun.z * PANEL_NORMAL.z
+      expect(facing).toBeGreaterThan(0)
+      expect(p.sunZ).toBeGreaterThan(0)
+      expect(p.sunY).toBeGreaterThan(HOUSE.height + HOUSE.rise + 1)
+    }
+  })
+})

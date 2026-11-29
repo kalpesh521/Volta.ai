@@ -33,7 +33,7 @@ export function Savings() {
   const glyphs = useMemo(
     () =>
       Array.from({ length: COUNT }, (_, i) => ({
-        x: -1.6 + hashRandom(i * 5) * 3.2,
+        x: -1.8 + hashRandom(i * 5) * 2.0,
         y: 1.6 + hashRandom(i * 5 + 1) * 2.2,
         z: -0.8 + hashRandom(i * 5 + 2) * 1.6,
         size: 0.22 + hashRandom(i * 5 + 3) * 0.3,
