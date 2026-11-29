@@ -7,7 +7,8 @@ import { AreaChart } from '@/components/charts/AreaChart'
 import { PairedBars } from '@/components/charts/Bars'
 import { CarIcon, SunIcon, WasherIcon, WaterIcon } from '@/components/ui/icons'
 import { selfPowered } from '@/features/energy/derive'
-import { useDailySummary } from '@/features/energy/queries'
+import { useDailySummary, useEnergyProfile } from '@/features/energy/queries'
+import { systemKind } from '@/features/energy/systemView'
 import { formatInr } from '@/lib/format'
 import { SAMPLE } from '@/mocks'
 
@@ -15,7 +16,8 @@ const ICONS = { water: WaterIcon, washer: WasherIcon, car: CarIcon } as const
 
 export default function InsightsPage() {
   const { data: today } = useDailySummary()
-  const share = selfPowered(today)
+  const { data: profile } = useEnergyProfile()
+  const share = selfPowered(today, systemKind(profile))
   const { forecast, batteryPlan, bestTimes, monthly, importExport14, bankedCredits } = SAMPLE
 
   return (

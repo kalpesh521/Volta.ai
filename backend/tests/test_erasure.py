@@ -39,6 +39,8 @@ from app.modules.auth.token_service import TokenService
 from app.modules.knowledge.models import BillExtraction, KnowledgeChunk, KnowledgeDocument, KnowledgeReview
 from app.modules.knowledge.storage import DocumentStorage
 from app.modules.onboarding.models import BatteryConfig, GridConfig, SolarSystem, TrackedAppliance
+from app.modules.support.models import SupportRequest
+from app.modules.support.service import new_reference
 from tests.assistant_helpers import auth_headers
 from tests.onboarding_helpers import complete_hybrid_onboarding
 from tests.test_automation_service import CONTEXT, PROFILE, T0, heater_when_surplus
@@ -136,6 +138,7 @@ async def populate(db, p: Person, storage: DocumentStorage) -> None:
     db.add(RefreshToken(user_id=uid, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
     db.add(PasswordResetToken(user_id=uid, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
     db.add(EmailVerificationToken(user_id=uid, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
+    db.add(SupportRequest(reference=new_reference(), user_id=uid, name="T", email=p.user.email, topic="general", subject="Help", message="Please help with my bill."))
     await db.flush()
 
 
@@ -163,6 +166,7 @@ def owned(p: Person) -> dict[str, tuple]:
         "battery_configs": (BatteryConfig, BatteryConfig.system_id == p.system_id),
         "grid_configs": (GridConfig, GridConfig.system_id == p.system_id),
         "tracked_appliances": (TrackedAppliance, TrackedAppliance.system_id == p.system_id),
+        "support_requests": (SupportRequest, SupportRequest.user_id == uid),
         "auth_providers": (AuthProvider, AuthProvider.user_id == uid),
         "refresh_tokens": (RefreshToken, RefreshToken.user_id == uid),
         "password_reset_tokens": (PasswordResetToken, PasswordResetToken.user_id == uid),

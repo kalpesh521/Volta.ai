@@ -10,7 +10,8 @@ const KEYS_NEXT = new Set(['ArrowDown', 'PageDown', ' '])
 const KEYS_PREV = new Set(['ArrowUp', 'PageUp'])
 
 const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+  target instanceof HTMLElement &&
+  (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 
 export function useStorySnap(section: RefObject<HTMLElement | null>) {
   useEffect(() => {

@@ -53,6 +53,7 @@ export type ConversationMessage = {
   content: string
   created_at: string
   answer?: AnswerBody | null
+  route?: string | null
   confidence?: SupervisorResponse['confidence'] | null
 }
 
@@ -66,6 +67,17 @@ export type MemoryItem = {
   last_used_at: string | null
   expires_at: string | null
 }
+
+export type MemoryList = {
+  household_id: string
+  items: MemoryItem[]
+  count: number
+  max_items: number
+  item_max_chars: number
+}
+
+/** Memory is per home: `household_id` picks one of the caller's homes, omitted = their primary home. */
+const homeQuery = (householdId?: string | null) => (householdId ? { household_id: householdId } : undefined)
 
 export const assistantApi = {
   conversations: () =>
@@ -83,11 +95,24 @@ export const assistantApi = {
     request<void>(`/v2/assistant/conversations/${conversationId}`, { method: 'DELETE' }),
   deleteAllConversations: () =>
     request<{ deleted_conversations: number }>('/v2/assistant/conversations', { method: 'DELETE' }),
-  memory: () => request<{ items: MemoryItem[]; count: number; max_items: number }>('/v2/assistant/memory'),
-  addMemory: (text: string) =>
-    request<MemoryItem>('/v2/assistant/memory', { method: 'POST', body: { text } }),
-  deleteMemory: (id: string) => request<void>(`/v2/assistant/memory/${id}`, { method: 'DELETE' }),
-  clearMemory: () => request<void>('/v2/assistant/memory', { method: 'DELETE' }),
+  memory: (householdId?: string | null) =>
+    request<MemoryList>('/v2/assistant/memory', { query: homeQuery(householdId) }),
+  addMemory: (text: string, householdId?: string | null) =>
+    request<{ item: MemoryItem; created: boolean; masked: string[] }>('/v2/assistant/memory', {
+      method: 'POST',
+      body: { text },
+      query: homeQuery(householdId),
+    }),
+  updateMemory: (id: string, text: string, householdId?: string | null) =>
+    request<MemoryItem>(`/v2/assistant/memory/${id}`, {
+      method: 'PATCH',
+      body: { text },
+      query: homeQuery(householdId),
+    }),
+  deleteMemory: (id: string, householdId?: string | null) =>
+    request<void>(`/v2/assistant/memory/${id}`, { method: 'DELETE', query: homeQuery(householdId) }),
+  clearMemory: (householdId?: string | null) =>
+    request<{ deleted: number }>('/v2/assistant/memory', { method: 'DELETE', query: homeQuery(householdId) }),
   confirmAction: (proposalId: string, confirmed: boolean) =>
     request<ActionProposal>(`/assistant/actions/${proposalId}/confirm`, {
       method: 'POST',

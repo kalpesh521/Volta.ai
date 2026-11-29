@@ -28,3 +28,4 @@ from app.agents_platform.conversations import AssistantConversation  # noqa: F40
 from app.agents_platform.memory_store.models import UserMemoryItem  # noqa: F401
 from app.agents_platform.automation.models import AutomationRuleDef  # noqa: F401
 from app.agents_platform.agents.device_action.models import DeviceCommandOutbox  # noqa: F401
+from app.modules.support.models import SupportRequest  # noqa: F401

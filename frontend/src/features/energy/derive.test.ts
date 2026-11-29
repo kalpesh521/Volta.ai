@@ -1,28 +1,30 @@
 import { describe, expect, it } from 'vitest'
 import type { DailySummary, LiveEnergy } from '@/api/endpoints/energy'
-import { backupHours, formatHours, isGridDown, selfPowered } from './derive'
+import { isGridDown, selfPowered } from './derive'
 
-const live = (over: Partial<LiveEnergy['battery']>, load = 1, grid = 'connected') =>
-  ({
-    battery: { energy_available_kwh: 8, ...over },
-    load: { power_kw: load },
-    grid: { status: grid },
-  }) as unknown as LiveEnergy
+const live = (grid: string) => ({ grid: { status: grid } }) as unknown as LiveEnergy
+const day = (consumption: number, imported: number, readings = 10) =>
+  ({ home_consumption_kwh: consumption, grid_import_kwh: imported, reading_count: readings }) as DailySummary
 
 describe('energy derivations', () => {
   it('computes self-powered share from daily totals', () => {
-    expect(selfPowered({ home_consumption_kwh: 10, grid_import_kwh: 1.3 } as DailySummary)).toBeCloseTo(87)
-    expect(selfPowered({ home_consumption_kwh: 0, grid_import_kwh: 0 } as DailySummary)).toBeNull()
+    expect(selfPowered(day(10, 1.3))).toBeCloseTo(87)
+    expect(selfPowered(day(10, 1.3), 'hybrid')).toBeCloseTo(87)
+    expect(selfPowered(day(10, 12))).toBe(0)
+    expect(selfPowered(day(0, 0))).toBeNull()
+    expect(selfPowered(day(10, 1, 0))).toBeNull()
+    expect(selfPowered(null)).toBeNull()
   })
 
-  it('estimates backup above the reserve', () => {
-    expect(backupHours(live({ energy_available_kwh: 8 }, 1), 20, 10)).toBeCloseTo(6)
-    expect(formatHours(6.666)).toBe('6 h 40 m')
-    expect(formatHours(null)).toBe('—')
+  it('has no self-powered share for an off-grid home', () => {
+    expect(selfPowered(day(10, 0), 'off_grid')).toBeNull()
   })
 
   it('detects grid outages from status text', () => {
-    expect(isGridDown(live({}, 1, 'outage'))).toBe(true)
-    expect(isGridDown(live({}, 1, 'connected'))).toBe(false)
+    expect(isGridDown(live('outage'))).toBe(true)
+    expect(isGridDown(live('grid_down'))).toBe(true)
+    expect(isGridDown(live('connected'))).toBe(false)
+    expect(isGridDown(live('off_grid'))).toBe(false)
+    expect(isGridDown(undefined)).toBe(false)
   })
 })

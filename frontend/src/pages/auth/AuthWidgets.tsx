@@ -1,10 +1,12 @@
 import { authApi } from '@/api/endpoints/auth'
+import { authContent } from '@/content/auth'
 
-export function GoogleButton({ label = 'Continue with Google' }: { label?: string }) {
+export function GoogleButton({ label }: { label?: string }) {
+  const t = authContent.common
   return (
     <a
       href={authApi.googleLoginUrl()}
-      className="flex h-[42px] w-full items-center justify-center gap-2.5 rounded-[10px] border border-line bg-surface-2/40 text-[13px] font-semibold text-ink transition-colors hover:border-line-strong"
+      className="flex h-11 w-full items-center justify-center gap-2.5 rounded-[10px] border border-line-strong bg-surface text-[14px] font-medium text-ink transition-colors hover:border-silver hover:bg-surface-2/40"
     >
       <svg viewBox="0 0 24 24" className="size-4" aria-hidden>
         <path
@@ -21,16 +23,17 @@ export function GoogleButton({ label = 'Continue with Google' }: { label?: strin
           d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9Z"
         />
       </svg>
-      {label}
+      {label ?? t.continueWithGoogle}
     </a>
   )
 }
 
-export function Divider() {
+export function Divider({ label }: { label?: string }) {
+  const t = authContent.common
   return (
-    <div className="my-6 flex items-center gap-4 text-[11px] text-mute">
+    <div className="my-5 flex items-center gap-4 text-[12px] text-mute short:my-4">
       <span className="h-px flex-1 bg-line" />
-      OR
+      {label ?? t.or}
       <span className="h-px flex-1 bg-line" />
     </div>
   )

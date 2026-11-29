@@ -4,18 +4,20 @@ import { Card } from '@/components/app/Card'
 import { PageHeader } from '@/components/app/PageHeader'
 import { AreaChart } from '@/components/charts/AreaChart'
 import { LockIcon } from '@/components/ui/icons'
-import { backupHours, formatHours, isGridDown } from '@/features/energy/derive'
-import { useLiveEnergy } from '@/features/energy/queries'
+import { isGridDown } from '@/features/energy/derive'
+import { useEnergyProfile, useLiveEnergy } from '@/features/energy/queries'
+import { backupHoursAboveReserve, formatDuration } from '@/features/energy/systemView'
 import { useOnboardingSummary } from '@/features/onboarding/queries'
 import { formatNumber } from '@/lib/format'
 
 export default function OutagePage() {
   const { data: live } = useLiveEnergy()
+  const { data: profile } = useEnergyProfile()
   const { data: summary } = useOnboardingSummary()
-  const reserve = summary?.battery?.reserve_pct ?? 20
-  const capacity = summary?.battery?.battery_capacity_kwh
+  // The energy profile is what backup is computed from; onboarding is only a fallback for the label.
+  const reserve = profile?.battery_minimum_soc_percent ?? summary?.battery?.reserve_pct ?? 20
   const real = isGridDown(live)
-  const hours = backupHours(live, reserve, capacity)
+  const hours = backupHoursAboveReserve(live, profile)
   const soc = live?.battery.soc_percent ?? 0
   const devices = live?.devices ?? []
   const essential = devices.filter((d) => d.critical)
@@ -54,7 +56,7 @@ export default function OutagePage() {
         <Card className="items-center border-volta/40 text-center">
           <p className="text-[11px] tracking-[0.12em] text-mute uppercase">Backup remaining</p>
           <p className="mt-2 font-mono text-[56px] leading-none font-semibold text-sunrise tabular sm:text-[72px]">
-            {formatHours(hours)}
+            {formatDuration(hours)}
           </p>
           <p className="mt-3 text-[12px] text-ink-2">
             At {live ? formatNumber(live.load.power_kw, 2) : '—'} kW, stopping at your {reserve}% reserve

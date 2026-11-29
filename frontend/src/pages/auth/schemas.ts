@@ -1,34 +1,61 @@
 import { z } from 'zod'
+import { authContent, type AuthValidationCopy, type PasswordStrengthLabels } from '@/content/auth'
 
-export const emailSchema = z
-  .string()
-  .trim()
-  .min(1, 'Enter your email address')
-  .email('Enter a valid email address')
+/** Schema factories take their validation messages; the ready-made schemas below use the copy in `authContent`. */
 
-export const passwordSchema = z
-  .string()
-  .min(8, 'Use at least 8 characters')
-  .max(128, 'Use at most 128 characters')
+type EmailMessages = Pick<AuthValidationCopy, 'emailRequired' | 'emailInvalid'>
 
-export const loginSchema = z.object({
-  email: emailSchema,
-  password: z.string().min(1, 'Enter your password'),
-  remember: z.boolean(),
-})
+export const makeEmailSchema = (m: EmailMessages) =>
+  z.string().trim().min(1, m.emailRequired).email(m.emailInvalid)
 
-export const registerSchema = z.object({
-  name: z.string().trim().min(1, 'Enter your name').max(100),
-  email: emailSchema,
-  password: passwordSchema,
-  terms: z.literal(true, { error: 'Please accept the terms to continue' }),
-})
+export const makePasswordSchema = (m: AuthValidationCopy) =>
+  z.string().min(8, m.passwordTooShort).max(128, m.passwordTooLong)
 
-export const resetSchema = z
-  .object({ password: passwordSchema, confirm: z.string() })
-  .refine((data) => data.password === data.confirm, { message: 'Passwords do not match', path: ['confirm'] })
+export const makeLoginSchema = (m: AuthValidationCopy) =>
+  z.object({
+    email: makeEmailSchema(m),
+    password: z.string().min(1, m.passwordRequired),
+    remember: z.boolean(),
+  })
 
-export function passwordStrength(password: string) {
+export const makeRegisterSchema = (m: AuthValidationCopy) =>
+  z.object({
+    name: z.string().trim().min(1, m.nameRequired).max(100, m.nameTooLong),
+    email: makeEmailSchema(m),
+    password: makePasswordSchema(m),
+    terms: z.literal(true, { error: m.termsRequired }),
+  })
+
+export const makeForgotSchema = (m: AuthValidationCopy) => z.object({ email: makeEmailSchema(m) })
+
+export const makeResetSchema = (m: AuthValidationCopy) =>
+  z
+    .object({ password: makePasswordSchema(m), confirm: z.string() })
+    .refine((data) => data.password === data.confirm, { message: m.passwordsMismatch, path: ['confirm'] })
+
+export const makeLinkPasswordSchema = (m: AuthValidationCopy) =>
+  z.object({ password: z.string().min(1, m.voltaPasswordRequired) })
+
+export type LoginValues = z.infer<ReturnType<typeof makeLoginSchema>>
+export type RegisterValues = z.input<ReturnType<typeof makeRegisterSchema>>
+export type ForgotValues = z.infer<ReturnType<typeof makeForgotSchema>>
+export type ResetValues = z.infer<ReturnType<typeof makeResetSchema>>
+export type LinkPasswordValues = z.infer<ReturnType<typeof makeLinkPasswordSchema>>
+
+const MESSAGES = authContent.validation
+
+export const emailSchema = makeEmailSchema(MESSAGES)
+export const passwordSchema = makePasswordSchema(MESSAGES)
+export const loginSchema = makeLoginSchema(MESSAGES)
+export const registerSchema = makeRegisterSchema(MESSAGES)
+export const forgotSchema = makeForgotSchema(MESSAGES)
+export const resetSchema = makeResetSchema(MESSAGES)
+export const linkPasswordSchema = makeLinkPasswordSchema(MESSAGES)
+
+export function passwordStrength(
+  password: string,
+  labels: PasswordStrengthLabels = authContent.passwordStrength,
+) {
   let score = 0
   if (password.length >= 8) score++
   if (password.length >= 12) score++
@@ -36,5 +63,5 @@ export function passwordStrength(password: string) {
   if (/\d/.test(password)) score++
   if (/[^A-Za-z0-9]/.test(password)) score++
   const level = Math.min(4, score)
-  return { level, label: ['Too weak', 'Weak', 'Fair', 'Good', 'Strong'][level]! }
+  return { level, label: labels[level]! }
 }

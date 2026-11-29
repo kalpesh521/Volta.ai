@@ -21,6 +21,14 @@ export type WeatherRecord = {
   precipitation_probability_percent: number
   shortwave_radiation_wm2: number
   weather_code: number | null
+  /** Local sunrise/sunset for the reading's day (Open-Meteo daily, else the simulator's solar-position calc). */
+  sunrise?: string | null
+  sunset?: string | null
+  /** Sun above the horizon at the reading's timestamp. */
+  is_day?: boolean | null
+  /** "open-meteo" for the live forecast; "fallback" / "historical-style" for the modelled climate. */
+  source?: string
+  data_quality?: string
 }
 
 export type LiveEnergy = {
@@ -66,7 +74,13 @@ export type LiveEnergy = {
   }
   devices: DeviceReading[]
   weather: WeatherRecord | null
-  location: { name: string | null; label: string | null; timezone: string | null } | null
+  location: {
+    name: string | null
+    label: string | null
+    timezone: string | null
+    latitude?: number | null
+    longitude?: number | null
+  } | null
   energy_balance_status: string
   energy_balance_error_kw: number
   energy_balance_valid: boolean
@@ -88,9 +102,20 @@ export type DailySummary = EnergyTotals & {
   date: string
   timezone: string
   reading_count: number
+  period_start?: string | null
+  period_end?: string | null
   peak_load_kw: number | null
   estimated_savings: number | null
   tariff_rate: number | null
+  /** Why `estimated_savings` is null. */
+  savings_unavailable_reason?: 'no_data' | 'off_grid' | 'no_tariff' | null
+  /** Distinct minutes of the local day that hold at least one reading. */
+  covered_minutes?: number
+  /** Minutes of the local day elapsed so far (1440 for past days, 0 for future days). */
+  expected_minutes?: number
+  coverage_ratio?: number | null
+  /** Readings exist but cover less than 90% of the elapsed day (home created mid-day, ingest gap). */
+  is_partial?: boolean
 }
 
 export type HourlyBucket = EnergyTotals & { hour_start: string; reading_count: number }

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { STOPS } from '@/content/landing'
+import { storyContent } from '@/content/landing'
 import { CAMERA_STOP_COUNT, cameraAt, sceneAt, STOP_COUNT, stopFromProgress } from './sceneTimeline'
 
 const at = (stop: number) => stop / (STOP_COUNT - 1)
 
 describe('sceneTimeline', () => {
   it('has one keyframe per story stop', () => {
-    expect(STOP_COUNT).toBe(STOPS.length)
+    expect(STOP_COUNT).toBe(storyContent.stops.length)
   })
 
   it('maps progress to the nearest stop', () => {

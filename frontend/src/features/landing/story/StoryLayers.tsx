@@ -1,20 +1,17 @@
 import { motion, type MotionValue } from 'motion/react'
-import { ButtonLink } from '@/components/ui/Button'
-import { ArrowRightIcon } from '@/components/ui/icons'
-import { STOPS, type Stop } from '@/content/landing'
+import { storyContent, type Stop } from '@/content/landing'
 import { cn } from '@/lib/cn'
 import { STORY_CARDS } from './cards'
 import { useStopReveal } from './useStopReveal'
 
 type LayerProps = { stop: Stop; index: number; progress: MotionValue<number>; active: boolean }
 
-const STORY_STOPS = STOPS.map((stop, index) => ({ stop, index })).slice(1)
-
 function CopyLayer({ stop, index, progress, active }: LayerProps) {
   const eyebrow = useStopReveal(progress, index, 0.6)
   const headline = useStopReveal(progress, index, 1)
   const body = useStopReveal(progress, index, 1.5)
-  const finale = index === STOPS.length - 1
+  const t = storyContent
+  const count = t.stops.length
 
   return (
     <div
@@ -30,11 +27,11 @@ function CopyLayer({ stop, index, progress, active }: LayerProps) {
         className="mb-3 flex items-center gap-3 font-mono text-[12px] text-mute lg:mb-6"
       >
         <span className="text-accent-ink">{String(index + 1).padStart(2, '0')}</span>
-        <span className="text-ink-2">{stop.label}</span>
-        <span className="relative h-px w-16 bg-line-strong">
+        <span className="min-w-0 text-ink-2">{stop.label}</span>
+        <span className="relative h-px w-16 shrink-0 bg-line-strong">
           <span
             className="absolute inset-y-0 left-0 bg-volta"
-            style={{ width: `${((index + 1) / STOPS.length) * 100}%` }}
+            style={{ width: `${((index + 1) / count) * 100}%` }}
           />
         </span>
       </motion.p>
@@ -50,19 +47,6 @@ function CopyLayer({ stop, index, progress, active }: LayerProps) {
       >
         {stop.body}
       </motion.p>
-      {finale && (
-        <motion.div
-          style={body}
-          className="mt-4 flex gap-2 sm:gap-3 lg:mt-8 [&>a]:max-sm:h-11 [&>a]:max-sm:px-4 [&>a]:max-sm:text-[13px]"
-        >
-          <ButtonLink href="/register" size="lg" icon={<ArrowRightIcon size={16} />}>
-            Create free account
-          </ButtonLink>
-          <ButtonLink href="#contact" variant="secondary" size="lg">
-            Talk to us
-          </ButtonLink>
-        </motion.div>
-      )}
     </div>
   )
 }
@@ -89,10 +73,17 @@ function CardLayer({ stop, index, progress, active }: LayerProps) {
 
 type StoryLayersProps = { progress: MotionValue<number>; activeStop: number }
 
+/** Every stop after the hero, with its position in the full story. */
+function useStoryStops() {
+  const { stops } = storyContent
+  return stops.map((stop, index) => ({ stop, index })).slice(1)
+}
+
 export function StoryCopyLayers({ progress, activeStop }: StoryLayersProps) {
+  const storyStops = useStoryStops()
   return (
     <div className="grid" aria-live="polite">
-      {STORY_STOPS.map(({ stop, index }) => (
+      {storyStops.map(({ stop, index }) => (
         <CopyLayer
           key={stop.id}
           stop={stop}
@@ -106,17 +97,20 @@ export function StoryCopyLayers({ progress, activeStop }: StoryLayersProps) {
 }
 
 export function StoryCardLayers({ progress, activeStop }: StoryLayersProps) {
+  const storyStops = useStoryStops()
   return (
     <div className="grid">
-      {STORY_STOPS.filter(({ stop }) => !SCENE_ONLY.has(stop.id)).map(({ stop, index }) => (
-        <CardLayer
-          key={stop.id}
-          stop={stop}
-          index={index}
-          progress={progress}
-          active={activeStop === index}
-        />
-      ))}
+      {storyStops
+        .filter(({ stop }) => !SCENE_ONLY.has(stop.id))
+        .map(({ stop, index }) => (
+          <CardLayer
+            key={stop.id}
+            stop={stop}
+            index={index}
+            progress={progress}
+            active={activeStop === index}
+          />
+        ))}
     </div>
   )
 }

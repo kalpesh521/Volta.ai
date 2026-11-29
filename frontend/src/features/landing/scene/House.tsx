@@ -12,7 +12,13 @@ type Appliance = { key: string; position: Vec3; size: Vec3; critical: boolean; l
 
 const APPLIANCES: readonly Appliance[] = [
   { key: 'geyser', position: [-0.86, 0.7, -0.62], size: [0.14, 0.46, 0.14], critical: false, labelLift: 0.3 },
-  { key: 'washer', position: [-0.62, 0.22, 0.42], size: [0.38, 0.42, 0.38], critical: false, labelLift: 0.28 },
+  {
+    key: 'washer',
+    position: [-0.62, 0.22, 0.42],
+    size: [0.38, 0.42, 0.38],
+    critical: false,
+    labelLift: 0.28,
+  },
   { key: 'ev', position: [0.3, 0.32, -0.66], size: [0.22, 0.6, 0.12], critical: false, labelLift: 0.38 },
   { key: 'fridge', position: [0.78, 0.42, 0.36], size: [0.34, 0.82, 0.34], critical: true, labelLift: 0.28 },
 ]
@@ -165,7 +171,11 @@ export function House() {
                   if (mesh) applianceMeshes.current[i] = mesh
                 }}
               >
-                {a.key === 'geyser' ? <cylinderGeometry args={[a.size[0], a.size[0], a.size[1], 24]} /> : <boxGeometry args={a.size} />}
+                {a.key === 'geyser' ? (
+                  <cylinderGeometry args={[a.size[0], a.size[0], a.size[1], 24]} />
+                ) : (
+                  <boxGeometry args={a.size} />
+                )}
                 <meshStandardMaterial
                   color={palette.wallR}
                   emissive={a.critical ? '#FF6A13' : '#FFC72C'}

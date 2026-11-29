@@ -8,6 +8,32 @@ const page = (load: () => Promise<{ default: React.ComponentType }>): Pick<Route
 
 export const router = createBrowserRouter([
   { path: '/', ...page(() => import('@/features/landing/LandingPage')), errorElement: <RouteError /> },
+  { path: '/contact', ...page(() => import('@/features/support/ContactPage')), errorElement: <RouteError /> },
+  {
+    path: '/how-it-works',
+    ...page(() => import('@/features/marketing/pages/HowItWorksPage')),
+    errorElement: <RouteError />,
+  },
+  {
+    path: '/suryaa',
+    ...page(() => import('@/features/marketing/pages/SuryaaPage')),
+    errorElement: <RouteError />,
+  },
+  {
+    path: '/safety',
+    ...page(() => import('@/features/marketing/pages/SafetyPage')),
+    errorElement: <RouteError />,
+  },
+  {
+    path: '/installers',
+    ...page(() => import('@/features/marketing/pages/InstallersPage')),
+    errorElement: <RouteError />,
+  },
+  {
+    path: '/pricing',
+    ...page(() => import('@/features/marketing/pages/PricingPage')),
+    errorElement: <RouteError />,
+  },
   {
     errorElement: <RouteError />,
     children: [

@@ -4,6 +4,7 @@ Application factory / ASGI app.
 Wires CORS, rate limiting, centralized exception handling, and feature routers.
 Run locally with:  uvicorn main:app --reload   (backend/main.py re-exports this)
 """
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 
@@ -39,6 +40,7 @@ from app.modules.energy.router import router as energy_router
 from app.modules.assistant.notifications.ws import router as notification_ws_router
 from app.modules.energy.ws import router as energy_ws_router
 from app.modules.onboarding.router import router as onboarding_router
+from app.modules.support.router import router as support_router
 from app.webui import router as webui_router
 
 logger = logging.getLogger("volta.app")
@@ -50,6 +52,20 @@ _UNSAFE_INGEST_TOKENS = frozenset(
 
 def _is_production() -> bool:
     return settings.ENVIRONMENT.lower() == "production"
+
+
+async def _start_timescale(timescale) -> None:
+    """
+    Connect and check the schema within TIMESCALE_STARTUP_TIMEOUT_SECONDS (raises TimeoutError past it).
+
+    Startup must never wait on TimescaleDB indefinitely: a long transaction elsewhere once made the boot-time
+    schema DDL queue for a table lock, and the API never finished starting (health checks and logins hung).
+    """
+    async def connect_and_check() -> None:
+        await timescale.connect()
+        await timescale.ensure_schema()
+
+    await asyncio.wait_for(connect_and_check(), timeout=max(1.0, settings.TIMESCALE_STARTUP_TIMEOUT_SECONDS))
 
 
 @asynccontextmanager
@@ -102,15 +118,20 @@ async def lifespan(app: FastAPI):
         from app.modules.energy.redis_live import RedisLiveStore
         from app.modules.energy.timescale_store import TimescaleTelemetryStore
 
-        timescale = TimescaleTelemetryStore()
+        timescale = TimescaleTelemetryStore(application_name="volta-api")
         try:
-            await timescale.connect()
-            await timescale.ensure_schema()
+            await _start_timescale(timescale)
             app.state.timescale = timescale
-        except Exception:
+        except Exception as exc:
             logger.exception("TimescaleDB unavailable")
             await timescale.close()
             if settings.ENVIRONMENT.lower() == "production":
+                if isinstance(exc, TimeoutError):
+                    raise RuntimeError(
+                        f"TimescaleDB connect + schema check did not finish within "
+                        f"{settings.TIMESCALE_STARTUP_TIMEOUT_SECONDS:.0f}s (TIMESCALE_STARTUP_TIMEOUT_SECONDS); "
+                        "check that TimescaleDB is reachable and that no session holds a long lock on telemetry_ticks"
+                    ) from exc
                 raise
 
         redis_live = RedisLiveStore()
@@ -189,6 +210,7 @@ app.include_router(supervisor_admin_router)  # /v2/assistant/admin/*  kill switc
 app.include_router(ambient_router)           # /v2/assistant/recommendations and /v2/assistant/reports (ambient agents)
 app.include_router(home_ops_router)     # recommendations, alerts, automation rules
 app.include_router(knowledge_router)    # /knowledge/*  admin and user documents
+app.include_router(support_router)      # /support/contact  public contact form
 app.include_router(webui_router)        # /ui  temporary energy HTML (not production)
 
 

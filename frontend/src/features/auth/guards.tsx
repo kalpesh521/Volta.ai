@@ -1,12 +1,16 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { SuryaaOrb } from '@/components/app/Brand'
 import { ErrorState } from '@/components/app/States'
 import { ApiError } from '@/api/errors'
 import { usePlatform } from '@/features/admin/queries'
-import { useOnboardingStatus } from '@/features/onboarding/queries'
-import { bootstrapSession, selectAuthStatus } from './authSlice'
+import { activeHomeStorageKey, resolveActiveHome } from '@/features/household/activeHome'
+import { householdSelected } from '@/features/household/householdSlice'
+import { useHousehold } from '@/features/household/useHousehold'
+import { useHomes, useOnboardingStatus } from '@/features/onboarding/queries'
+import { readStorage } from '@/lib/storage'
+import { bootstrapSession, selectAuthStatus, selectUser } from './authSlice'
 
 export function Splash({ label = 'Loading Volta' }: { label?: string }) {
   return (
@@ -28,13 +32,43 @@ export function SessionGate({ children }: { children: ReactNode }) {
   return children
 }
 
+/**
+ * Decides which home the signed-in app shows before anything household-scoped renders:
+ * the user's last choice (localStorage) if that home still exists, else the primary.
+ * If the home list cannot load, children render with no explicit home (the API then uses the primary).
+ */
+function HouseholdGate({ children }: { children: ReactNode }) {
+  const dispatch = useAppDispatch()
+  const user = useAppSelector(selectUser)
+  const activeId = useHousehold()
+  const homes = useHomes()
+  const stored = activeId ?? (user ? readStorage(activeHomeStorageKey(user.id)) : null)
+  const target = homes.data ? resolveActiveHome(homes.data, stored) : activeId
+  const settled = target === activeId
+  // Only the first resolution blocks with a splash; later ones (a first home just created in the
+  // wizard, a home removed elsewhere) must not unmount the page mid-flow.
+  const [ready, setReady] = useState(false)
+  if (settled && !ready) setReady(true)
+
+  useEffect(() => {
+    if (!settled) dispatch(householdSelected(target))
+  }, [dispatch, settled, target])
+
+  if (homes.isPending || !ready) return <Splash label="Loading your homes" />
+  return children
+}
+
 export function RequireAuth() {
   const status = useAppSelector(selectAuthStatus)
   const location = useLocation()
   if (status === 'unknown') return <Splash />
   if (status === 'anonymous')
     return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />
-  return <Outlet />
+  return (
+    <HouseholdGate>
+      <Outlet />
+    </HouseholdGate>
+  )
 }
 
 export function RedirectIfAuthed() {
@@ -44,6 +78,10 @@ export function RedirectIfAuthed() {
   return <Outlet />
 }
 
+/**
+ * Gates /app on the *active* home being set up. A user whose newly added home is incomplete is
+ * sent to its wizard, which offers the home switcher and "Back to <home>" so they are never trapped.
+ */
 export function RequireOnboarded() {
   const { data, isPending, isError, error, refetch } = useOnboardingStatus()
   if (isPending) return <Splash label="Loading your home" />

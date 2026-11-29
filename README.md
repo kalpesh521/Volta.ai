@@ -42,6 +42,10 @@ The web app calls the API through its own `/api` proxy (to `http://localhost:800
 Open http://localhost:5173, click **Get started**, create an account, finish onboarding, and the dashboard fills with live
 simulator data.
 
+**Contact form emails.** `POST /support/contact` stores every message in `support_requests` (created by the `migrate`
+service on `docker compose up`). To have new requests emailed to your team, set `SUPPORT_INBOX_EMAIL` in `backend/.env`
+along with an email provider (`EMAIL_PROVIDER`, `RESEND_API_KEY` or `SENDGRID_API_KEY`), then restart the API.
+
 **4. Stop**
 
 ```bash
@@ -52,6 +56,7 @@ docker compose stop                         # keeps all data. `docker compose do
 | What | URL |
 |---|---|
 | Web app | http://localhost:5173 |
+| Contact / help page | http://localhost:5173/contact |
 | API docs | http://127.0.0.1:8000/docs |
 | API health | http://127.0.0.1:8000/health and `/ready` |
 | Simulator dashboard | http://127.0.0.1:8765 |

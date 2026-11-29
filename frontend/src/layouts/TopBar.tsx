@@ -1,53 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useAppSelector } from '@/app/hooks'
 import { BrandMark } from '@/components/app/Brand'
+import { FreshnessBadge } from '@/components/app/FreshnessBadge'
+import { WeatherChip } from '@/components/app/WeatherChip'
 import { BellIcon, LogoutIcon, MoonIcon, SearchIcon, SunIcon } from '@/components/ui/icons'
 import { selectUser } from '@/features/auth/authSlice'
 import { useSession } from '@/features/auth/sessionContext'
-import { useLiveSocketStatus } from '@/features/energy/liveSocketContext'
-import { useLiveEnergy } from '@/features/energy/queries'
-import { useOnboardingSummary } from '@/features/onboarding/queries'
+import { HomeSwitcher } from '@/features/household/HomeSwitcher'
 import { useResolvedTheme, useToggleTheme } from '@/hooks/useTheme'
-import { cn } from '@/lib/cn'
-import { relativeAge } from '@/lib/dates'
-
-const chip =
-  'hidden h-9 items-center gap-2 rounded-[9px] border border-line bg-surface px-2.5 text-[11px] text-ink-2 lg:inline-flex'
-
-function Freshness() {
-  const { data: live } = useLiveEnergy()
-  const socket = useLiveSocketStatus()
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [])
-
-  const at = socket.lastMessageAt ?? (live ? new Date(live.timestamp).getTime() : null)
-  const age = at ? now - at : null
-  const state = age === null ? 'offline' : age > 10 * 60_000 ? 'offline' : age > 2 * 60_000 ? 'stale' : 'live'
-  const label =
-    at === null
-      ? 'Waiting for data'
-      : state === 'offline'
-        ? `Offline · ${relativeAge(at, now)}`
-        : state === 'stale'
-          ? `Data ${relativeAge(at, now).replace(' ago', ' old')}`
-          : `Live · ${relativeAge(at, now)}`
-  const tone = state === 'live' ? 'text-success' : state === 'stale' ? 'text-accent-ink' : 'text-danger'
-  return (
-    <span className={cn('inline-flex items-center gap-2 text-[11px]', tone)} role="status">
-      <span
-        className={cn(
-          'size-[7px] rounded-full bg-current',
-          state === 'live' && 'shadow-[0_0_8px_currentColor]',
-        )}
-      />
-      <span className="hidden sm:inline">{label}</span>
-    </span>
-  )
-}
 
 export function TopBar() {
   const navigate = useNavigate()
@@ -55,11 +16,8 @@ export function TopBar() {
   const { signOut } = useSession()
   const theme = useResolvedTheme()
   const toggleTheme = useToggleTheme()
-  const { data: summary } = useOnboardingSummary()
-  const { data: live } = useLiveEnergy()
   const [query, setQuery] = useState('')
 
-  const system = summary?.system
   const initials = (user?.name ?? 'V')
     .split(' ')
     .map((part) => part[0])
@@ -88,18 +46,9 @@ export function TopBar() {
         />
       </form>
       <div className="flex-1" />
-      {system && (
-        <span className={chip}>
-          {system.inverter_capacity_kw} kW {system.system_type}{' '}
-          {system.location ? `· ${system.location.split(',')[0]}` : ''}
-        </span>
-      )}
-      <Freshness />
-      {live?.weather && (
-        <span className="hidden items-center gap-1.5 text-[11px] text-ink-2 md:inline-flex">
-          <SunIcon size={14} /> {Math.round(live.weather.temperature_c)}°C
-        </span>
-      )}
+      <HomeSwitcher />
+      <FreshnessBadge />
+      <WeatherChip className="hidden md:inline-flex" />
       <button
         type="button"
         onClick={toggleTheme}

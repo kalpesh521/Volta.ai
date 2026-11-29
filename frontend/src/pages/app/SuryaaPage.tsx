@@ -1,8 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { assistantApi } from '@/api/endpoints/assistant'
-import { ApiError } from '@/api/errors'
 import { qk } from '@/api/queryKeys'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { SuryaaOrb } from '@/components/app/Brand'
@@ -10,153 +8,71 @@ import { Card } from '@/components/app/Card'
 import { PageHeader } from '@/components/app/PageHeader'
 import { EmptyState } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
-import { PlusIcon } from '@/components/ui/icons'
-import { useLiveEnergy } from '@/features/energy/queries'
-import { useMemory } from '@/features/settings/queries'
+import { ChevronDownIcon, PlusIcon } from '@/components/ui/icons'
+import { useDocuments } from '@/features/documents/queries'
+import { useEnergyProfile, useLiveEnergy } from '@/features/energy/queries'
+import { useHousehold } from '@/features/household/useHousehold'
+import { availableSources, liveContextRows } from '@/features/suryaa/context'
 import { Composer } from '@/features/suryaa/components/Composer'
+import { ConversationList } from '@/features/suryaa/components/ConversationList'
+import { PreferencesCard } from '@/features/suryaa/components/PreferencesCard'
 import { Thread } from '@/features/suryaa/components/Thread'
-import {
-  askSuryaa,
-  conversationLoaded,
-  conversationStarted,
-  selectConversationId,
-  selectTurns,
-  type ChatTurn,
-} from '@/features/suryaa/suryaaSlice'
-import { formatDay } from '@/lib/dates'
-import { formatNumber } from '@/lib/format'
+import { useSystemKind } from '@/features/suryaa/hooks'
+import { useIsDesktop, useMediaQuery } from '@/hooks/useMediaQuery'
+import { askSuryaa, newConversation, selectTurns } from '@/features/suryaa/suryaaSlice'
 import { cn } from '@/lib/cn'
 
-function History() {
-  const dispatch = useAppDispatch()
-  const active = useAppSelector(selectConversationId)
-  const { data, error } = useQuery({
-    queryKey: qk.conversations,
-    queryFn: assistantApi.conversations,
-    retry: false,
-  })
-  const { data: memory } = useMemory()
-  const disabled = error instanceof ApiError && error.code === 'history_disabled'
-
-  const open = async (id: string) => {
-    const { messages } = await assistantApi.messages(id)
-    const turns: ChatTurn[] = messages.map((m) =>
-      m.role === 'user'
-        ? { id: m.id, role: 'user', text: m.content, at: m.created_at }
-        : m.answer
-          ? {
-              id: m.id,
-              role: 'assistant',
-              status: 'done',
-              stages: [],
-              at: m.created_at,
-              response: {
-                household_id: '',
-                question: '',
-                conversation_id: id,
-                answer: m.answer,
-                confidence: m.confidence ?? 'medium',
-                warnings: [],
-                tools_used: [],
-                data_freshness: null,
-                sources: [],
-                route: 'single',
-                proposal: null,
-              },
-            }
-          : { id: m.id, role: 'assistant', status: 'error', stages: [], at: m.created_at, error: m.content },
-    )
-    dispatch(conversationLoaded({ id, turns }))
-  }
-
+function SidePanel({ householdId }: { householdId: string | null }) {
   return (
     <div className="flex flex-col gap-[14px]">
-      <Button
-        variant="subtle"
-        size="sm"
-        className="w-full rounded-[10px]"
-        icon={<PlusIcon size={14} />}
-        onClick={() => dispatch(conversationStarted())}
-      >
-        New conversation
-      </Button>
-      <Card title="Conversations">
-        {disabled ? (
-          <p className="text-[11px] text-mute">
-            Chat history is off for this workspace. Conversations last for this session only.
-          </p>
-        ) : !data?.conversations.length ? (
-          <p className="text-[11px] text-mute">Your conversations will appear here.</p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {data.conversations.map((c) => (
-              <li key={c.id}>
-                <button
-                  type="button"
-                  onClick={() => void open(c.id)}
-                  className={cn(
-                    'w-full rounded-[10px] px-3 py-2.5 text-left',
-                    active === c.id ? 'bg-volta/12 text-ink' : 'text-ink-2 hover:bg-surface-2',
-                  )}
-                >
-                  <span className="block truncate text-[12px]">{c.title}</span>
-                  <span className="text-[10px] text-mute">{formatDay(c.last_active_at)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      <Card title="Your preferences">
-        {memory?.items.length ? (
-          <ul className="flex flex-col gap-2 text-[11px] text-ink-2">
-            {memory.items.slice(0, 4).map((item) => (
-              <li key={item.id}>“{item.text}”</li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-[11px] text-mute">
-            Suryaa remembers preferences you share, like “I prefer laundry before 10 am”.
-          </p>
-        )}
-      </Card>
+      <ConversationList householdId={householdId} />
+      <PreferencesCard />
     </div>
   )
 }
 
-function Context() {
-  const { data: live } = useLiveEnergy()
-  const rows = live
-    ? [
-        ['Solar', `${formatNumber(live.solar.power_kw, 2)} kW`],
-        ['Battery', `${Math.round(live.battery.soc_percent)}%`],
-        ['Home load', `${formatNumber(live.load.power_kw, 2)} kW`],
-        ['Grid', live.grid.status],
-      ]
-    : []
+function Context({ className }: { className?: string }) {
+  const { data: live, isPending } = useLiveEnergy()
+  const { data: documents } = useDocuments()
+  const kind = useSystemKind()
+  const rows = liveContextRows(live, kind)
+  const sources = availableSources(kind, documents ? documents.length : null)
   return (
-    <div className="flex flex-col gap-[14px]">
+    <div className={cn('flex flex-col gap-[14px]', className)}>
       <Card title="Live context">
-        <dl className="flex flex-col gap-2.5 text-[12px]">
-          {rows.map(([label, value]) => (
-            <div key={label} className="flex justify-between">
-              <dt className="text-mute">{label}</dt>
-              <dd className="font-mono text-ink">{value}</dd>
-            </div>
-          ))}
-        </dl>
+        {rows.length ? (
+          <dl className="flex flex-col gap-2.5 text-[12px]">
+            {rows.map(({ label, value, detail }) => (
+              <div key={label} className="flex items-baseline justify-between gap-3">
+                <dt className="shrink-0 text-mute">{label}</dt>
+                <dd className="text-right">
+                  <span className="font-mono whitespace-nowrap text-ink">{value}</span>
+                  {detail && <span className="block text-[11px] whitespace-nowrap text-ink-2">{detail}</span>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="text-[12px] text-mute">
+            {isPending ? 'Reading your system…' : 'Live data is not available right now.'}
+          </p>
+        )}
       </Card>
       <Card title="Sources Suryaa can check">
         <ul className="flex flex-col gap-2 text-[12px] text-ink-2">
-          {[
-            'Inverter live data',
-            'Battery profile',
-            'Home load history',
-            'Your documents',
-            'Weather forecast',
-          ].map((s) => (
-            <li key={s} className="flex items-center gap-2">
-              <span className="size-1.5 rounded-full bg-success" /> {s}
+          {sources.map((s) => (
+            <li key={s.label} className="flex items-baseline gap-2">
+              <span
+                aria-hidden
+                className={cn(
+                  'size-1.5 shrink-0 translate-y-[-1px] rounded-full',
+                  s.available ? 'bg-success' : 'bg-mute/50',
+                )}
+              />
+              <span className={cn(!s.available && 'text-mute')}>
+                {s.label}
+                {s.note && <span className="text-mute"> · {s.note}</span>}
+              </span>
             </li>
           ))}
         </ul>
@@ -165,11 +81,32 @@ function Context() {
   )
 }
 
+/** A panel that is a sidebar on wide screens and a collapsible section below the chat on narrow ones. */
+function Collapsible({ summary, children }: { summary: string; children: ReactNode }) {
+  return (
+    <details className="group rounded-[16px] border border-line">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 text-[13px] font-medium text-ink [&::-webkit-details-marker]:hidden">
+        {summary}
+        <ChevronDownIcon size={16} className="text-mute transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="p-2 pt-0">{children}</div>
+    </details>
+  )
+}
+
 export default function SuryaaPage() {
   const dispatch = useAppDispatch()
+  const queryClient = useQueryClient()
   const turns = useAppSelector(selectTurns)
+  const activeHousehold = useHousehold()
+  const { data: profile } = useEnergyProfile()
+  const householdId = activeHousehold ?? profile?.household_id ?? null
   const [params, setParams] = useSearchParams()
   const asked = useRef(false)
+  const composer = useRef<HTMLInputElement>(null)
+  const desktop = useIsDesktop()
+  const wide = useMediaQuery('(min-width: 1536px)', true)
+  const answered = turns.filter((t) => t.role === 'assistant' && t.status === 'done').length
 
   useEffect(() => {
     const q = params.get('q')
@@ -179,14 +116,49 @@ export default function SuryaaPage() {
     setParams({}, { replace: true })
   }, [params, setParams, dispatch])
 
+  // A new answer may have created or moved a stored conversation.
+  useEffect(() => {
+    if (answered > 0) void queryClient.invalidateQueries({ queryKey: qk.conversations, exact: true })
+  }, [answered, queryClient])
+
+  const startNew = () => {
+    dispatch(newConversation())
+    composer.current?.focus()
+  }
+
   return (
     <>
-      <PageHeader title="Ask Suryaa" subtitle="Plain answers with real numbers from your own system." />
-      <div className="grid gap-[14px] lg:grid-cols-[220px_minmax(0,1fr)] 2xl:grid-cols-[220px_minmax(0,1fr)_250px]">
-        <div className="hidden lg:block">
-          <History />
-        </div>
-        <section className="app-card flex min-h-[620px] min-w-0 flex-col p-4 sm:p-5">
+      <PageHeader
+        title="Ask Suryaa"
+        subtitle="Plain answers with real numbers from your own system."
+        actions={
+          <Button
+            variant="subtle"
+            size="sm"
+            className="rounded-[10px] lg:hidden"
+            icon={<PlusIcon size={14} />}
+            onClick={startNew}
+          >
+            New conversation
+          </Button>
+        }
+      />
+      <div className="grid gap-[14px] lg:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[240px_minmax(0,1fr)_260px]">
+        {desktop && (
+          <div className="flex flex-col gap-[14px]">
+            <Button
+              variant="subtle"
+              size="sm"
+              className="w-full rounded-[10px]"
+              icon={<PlusIcon size={14} />}
+              onClick={startNew}
+            >
+              New conversation
+            </Button>
+            <SidePanel householdId={householdId} />
+          </div>
+        )}
+        <section className="app-card flex min-h-[min(620px,calc(100dvh-220px))] min-w-0 flex-col p-4 sm:p-5">
           <div className="flex-1">
             {turns.length ? (
               <Thread />
@@ -194,18 +166,29 @@ export default function SuryaaPage() {
               <EmptyState
                 icon={<SuryaaOrb size={40} />}
                 title="What would you like to know?"
-                body="Ask about your battery, bills, appliances or anything your inverter is telling you."
+                body="Ask about your solar, battery, appliances or anything your inverter is telling you."
                 className="py-16"
               />
             )}
           </div>
           <div className="mt-5 border-t border-line pt-4">
-            <Composer />
+            <Composer inputRef={composer} />
           </div>
         </section>
-        <div className="hidden 2xl:block">
+        {wide ? (
           <Context />
-        </div>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-[14px] lg:col-start-2">
+            {!desktop && (
+              <Collapsible summary="Conversations and preferences">
+                <SidePanel householdId={householdId} />
+              </Collapsible>
+            )}
+            <Collapsible summary="Live context and sources">
+              <Context className="sm:grid sm:grid-cols-2" />
+            </Collapsible>
+          </div>
+        )}
       </div>
     </>
   )

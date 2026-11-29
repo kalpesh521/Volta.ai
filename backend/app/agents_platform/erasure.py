@@ -53,6 +53,7 @@ from app.modules.knowledge.enums import Scope
 from app.modules.knowledge.models import BillExtraction, KnowledgeChunk, KnowledgeDocument, KnowledgeReview
 from app.modules.knowledge.storage import DocumentStorage
 from app.modules.onboarding.models import BatteryConfig, GridConfig, SolarSystem, TrackedAppliance
+from app.modules.support.models import SupportRequest
 
 logger = logging.getLogger("volta.erasure")
 
@@ -80,6 +81,7 @@ ERASED = frozenset(
         "battery_configs",
         "grid_configs",
         "tracked_appliances",
+        "support_requests",  # contact-form messages sent while signed in
         "auth_providers",  # with the user row
         "refresh_tokens",
         "password_reset_tokens",
@@ -112,6 +114,9 @@ NOT_COVERED = MappingProxyType(
         "erased by user id when `semantic_cache` is passed (the API does, see `cache_for_erasure`); if the store cannot be "
         "reached the erasure fails before any row is deleted; otherwise every entry expires by AI_SEMANTIC_CACHE_TTL_SECONDS"
     ),
+        "support requests sent while signed out": (
+            "linked to no account (user_id is NULL), so an erasure by user id cannot find them; support deletes them by email on request"
+        ),
         "shared knowledge documents the user uploaded as an administrator": "public documents, not personal data; the owner link is set to NULL by the database",
     }
 )
@@ -188,6 +193,7 @@ class UserDataEraser:
             for model in (BatteryConfig, GridConfig, TrackedAppliance):
                 report.rows[model.__tablename__] = await self._delete(model, model.system_id.in_(system_ids))
         report.rows["solar_systems"] = await self._delete(SolarSystem, SolarSystem.user_id == user_id)
+        report.rows["support_requests"] = await self._delete(SupportRequest, SupportRequest.user_id == user_id)
 
         logger.info("user data erased rows=%d checkpoint_threads=%d files=%d", report.total_rows, report.checkpoint_threads, report.files)
         return report

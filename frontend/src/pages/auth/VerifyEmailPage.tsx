@@ -5,10 +5,13 @@ import { authApi } from '@/api/endpoints/auth'
 import { useAppSelector } from '@/app/hooks'
 import { Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
+import { authContent } from '@/content/auth'
 import { selectAuthStatus } from '@/features/auth/authSlice'
 import { AuthLayout, AuthPanel } from '@/layouts/AuthLayout'
 
 export default function VerifyEmailPage() {
+  const copy = authContent
+  const t = copy.verify
   const [params] = useSearchParams()
   const token = params.get('token')
   const status = useAppSelector(selectAuthStatus)
@@ -21,17 +24,17 @@ export default function VerifyEmailPage() {
   }, [token, isIdle, mutate])
 
   const title = !token
-    ? 'Check your inbox.'
+    ? copy.common.checkInbox
     : confirm.isPending
-      ? 'Verifying your email…'
+      ? t.verifying
       : confirm.isSuccess
-        ? 'Email verified.'
-        : 'This link has expired.'
+        ? t.verified
+        : copy.common.linkExpired
   const next = status === 'authenticated' ? '/app' : '/login'
 
   return (
     <AuthLayout>
-      <AuthPanel eyebrow="Verify email" title={title}>
+      <AuthPanel eyebrow={t.eyebrow} title={title}>
         {confirm.isPending ? (
           <Spinner className="text-volta" />
         ) : confirm.isSuccess ? (
@@ -39,15 +42,11 @@ export default function VerifyEmailPage() {
             to={next}
             className="flex h-11 items-center justify-center rounded-[10px] bg-sunrise text-[14px] font-semibold text-obsidian"
           >
-            Continue
+            {t.continue}
           </Link>
         ) : (
           <div className="flex flex-col gap-4">
-            <p className="text-[13px] text-ink-2">
-              {token
-                ? 'Verification links work once and expire. Request a fresh one below.'
-                : 'We sent a verification link to your email. Open it on this device to confirm your address.'}
-            </p>
+            <p className="text-[13px] text-ink-2">{token ? t.expiredBody : t.sentBody}</p>
             {status === 'authenticated' ? (
               <Button
                 variant="subtle"
@@ -55,11 +54,11 @@ export default function VerifyEmailPage() {
                 disabled={resend.isPending || resend.isSuccess}
                 onClick={() => resend.mutate()}
               >
-                {resend.isSuccess ? 'Link sent' : 'Send a new link'}
+                {resend.isSuccess ? t.linkSent : copy.common.sendNewLink}
               </Button>
             ) : (
               <Link to="/login" className="text-[13px] text-accent-ink hover:underline">
-                Sign in to request a new link
+                {t.signInToResend}
               </Link>
             )}
           </div>

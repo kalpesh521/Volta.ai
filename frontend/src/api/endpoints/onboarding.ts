@@ -107,4 +107,9 @@ export const onboardingApi = {
   complete: (householdId?: string) =>
     request<OnboardingStatus>('/onboarding/complete', { method: 'POST', query: scope(householdId) }),
   homes: () => request<HomeList>('/onboarding/homes'),
+  /** Add another home. The backend creates it from the system step, so the body is that step's data. */
+  createHome: (body: SystemStepIn) => request<SolarSystem>('/onboarding/homes', { method: 'POST', body }),
+  /** Make a home the default for /energy/me/*; returns the refreshed home list. */
+  setPrimaryHome: (householdId: string) =>
+    request<HomeList>(`/onboarding/homes/${encodeURIComponent(householdId)}/primary`, { method: 'POST' }),
 }

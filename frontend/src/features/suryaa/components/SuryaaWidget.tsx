@@ -11,28 +11,24 @@ import { selectSuryaaDrawerOpen, suryaaDrawerToggled } from '@/features/ui/uiSli
 import { cn } from '@/lib/cn'
 import { formatNumber } from '@/lib/format'
 import { EASE_OUT_EXPO } from '@/lib/motion'
-import { askSuryaa, conversationStarted, selectSuryaaPending, selectTurns } from '../suryaaSlice'
+import { useSuggestedPrompts, useSystemKind } from '../hooks'
+import { askSuryaa, newConversation, selectSuryaaPending, selectTurns } from '../suryaaSlice'
 import { Composer } from './Composer'
 import { Thread } from './Thread'
-
-const QUICK_ASKS = [
-  'Will my battery last tonight?',
-  'How much did I save this week?',
-  'Best time to run the washing machine?',
-  'Is my system performing normally?',
-]
 
 function Welcome() {
   const dispatch = useAppDispatch()
   const user = useAppSelector(selectUser)
   const pending = useAppSelector(selectSuryaaPending)
   const { data: live } = useLiveEnergy()
+  const quickAsks = useSuggestedPrompts(4)
+  const kind = useSystemKind()
   const stats = live
     ? [
         { label: 'Solar', value: `${formatNumber(live.solar.power_kw, 2)} kW`, tone: 'text-solar' },
         { label: 'Battery', value: `${Math.round(live.battery.soc_percent)}%`, tone: 'text-volta' },
         { label: 'Home', value: `${formatNumber(live.load.power_kw, 2)} kW`, tone: 'text-ink' },
-      ]
+      ].filter((stat) => stat.label !== 'Battery' || kind !== 'on_grid')
     : []
 
   return (
@@ -46,7 +42,7 @@ function Welcome() {
         </p>
       </div>
       {stats.length > 0 && (
-        <ul className="grid grid-cols-3 gap-2">
+        <ul className="grid auto-cols-fr grid-flow-col gap-2">
           {stats.map((stat, i) => (
             <li
               key={stat.label}
@@ -62,7 +58,7 @@ function Welcome() {
       <div>
         <p className="mb-2 text-[10px] tracking-[0.12em] text-mute uppercase">Try asking</p>
         <ul className="flex flex-col gap-2">
-          {QUICK_ASKS.map((question, i) => (
+          {quickAsks.map((question, i) => (
             <li
               key={question}
               className="animate-[fadeIn_400ms_ease-out_both]"
@@ -115,6 +111,7 @@ export function SuryaaWidget() {
   const turns = useAppSelector(selectTurns)
   const reduced = useReducedMotion()
   const launcher = useRef<HTMLButtonElement>(null)
+  const composerInput = useRef<HTMLInputElement>(null)
   const answered = turns.filter((turn) => turn.role === 'assistant' && turn.status === 'done').length
   const [seen, setSeen] = useState(answered)
   const unread = !open && answered > seen
@@ -159,7 +156,10 @@ export function SuryaaWidget() {
                   type="button"
                   title="New conversation"
                   aria-label="New conversation"
-                  onClick={() => dispatch(conversationStarted())}
+                  onClick={() => {
+                    dispatch(newConversation())
+                    composerInput.current?.focus()
+                  }}
                   className="grid size-9 place-items-center rounded-full text-ink-2 hover:bg-surface-2 hover:text-ink"
                 >
                   <EditIcon size={16} />
@@ -196,7 +196,7 @@ export function SuryaaWidget() {
               {turns.length ? <Thread /> : <Welcome />}
             </div>
             <div className="border-t border-line px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-              <Composer showSuggestions={false} autoFocus />
+              <Composer showSuggestions={false} autoFocus inputRef={composerInput} />
             </div>
           </motion.section>
         )}

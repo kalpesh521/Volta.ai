@@ -233,6 +233,44 @@ def _report(ctx: Mapping[str, str]) -> Rendered:
     )
 
 
+# --- support (contact form) -------------------------------------------------------------------------------------------
+
+
+def _support_request(ctx: Mapping[str, str]) -> Rendered:
+    """To the support inbox. Everything the sender typed is escaped; the message keeps its line breaks in the text part."""
+    reference, topic = _one_line(ctx["reference"], 20), _one_line(ctx["topic"], 60)
+    name, email, subject = _one_line(ctx["name"], 100), _one_line(ctx["email"], 320), _one_line(ctx["subject"], 150)
+    message = str(ctx["message"])[:5000]
+    heading = f"{reference}: {subject}"
+    paragraphs = [f"From: {name} <{email}>", f"Topic: {topic}", f"Signed in: {_one_line(ctx['account'], 60)}", message]
+    foot = "Reply to the sender's address above. Do not reply to this email."
+    return Rendered(
+        subject=f"[Support {reference}] {topic}: {subject}",
+        text=_text(heading, paragraphs, None, foot),
+        html=_page(preheader=f"New support request from {name}", heading=heading, paragraphs=paragraphs, footnote=foot),
+    )
+
+
+def _support_ack(ctx: Mapping[str, str]) -> Rendered:
+    """
+    To the sender. It deliberately repeats nothing they typed (name, subject, message): anyone can enter any address in a
+    public form, and echoing free text would let a stranger use this email to send their words to someone else.
+    """
+    reference, topic = _one_line(ctx["reference"], 20), _one_line(ctx["topic"], 60)
+    reply = _one_line(ctx["reply_time"], 80)
+    heading = "We got your message"
+    paragraphs = [
+        f"Thanks for contacting {_brand()} support. Your request about \u201c{topic}\u201d is logged as {reference}.",
+        f"We usually reply {reply}. Mention {reference} if you write to us again about it.",
+    ]
+    foot = "If you did not contact us, ignore this email. Nothing else will be sent."
+    return Rendered(
+        subject=f"We got your message ({reference})",
+        text=_text(heading, paragraphs, None, foot),
+        html=_page(preheader=f"Request {reference} received", heading=heading, paragraphs=paragraphs, footnote=foot),
+    )
+
+
 TEMPLATES: dict[str, TemplateSpec] = {
     "password_reset": TemplateSpec(("name", "reset_url", "expires_minutes"), _password_reset),
     "password_changed": TemplateSpec(("name",), _password_changed),
@@ -241,6 +279,8 @@ TEMPLATES: dict[str, TemplateSpec] = {
     "email_verification": TemplateSpec(("name", "verify_url", "expires_hours"), _email_verification),
     "critical_alert": TemplateSpec(("title", "body", "app_url"), _critical_alert),
     "notification": TemplateSpec(("title", "body", "app_url"), _notification, optional_for_user=True),
+    "support_request": TemplateSpec(("reference", "name", "email", "topic", "subject", "message", "account"), _support_request),
+    "support_ack": TemplateSpec(("reference", "topic", "reply_time"), _support_ack),
     "report": TemplateSpec(("label", "kind", "body_html", "body_text", "unsubscribe_url", "app_url"), _report, optional_for_user=True),
 }
 

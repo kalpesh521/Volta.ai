@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useRef, useState } from 'react'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
-import { Link, Navigate, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import type { OnboardingSummary } from '@/api/endpoints/onboarding'
 import { errorMessage } from '@/api/errors'
 import { BrandMark } from '@/components/app/Brand'
@@ -9,7 +9,13 @@ import { Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
 import { useSession } from '@/features/auth/sessionContext'
 import { Splash } from '@/features/auth/guards'
+import { ADD_HOME_PATH, fallbackCompleteHome, homeLabel } from '@/features/household/activeHome'
+import { HomeSwitcher } from '@/features/household/HomeSwitcher'
+import { useHousehold } from '@/features/household/useHousehold'
+import { useSelectHome } from '@/features/household/useSelectHome'
 import {
+  useHomeMutations,
+  useHomes,
   useOnboardingMutations,
   useOnboardingStatus,
   useOnboardingSummary,
@@ -75,14 +81,47 @@ function fromSummary(summary: OnboardingSummary): WizardValues {
   }
 }
 
+/** Steps that run before a new home exists on the server (it is created on the inverter step). */
+const PRE_CREATE_STEPS: readonly WizardStep[] = ['panels', 'inverter']
+
+/**
+ * `?new=1` adds another home: the form starts blank and the inverter step creates the home
+ * (POST /onboarding/homes), selects it, and continues the wizard scoped to it. Otherwise the
+ * wizard edits/continues the active home — every call carries its household_id.
+ * The wizard remounts per home so a switch never shows another home's values.
+ */
 export default function OnboardingPage() {
+  const householdId = useHousehold()
+  const [params] = useSearchParams()
+  const adding = params.get('new') === '1'
+  // A brand-new account's first home gets its id mid-wizard (null → id); keep that instance mounted.
+  const [seenId, setSeenId] = useState(householdId)
+  const [firstHomeId, setFirstHomeId] = useState<string | null>(null)
+  if (seenId !== householdId) {
+    setSeenId(householdId)
+    if (seenId === null && !adding) setFirstHomeId(householdId)
+  }
+  const key = adding
+    ? 'new-home'
+    : householdId === null || householdId === firstHomeId
+      ? 'first-home'
+      : householdId
+  return <OnboardingWizard key={key} adding={adding} />
+}
+
+function OnboardingWizard({ adding }: { adding: boolean }) {
   const { step: param } = useParams()
   const navigate = useNavigate()
   const { signOut } = useSession()
-  const status = useOnboardingStatus()
-  const hasSystem = !!status.data?.steps_completed.includes('system')
+  const householdId = useHousehold()
+  const selectHome = useSelectHome()
+  const { data: homeList } = useHomes()
+  const homes = homeList?.homes ?? []
+  const status = useOnboardingStatus(!adding)
+  const hasSystem = !adding && !!status.data?.steps_completed.includes('system')
   const summary = useOnboardingSummary(hasSystem)
   const mutations = useOnboardingMutations()
+  const { createHome } = useHomeMutations()
   const [submitError, setSubmitError] = useState<string | null>(null)
   const hydrated = useRef(false)
 
@@ -99,9 +138,12 @@ export default function OnboardingPage() {
     form.reset(fromSummary(summary.data))
   }, [summary.data, form])
 
-  if (status.isPending || (hasSystem && summary.isPending)) return <Splash label="Loading your setup" />
-  const editing = !!status.data?.is_complete
+  if (!adding && (status.isPending || (hasSystem && summary.isPending)))
+    return <Splash label="Loading your setup" />
+  const editing = !adding && !!status.data?.is_complete
   if (editing && !param) return <Navigate to="/app" replace />
+  if (adding && !(isStep(param) && PRE_CREATE_STEPS.includes(param)))
+    return <Navigate to={ADD_HOME_PATH} replace />
   if (!isStep(param)) return <Navigate to={`/onboarding/${resumeStep(status.data)}`} replace />
 
   const step = param
@@ -110,12 +152,17 @@ export default function OnboardingPage() {
 
   const steps = activeSteps(systemType)
   const position = steps.indexOf(step) + 1
-  const go = (target: WizardStep) => navigate(`/onboarding/${target}`)
-  const busy = Object.values(mutations).some((mutation) => mutation.isPending)
+  const go = (target: WizardStep) =>
+    navigate(`/onboarding/${target}${adding && PRE_CREATE_STEPS.includes(target) ? '?new=1' : ''}`)
+  const busy = createHome.isPending || Object.values(mutations).some((mutation) => mutation.isPending)
+  // Copy for a second+ home being set up (not when re-editing an existing home).
+  const isNextHome = adding || (!editing && homes.some((home) => home.household_id !== householdId))
+  const backTo =
+    adding || !status.data?.is_complete ? fallbackCompleteHome(homeList, adding ? null : householdId) : null
 
   const save = async (values: WizardValues) => {
     if (step === 'inverter') {
-      await mutations.saveSystem.mutateAsync({
+      const system = {
         panel_type: values.panel_type,
         panel_qty: values.panel_qty,
         system_type: values.system_type,
@@ -124,7 +171,15 @@ export default function OnboardingPage() {
         inverter_brand: values.inverter_brand,
         inverter_capacity_kw: values.inverter_capacity_kw,
         primary_goal: values.primary_goal,
-      })
+      }
+      if (adding) {
+        // Resolves after the home list has refetched, so the new home is valid when selected.
+        const created = await createHome.mutateAsync(system)
+        selectHome(created.household_id)
+        navigate(`/onboarding/${adjacentStep(step, values.system_type, 1)}`, { replace: true })
+        return
+      }
+      await mutations.saveSystem.mutateAsync(system)
     }
     if (step === 'battery') {
       await mutations.saveBattery.mutateAsync({
@@ -176,23 +231,44 @@ export default function OnboardingPage() {
           <Link to="/" aria-label="Volta home">
             <BrandMark />
           </Link>
-          <button
-            type="button"
-            onClick={() => void signOut()}
-            className="min-h-11 px-2 text-[12px] text-ink-2 hover:text-ink"
-          >
-            Save & exit
-          </button>
+          <div className="flex items-center gap-2 sm:gap-3">
+            {backTo && (
+              <button
+                type="button"
+                onClick={() => {
+                  selectHome(backTo.household_id)
+                  navigate('/app')
+                }}
+                className={cn(
+                  'min-h-11 items-center truncate px-2 text-[12px] text-ink-2 hover:text-ink',
+                  // On phones the switcher (when shown) already offers the way back.
+                  homes.length > 1 && !adding ? 'hidden sm:inline-flex' : 'inline-flex',
+                )}
+              >
+                ← Back to {homeLabel(backTo, homes)}
+              </button>
+            )}
+            {homes.length > 1 && !adding && <HomeSwitcher />}
+            {!backTo && (
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="min-h-11 px-2 text-[12px] text-ink-2 hover:text-ink"
+              >
+                Save & exit
+              </button>
+            )}
+          </div>
         </header>
         <main className="mx-auto grid max-w-[1210px] gap-10 px-4 py-8 sm:px-8 lg:grid-cols-[minmax(0,756px)_1fr] lg:gap-[34px] lg:py-12">
           <div className="min-w-0">
             <p className="text-[10px] font-medium tracking-[0.18em] text-eyebrow uppercase">
-              Set up your sun in 3 minutes
+              {isNextHome ? 'Add another home' : 'Set up your sun in 3 minutes'}
             </p>
             <h1 className="mt-2 font-display text-[30px] leading-[1.08] font-semibold tracking-[-0.035em] text-ink sm:text-[38px]">
-              Let’s get to know
+              {isNextHome ? 'Let’s set up' : 'Let’s get to know'}
               <br />
-              your solar home.
+              {isNextHome ? 'your next home.' : 'your solar home.'}
             </h1>
             <p className="mt-2 text-[13px] text-ink-2">
               A few details help Volta monitor your system and deliver accurate insights.

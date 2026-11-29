@@ -1,22 +1,23 @@
 import { useId, useState } from 'react'
 import { PlusIcon } from '@/components/ui/icons'
-import { FAQS } from '@/content/landing'
+import { faqContent } from '@/content/landing'
 import { cn } from '@/lib/cn'
 import { Section, SectionHeading } from './SectionHeading'
 
 export function Faq() {
   const [open, setOpen] = useState<number | null>(0)
   const baseId = useId()
+  const t = faqContent
 
   return (
     <Section id="faq" className="grid gap-12 lg:grid-cols-[1fr_1.4fr] lg:gap-20">
-      <SectionHeading eyebrow="FAQ" title="Questions, answered plainly." />
+      <SectionHeading eyebrow={t.eyebrow} title={t.title} />
       <ul className="divide-y divide-line border-y border-line">
-        {FAQS.map((item, i) => {
+        {t.items.map((item, i) => {
           const expanded = open === i
           const panelId = `${baseId}-panel-${i}`
           return (
-            <li key={item.q}>
+            <li key={i}>
               <h3>
                 <button
                   type="button"

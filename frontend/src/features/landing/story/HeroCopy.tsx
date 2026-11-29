@@ -2,7 +2,7 @@ import { motion, type MotionValue } from 'motion/react'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { ArrowRightIcon, ChevronDownIcon, PlayIcon } from '@/components/ui/icons'
 import { Pill } from '@/components/ui/Pill'
-import { STOPS } from '@/content/landing'
+import { storyContent } from '@/content/landing'
 import { DURATION, EASE_OUT_EXPO } from '@/lib/motion'
 import { useHeroExit } from './useStopReveal'
 
@@ -15,7 +15,8 @@ const intro = (delay: number) => ({
 type HeroCopyProps = { progress: MotionValue<number>; onNext: () => void }
 
 export function HeroCopy({ progress, onNext }: HeroCopyProps) {
-  const hero = STOPS[0]!
+  const t = storyContent
+  const hero = t.stops[0]!
   const { opacity, scale } = useHeroExit(progress)
 
   return (
@@ -26,7 +27,7 @@ export function HeroCopy({ progress, onNext }: HeroCopyProps) {
       >
         <div className="pointer-events-auto max-w-[600px] lg:w-[46%]">
           <motion.div {...intro(0.1)} className="mb-5 lg:mb-7">
-            <Pill tone="solar">AI energy co-pilot for solar homes</Pill>
+            <Pill tone="solar">{t.heroPill}</Pill>
           </motion.div>
           <motion.h1
             {...intro(0.2)}
@@ -42,20 +43,20 @@ export function HeroCopy({ progress, onNext }: HeroCopyProps) {
           </motion.p>
           <motion.div {...intro(0.5)} className="mt-6 flex flex-wrap gap-3 lg:mt-9">
             <ButtonLink href="/register" size="lg" icon={<ArrowRightIcon size={16} />}>
-              Get started
+              {t.getStarted}
             </ButtonLink>
             <Button variant="secondary" size="lg" icon={<PlayIcon size={14} />} onClick={onNext}>
-              Watch how it works
+              {t.watchHowItWorks}
             </Button>
           </motion.div>
           <motion.button
             type="button"
             {...intro(0.8)}
             onClick={onNext}
-            className="mt-8 flex items-center gap-2 text-[12px] text-mute hover:text-ink lg:mt-12"
+            className="mt-8 flex items-center gap-2 text-left text-[12px] text-mute hover:text-ink lg:mt-12"
           >
-            <ChevronDownIcon size={14} className="animate-bounce" />
-            Scroll to follow one ray of sunlight
+            <ChevronDownIcon size={14} className="shrink-0 animate-bounce" />
+            {t.scrollCue}
           </motion.button>
         </div>
       </motion.div>

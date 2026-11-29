@@ -1,11 +1,11 @@
 import { SceneAnchor } from './SceneAnchor'
-import { SURYAA_PROMPTS } from './sceneData'
+import { SURYAA_PROMPT_POSITIONS } from './sceneData'
 
 export function SuryaaPrompts() {
   return (
     <>
-      {SURYAA_PROMPTS.map((prompt, i) => (
-        <SceneAnchor key={prompt.text} id={`prompt-${i}`} position={[...prompt.position]} />
+      {SURYAA_PROMPT_POSITIONS.map((position, i) => (
+        <SceneAnchor key={i} id={`prompt-${i}`} position={[...position]} />
       ))}
     </>
   )

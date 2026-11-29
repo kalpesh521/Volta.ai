@@ -2,49 +2,50 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { Link } from 'react-router'
-import { z } from 'zod'
 import { authApi } from '@/api/endpoints/auth'
 import { errorMessage } from '@/api/errors'
 import { Field, Input } from '@/components/app/Field'
 import { Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
 import { CheckIcon } from '@/components/ui/icons'
+import { authContent } from '@/content/auth'
 import { AuthLayout, AuthPanel } from '@/layouts/AuthLayout'
-import { emailSchema } from './schemas'
-
-const schema = z.object({ email: emailSchema })
+import { forgotSchema, type ForgotValues } from './schemas'
 
 export default function ForgotPasswordPage() {
+  const copy = authContent
+  const t = copy.forgot
   const reset = useMutation({ mutationFn: (email: string) => authApi.requestPasswordReset(email) })
   const {
     register,
     handleSubmit,
     getValues,
     formState: { errors },
-  } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema), defaultValues: { email: '' } })
+  } = useForm<ForgotValues>({ resolver: zodResolver(forgotSchema), defaultValues: { email: '' } })
 
   return (
     <AuthLayout>
       <AuthPanel
-        eyebrow="Reset password"
-        title={reset.isSuccess ? 'Check your inbox.' : 'Forgot your password?'}
-        subtitle={
-          reset.isSuccess ? undefined : 'Enter your email and we’ll send you a secure link to set a new one.'
-        }
+        eyebrow={t.eyebrow}
+        title={reset.isSuccess ? copy.common.checkInbox : t.title}
+        subtitle={reset.isSuccess ? undefined : t.subtitle}
       >
         {reset.isSuccess ? (
           <div className="flex flex-col gap-5">
             <p className="flex items-start gap-3 rounded-[12px] border border-success/30 bg-success/10 p-4 text-[13px] text-ink-2">
               <CheckIcon size={18} className="mt-0.5 shrink-0 text-success" />
-              If an account exists for <strong className="text-ink">{getValues('email')}</strong>, a reset
-              link is on its way. It expires in 30 minutes.
+              <span>
+                {t.sentBefore}
+                <strong className="text-ink">{getValues('email')}</strong>
+                {t.sentAfter}
+              </span>
             </p>
             <Button
               variant="subtle"
               className="h-11 w-full rounded-[10px]"
               onClick={() => reset.mutate(getValues('email'))}
             >
-              Resend link
+              {t.resend}
             </Button>
           </div>
         ) : (
@@ -58,7 +59,7 @@ export default function ForgotPasswordPage() {
                 {errorMessage(reset.error)}
               </p>
             )}
-            <Field label="Email address" error={errors.email?.message}>
+            <Field label={copy.common.emailLabel} error={errors.email?.message}>
               {(id, d) => (
                 <Input
                   id={id}
@@ -76,13 +77,13 @@ export default function ForgotPasswordPage() {
               disabled={reset.isPending}
               icon={reset.isPending ? <Spinner /> : undefined}
             >
-              Send reset link
+              {t.submit}
             </Button>
           </form>
         )}
         <p className="mt-7 text-center text-[12px] text-ink-2">
           <Link to="/login" className="text-accent-ink hover:underline">
-            Back to sign in
+            {copy.common.backToSignIn}
           </Link>
         </p>
       </AuthPanel>

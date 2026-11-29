@@ -22,10 +22,12 @@ Status of every React screen as of 28 Nov 2026: which backend APIs it calls, whi
 |---|---|---|---|
 | Log in | `/login` | `POST /auth/login`, `GET /auth/me`, Google button → `GET /auth/google/login` | — |
 | Register | `/register` | `POST /auth/signup`, then login | — |
+| Contact / help & support | `/contact?topic=` | `POST /support/contact` (public; sends the access token when signed in so the request is linked to the account). Stored in `support_requests`; emails `SUPPORT_INBOX_EMAIL` and an acknowledgement to the sender | — |
 | Verify email | `/verify-email?token=` | `POST /auth/email-verification/confirm`, `POST /auth/email-verification/request` | — |
 | Forgot / reset password | `/forgot-password`, `/reset-password?token=` | `POST /auth/password-reset/request`, `POST /auth/password-reset/confirm` | — |
 | Google callback | `/auth/callback` | Cookie set by the backend redirect, then `POST /auth/refresh`; `POST /auth/google/link-confirm` | — |
 | Onboarding 1–6 | `/onboarding/:step` | `GET /onboarding/status`, `GET /onboarding/summary`, `PUT /onboarding/system` (after step 2), `PUT /onboarding/battery`, `PUT /onboarding/grid`, `PUT /onboarding/appliances`, `POST /onboarding/complete` | — |
+| Home switcher (top bar) + Settings › Your homes | app shell, `/app/settings` | `GET /onboarding/homes`, `POST /onboarding/homes` (on the inverter step of `/onboarding/panels?new=1`), `POST /onboarding/homes/{id}/primary`; the active home is sent as `household_id` on every onboarding, energy and live (`/ws/energy`) call and remembered per user in localStorage | — |
 | Overview | `/app` | `WS /ws/energy`, `GET /energy/me/live`, `GET /energy/me/daily` (today and 7 days), `GET /v2/assistant/recommendations`, `POST /v2/assistant/recommendations/{id}/acted`, `GET /assistant/notifications`, `GET /onboarding/summary` | — |
 | Live Flow | `/app/flow` | live, `GET /energy/me/hourly`, `GET /energy/me/profile` | — |
 | Ask Suryaa | `/app/suryaa` | `POST /v2/assistant/me/ask/stream`, `GET /v2/assistant/conversations` (+ `/{id}/messages`), `GET /v2/assistant/memory`, `POST /assistant/actions/{id}/confirm` / `reject` | Feedback 👍/👎 is not sent anywhere (no endpoint) |

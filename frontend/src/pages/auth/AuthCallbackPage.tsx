@@ -2,53 +2,53 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router'
-import { z } from 'zod'
 import { authApi } from '@/api/endpoints/auth'
 import { errorMessage } from '@/api/errors'
 import { useAppDispatch } from '@/app/hooks'
 import { Field, Input } from '@/components/app/Field'
 import { Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
+import { authContent, type AuthCopy } from '@/content/auth'
 import { completeExternalLogin } from '@/features/auth/authSlice'
 import { AuthLayout, AuthPanel } from '@/layouts/AuthLayout'
+import { linkPasswordSchema, type LinkPasswordValues } from './schemas'
 
-const ERRORS: Record<string, string> = {
-  invalid_state: 'The sign-in request expired. Please try again.',
-  invalid_token: 'Google could not verify this sign-in. Please try again.',
+type Failure = keyof AuthCopy['callback']['errors']
+
+/** Error codes the backend puts in the callback fragment. Anything else is a generic failure. */
+const FAILURES: Record<string, Failure> = {
+  invalid_state: 'invalidState',
+  invalid_token: 'invalidToken',
 }
 
 const fragment = () => new URLSearchParams(window.location.hash.slice(1))
 
 export default function AuthCallbackPage() {
+  const copy = authContent
+  const t = copy.callback
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const [state] = useState(() => {
     const params = fragment()
     return { linkToken: params.get('link_token'), error: params.get('error') }
   })
-  const [failure, setFailure] = useState<string | null>(
-    state.error ? (ERRORS[state.error] ?? 'Google sign-in failed.') : null,
+  const [failure, setFailure] = useState<Failure | null>(
+    state.error ? (FAILURES[state.error] ?? 'generic') : null,
   )
-  const form = useForm<{ password: string }>({
-    resolver: zodResolver(z.object({ password: z.string().min(1, 'Enter your Volta password') })),
-  })
+  const form = useForm<LinkPasswordValues>({ resolver: zodResolver(linkPasswordSchema) })
 
   useEffect(() => {
     if (state.linkToken || state.error) return
     void dispatch(completeExternalLogin(null)).then((result) => {
       if (completeExternalLogin.fulfilled.match(result)) navigate('/app', { replace: true })
-      else setFailure('We could not finish signing you in.')
+      else setFailure('unfinished')
     })
   }, [dispatch, navigate, state])
 
   if (state.linkToken && !failure) {
     return (
       <AuthLayout>
-        <AuthPanel
-          eyebrow="Link your Google account"
-          title="Confirm it’s you."
-          subtitle="An account with this email already exists. Enter its password to link Google sign-in."
-        >
+        <AuthPanel eyebrow={t.linkEyebrow} title={t.linkTitle} subtitle={t.linkSubtitle}>
           <form
             noValidate
             className="flex flex-col gap-5"
@@ -62,7 +62,7 @@ export default function AuthCallbackPage() {
               }
             })}
           >
-            <Field label="Volta password" error={form.formState.errors.password?.message}>
+            <Field label={t.voltaPasswordLabel} error={form.formState.errors.password?.message}>
               {(id, d) => (
                 <Input
                   id={id}
@@ -78,7 +78,7 @@ export default function AuthCallbackPage() {
               className="h-11 w-full rounded-[10px]"
               disabled={form.formState.isSubmitting}
             >
-              Link and continue
+              {t.linkSubmit}
             </Button>
           </form>
         </AuthPanel>
@@ -89,16 +89,16 @@ export default function AuthCallbackPage() {
   return (
     <AuthLayout>
       <AuthPanel
-        eyebrow="Google sign-in"
-        title={failure ? 'Sign-in didn’t finish.' : 'Signing you in…'}
-        subtitle={failure ?? undefined}
+        eyebrow={t.eyebrow}
+        title={failure ? t.failedTitle : t.pendingTitle}
+        subtitle={failure ? t.errors[failure] : undefined}
       >
         {failure ? (
           <Link
             to="/login"
             className="flex h-11 items-center justify-center rounded-[10px] bg-sunrise text-[14px] font-semibold text-obsidian"
           >
-            Back to sign in
+            {copy.common.backToSignIn}
           </Link>
         ) : (
           <Spinner className="text-volta" />

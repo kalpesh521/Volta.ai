@@ -1,10 +1,10 @@
-const FIELDS = [
-  { label: 'Units imported', value: '64 kWh', delay: '0.5s' },
-  { label: 'Units exported', value: '182 kWh', delay: '1.1s' },
-  { label: 'Billing period', value: 'Oct 12 – Nov 11', delay: '1.7s' },
-]
+import { sceneContent } from '@/content/landing'
+
+/** Highlight delay per field, in the order of `sceneContent.billScan.fields`. */
+const FIELD_DELAYS = ['0.5s', '1.1s', '1.7s'] as const
 
 export function BillScanCard() {
+  const t = sceneContent.billScan
   return (
     <div className="w-[236px] rounded-[16px] border border-line bg-surface/90 p-3 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.75),0_0_0_1px_rgba(255,199,44,0.08)] backdrop-blur-md">
       <div className="flex items-center gap-2.5">
@@ -13,11 +13,11 @@ export function BillScanCard() {
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-mono text-[11px] text-ink">electricity-bill-nov.pdf</p>
-          <p className="text-[10px] text-mute">MSEDCL · 2 pages · 184 KB</p>
+          <p className="text-[10px] text-mute">{t.meta}</p>
         </div>
         <span className="flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[9px] font-medium text-success">
           <span className="size-1 animate-pulse rounded-full bg-success" />
-          Reading
+          {t.reading}
         </span>
       </div>
 
@@ -27,14 +27,14 @@ export function BillScanCard() {
           <span className="h-1.5 w-8 rounded-full bg-ink/15" />
         </div>
         <ul className="flex flex-col gap-1">
-          {FIELDS.map((field) => (
+          {t.fields.map((field, i) => (
             <li
-              key={field.label}
-              className="flex items-center justify-between rounded-[6px] border px-1.5 py-1"
-              style={{ animation: `field-hit 2.6s ${field.delay} ease-in-out infinite` }}
+              key={i}
+              className="flex items-center justify-between gap-2 rounded-[6px] border px-1.5 py-1"
+              style={{ animation: `field-hit 2.6s ${FIELD_DELAYS[i] ?? '0s'} ease-in-out infinite` }}
             >
-              <span className="text-[9px] text-ink-2">{field.label}</span>
-              <span className="font-mono text-[9px] text-ink">{field.value}</span>
+              <span className="min-w-0 text-[9px] text-ink-2">{field.label}</span>
+              <span className="shrink-0 font-mono text-[9px] text-ink">{field.amount}</span>
             </li>
           ))}
         </ul>
@@ -55,9 +55,9 @@ export function BillScanCard() {
       </div>
 
       <div className="mt-3">
-        <div className="mb-1.5 flex justify-between text-[10px]">
-          <span className="text-mute">Extracting fields</span>
-          <span className="font-mono text-accent-ink">3 found</span>
+        <div className="mb-1.5 flex justify-between gap-2 text-[10px]">
+          <span className="text-mute">{t.extracting}</span>
+          <span className="font-mono text-accent-ink">{t.found}</span>
         </div>
         <div className="h-1 overflow-hidden rounded-full bg-surface-2">
           <div

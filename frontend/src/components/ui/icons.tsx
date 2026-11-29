@@ -73,6 +73,18 @@ export const EyeIcon = (p: IconProps) => (
     <circle cx="12" cy="12" r="3" />
   </Icon>
 )
+export const EyeOffIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-2.6 3.5M6.6 6.6A17.4 17.4 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6" />
+    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18" />
+  </Icon>
+)
+export const UsersIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="9" cy="8" r="3.5" />
+    <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.2A6.5 6.5 0 0 1 21.5 20" />
+  </Icon>
+)
 export const BulbIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.2 1 2V16h5v-.1c0-.8.4-1.6 1-2A6 6 0 0 0 12 3Z" />
@@ -195,6 +207,45 @@ export const GridIcon = (p: IconProps) => (
 export const CloudIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9H7Z" />
+  </Icon>
+)
+/** Partly cloudy by day: small sun behind the cloud. */
+export const CloudSunIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="17" cy="7" r="2.8" />
+    <path d="M17 2v1.3M21.9 7h-1.3M20.5 3.5l-.9.9M13.5 3.5l.9.9M12.1 7h1.3" />
+    <path d="M7 20a3.5 3.5 0 0 1-.5-7 5 5 0 0 1 9.6-1.2A4 4 0 0 1 15.5 20H7Z" />
+  </Icon>
+)
+/** Partly cloudy at night: crescent moon behind the cloud. */
+export const CloudMoonIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M20.6 8.1A3.6 3.6 0 0 1 15.9 3.4a3.6 3.6 0 1 0 4.7 4.7Z" />
+    <path d="M7 20a3.5 3.5 0 0 1-.5-7 5 5 0 0 1 9.6-1.2A4 4 0 0 1 15.5 20H7Z" />
+  </Icon>
+)
+export const CloudRainIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 14a4 4 0 0 1-.6-8A6 6 0 0 1 18 5a4.5 4.5 0 0 1-.5 9H7Z" />
+    <path d="M8.5 17l-1 3M12.5 17l-1 3M16.5 17l-1 3" />
+  </Icon>
+)
+export const CloudLightningIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 14a4 4 0 0 1-.6-8A6 6 0 0 1 18 5a4.5 4.5 0 0 1-.5 9H7Z" />
+    <path d="M12.5 15.5l-2 3h3l-2 3" />
+  </Icon>
+)
+export const FogIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 13a4 4 0 0 1-.6-8A6 6 0 0 1 18 4a4.5 4.5 0 0 1-.5 9H7Z" />
+    <path d="M4 16.5h16M6.5 20h11" />
+  </Icon>
+)
+export const ThermometerIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0Z" />
+    <path d="M12 9.5V17" />
   </Icon>
 )
 export const CarIcon = (p: IconProps) => (

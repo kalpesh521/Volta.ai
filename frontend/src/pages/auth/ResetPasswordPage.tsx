@@ -2,16 +2,18 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router'
-import { z } from 'zod'
 import { authApi } from '@/api/endpoints/auth'
 import { ApiError } from '@/api/errors'
 import { Field, Input } from '@/components/app/Field'
 import { Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
+import { authContent } from '@/content/auth'
 import { AuthLayout, AuthPanel } from '@/layouts/AuthLayout'
-import { resetSchema } from './schemas'
+import { resetSchema, type ResetValues } from './schemas'
 
 export default function ResetPasswordPage() {
+  const copy = authContent
+  const t = copy.reset
   const [params] = useSearchParams()
   const token = params.get('token') ?? ''
   const reset = useMutation({
@@ -21,7 +23,7 @@ export default function ResetPasswordPage() {
     register,
     handleSubmit,
     formState: { errors },
-  } = useForm<z.infer<typeof resetSchema>>({
+  } = useForm<ResetValues>({
     resolver: zodResolver(resetSchema),
     defaultValues: { password: '', confirm: '' },
   })
@@ -31,35 +33,23 @@ export default function ResetPasswordPage() {
   return (
     <AuthLayout>
       <AuthPanel
-        eyebrow="Reset password"
-        title={
-          reset.isSuccess
-            ? 'Password updated.'
-            : expired
-              ? 'This link has expired.'
-              : 'Choose a new password.'
-        }
-        subtitle={
-          reset.isSuccess
-            ? 'You can sign in with your new password now.'
-            : expired
-              ? 'Reset links work once and expire after 30 minutes.'
-              : undefined
-        }
+        eyebrow={t.eyebrow}
+        title={reset.isSuccess ? t.doneTitle : expired ? copy.common.linkExpired : t.title}
+        subtitle={reset.isSuccess ? t.doneBody : expired ? t.expiredBody : undefined}
       >
         {reset.isSuccess ? (
           <Link
             to="/login"
             className="flex h-11 items-center justify-center rounded-[10px] bg-sunrise text-[14px] font-semibold text-obsidian"
           >
-            Sign in
+            {t.signIn}
           </Link>
         ) : expired ? (
           <Link
             to="/forgot-password"
             className="flex h-11 items-center justify-center rounded-[10px] bg-sunrise text-[14px] font-semibold text-obsidian"
           >
-            Send a new link
+            {copy.common.sendNewLink}
           </Link>
         ) : (
           <form
@@ -72,7 +62,11 @@ export default function ResetPasswordPage() {
                 {reset.error.message}
               </p>
             )}
-            <Field label="New password" error={errors.password?.message} hint="At least 8 characters.">
+            <Field
+              label={t.newPasswordLabel}
+              error={errors.password?.message}
+              hint={copy.common.passwordHint}
+            >
               {(id, d) => (
                 <Input
                   id={id}
@@ -84,7 +78,7 @@ export default function ResetPasswordPage() {
                 />
               )}
             </Field>
-            <Field label="Confirm password" error={errors.confirm?.message}>
+            <Field label={t.confirmLabel} error={errors.confirm?.message}>
               {(id, d) => (
                 <Input
                   id={id}
@@ -102,7 +96,7 @@ export default function ResetPasswordPage() {
               disabled={reset.isPending}
               icon={reset.isPending ? <Spinner /> : undefined}
             >
-              Update password
+              {t.submit}
             </Button>
           </form>
         )}

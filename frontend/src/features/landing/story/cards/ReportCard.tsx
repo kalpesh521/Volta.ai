@@ -1,14 +1,7 @@
 import { useState } from 'react'
 import { Toggle } from '@/components/ui/Toggle'
+import { storyCardsContent, type ConsentKey } from '@/content/landing'
 import { CardShell, Footnote } from './CardShell'
-
-type ConsentKey = 'installer' | 'memory' | 'share'
-
-const CONSENTS: readonly { key: ConsentKey; label: string; note: string }[] = [
-  { key: 'installer', label: 'Installer access', note: 'System health only' },
-  { key: 'memory', label: 'AI remembers my preferences', note: 'You can switch it off' },
-  { key: 'share', label: 'Share summary card', note: 'Off by default' },
-]
 
 export function ReportCard() {
   const [consent, setConsent] = useState<Record<ConsentKey, boolean>>({
@@ -16,15 +9,16 @@ export function ReportCard() {
     memory: true,
     share: false,
   })
+  const t = storyCardsContent.report
   return (
     <CardShell
-      title="Who sees what"
-      aside={<span className="font-mono text-[11px] text-accent-ink">Best day: Tuesday, 24.6 kWh</span>}
+      title={t.title}
+      aside={<span className="font-mono text-[11px] text-accent-ink">{t.bestDay}</span>}
     >
       <ul className="space-y-3">
-        {CONSENTS.map(({ key, label, note }) => (
+        {t.consents.map(({ key, label, note }) => (
           <li key={key} className="flex items-center justify-between gap-4">
-            <div>
+            <div className="min-w-0">
               <p className="text-[13px] text-ink">{label}</p>
               <p className="text-[11px] text-mute">{note}</p>
             </div>
@@ -36,7 +30,7 @@ export function ReportCard() {
           </li>
         ))}
       </ul>
-      <Footnote>Download or delete all your data any time.</Footnote>
+      <Footnote>{t.footnote}</Footnote>
     </CardShell>
   )
 }

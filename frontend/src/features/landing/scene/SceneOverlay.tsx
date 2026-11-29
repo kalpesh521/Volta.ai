@@ -1,18 +1,19 @@
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode, type RefObject } from 'react'
 import { CheckIcon } from '@/components/ui/icons'
+import { sceneContent, storyCardsContent, type ApplianceKey, type Channel } from '@/content/landing'
 import { cn } from '@/lib/cn'
-import type { RefObject } from 'react'
 import { BillScanCard } from './BillScanCard'
 import type { LabelRegistry } from './labels'
 import type { SceneParams } from './sceneTimeline'
-import { HERO_CHIPS, linkedToSideHouse, SURYAA_PROMPTS } from './sceneData'
+import { HERO_CHIPS, linkedToSideHouse } from './sceneData'
 
-const APPLIANCE_CHIPS = [
-  { key: 'geyser', name: 'Geyser', when: '12:30', critical: false },
-  { key: 'washer', name: 'Washer', when: '10:00', critical: false },
-  { key: 'ev', name: 'EV charger', when: '11:00', critical: false },
-  { key: 'fridge', name: 'Fridge', when: 'locked', critical: true },
-] as const
+/** `when` is a clock time; critical appliances show the localized "locked" label instead. */
+const APPLIANCE_CHIPS: readonly { key: ApplianceKey; when: string | null; critical: boolean }[] = [
+  { key: 'geyser', when: '12:30', critical: false },
+  { key: 'washer', when: '10:00', critical: false },
+  { key: 'ev', when: '11:00', critical: false },
+  { key: 'fridge', when: null, critical: true },
+]
 
 type LabelDef = {
   id: string
@@ -25,13 +26,6 @@ const mono = 'font-mono text-[11px] whitespace-nowrap'
 const chip =
   'block rounded-full border border-line bg-chip px-3 py-1.5 text-[12px] whitespace-nowrap text-ink backdrop-blur-md'
 
-const CHANNELS = [
-  { name: 'Web', live: true },
-  { name: 'Mobile', live: true },
-  { name: 'Email', live: true },
-  { name: 'WhatsApp · soon', live: false },
-] as const
-
 function CheckChip({ label }: { label: string }) {
   return (
     <span className="flex items-center gap-1.5 rounded-full border border-success/40 bg-chip px-3 py-1 text-[12px] whitespace-nowrap text-ink backdrop-blur-md">
@@ -41,7 +35,10 @@ function CheckChip({ label }: { label: string }) {
   )
 }
 
-const LABELS: readonly LabelDef[] = [
+type SceneCopy = typeof sceneContent
+
+/** Builds the overlay labels from the scene copy. */
+const buildLabels = (t: SceneCopy, channels: readonly Channel[]): readonly LabelDef[] => [
   ...HERO_CHIPS.map((c, i) => ({
     id: `hero-${c.key}`,
     visibility: (p: SceneParams) => p.arc * 2 - 1 - i * 0.2,
@@ -49,7 +46,7 @@ const LABELS: readonly LabelDef[] = [
     content: (
       <span className="flex items-center gap-2 rounded-full border border-line bg-chip px-3 py-1.5 whitespace-nowrap shadow-card backdrop-blur-md">
         <span className={`size-1.5 rounded-full ${c.dot}`} />
-        <span className="text-[11px] text-ink-2">{c.label}</span>
+        <span className="text-[11px] text-ink-2">{t.heroChips[c.key]}</span>
         <span className="font-mono text-[12px] text-ink">{c.value}</span>
       </span>
     ),
@@ -57,12 +54,12 @@ const LABELS: readonly LabelDef[] = [
   {
     id: 'twin-label',
     visibility: (p) => p.twin * 1.6 - 0.6,
-    content: <p className={cn(mono, 'text-mute')}>Your digital twin</p>,
+    content: <p className={cn(mono, 'text-mute')}>{t.twinLabel}</p>,
   },
   {
     id: 'home-label',
     visibility: (p) => p.twin * linkedToSideHouse(p.houseX) * 1.6 - 0.6 - p.docs,
-    content: <p className={cn(mono, 'text-mute')}>Your home</p>,
+    content: <p className={cn(mono, 'text-mute')}>{t.homeLabel}</p>,
   },
   {
     id: 'battery-percent',
@@ -71,7 +68,7 @@ const LABELS: readonly LabelDef[] = [
     content: (
       <div className="text-right">
         <p className="font-display text-[44px] leading-none font-medium text-volta tabular">86%</p>
-        <p className={cn(mono, 'mt-1 text-mute')}>charging +1.2 kW</p>
+        <p className={cn(mono, 'mt-1 text-mute')}>{t.charging}</p>
       </div>
     ),
   },
@@ -79,13 +76,13 @@ const LABELS: readonly LabelDef[] = [
     id: 'battery-reserve',
     desktopOnly: true,
     visibility: (p) => p.battery * 1.6 - 0.5,
-    content: <p className={cn(mono, 'text-ink-2')}>20% reserve</p>,
+    content: <p className={cn(mono, 'text-ink-2')}>{t.reserve}</p>,
   },
-  ...SURYAA_PROMPTS.map((prompt, i) => ({
+  ...t.prompts.map((prompt, i) => ({
     id: `prompt-${i}`,
     visibility: (p: SceneParams) => p.orb * 1.6 - 0.5 - i * 0.15,
     desktopOnly: i > 0,
-    content: <span className={chip}>{prompt.text}</span>,
+    content: <span className={chip}>{prompt}</span>,
   })),
   { id: 'bill-scan', desktopOnly: true, visibility: (p) => p.docs * 1.6 - 0.5, content: <BillScanCard /> },
   ...APPLIANCE_CHIPS.map((a, i) => ({
@@ -100,13 +97,19 @@ const LABELS: readonly LabelDef[] = [
         )}
       >
         <span className={cn('size-1.5 rounded-full', a.critical ? 'bg-volta' : 'bg-solar')} />
-        {a.name}
-        <span className={cn('font-mono', a.critical ? 'text-volta' : 'text-accent-ink')}>{a.when}</span>
+        {t.appliances[a.key]}
+        <span className={cn('font-mono', a.critical ? 'text-volta' : 'text-accent-ink')}>
+          {a.when ?? t.locked}
+        </span>
       </span>
     ),
   })),
-  { id: 'hex-safety', visibility: (p) => p.hex * 1.6 - 0.5, content: <CheckChip label="Safety check" /> },
-  { id: 'hex-conflict', visibility: (p) => p.hex * 1.6 - 0.7, content: <CheckChip label="Conflict check" /> },
+  { id: 'hex-safety', visibility: (p) => p.hex * 1.6 - 0.5, content: <CheckChip label={t.safetyCheck} /> },
+  {
+    id: 'hex-conflict',
+    visibility: (p) => p.hex * 1.6 - 0.7,
+    content: <CheckChip label={t.conflictCheck} />,
+  },
   {
     id: 'grid-cut',
     visibility: (p) => p.gridDown * 1.5 - 0.4,
@@ -125,7 +128,7 @@ const LABELS: readonly LabelDef[] = [
             ))}
           </div>
           <p className="absolute right-3 bottom-3 font-mono text-[12px] text-mute line-through">₹3,120</p>
-          <span className={cn(mono, 'absolute -bottom-6 left-1 text-[10px] text-mute')}>Before</span>
+          <span className={cn(mono, 'absolute -bottom-6 left-1 text-[10px] text-mute')}>{t.before}</span>
         </div>
         <span aria-hidden className="absolute top-[96px] left-[150px] text-[18px] text-accent-ink">
           →
@@ -139,7 +142,7 @@ const LABELS: readonly LabelDef[] = [
           </div>
           <div className="absolute inset-x-2.5 bottom-2.5 h-3 rounded bg-sunrise" />
           <span className={cn(mono, 'absolute -bottom-6 left-0 text-[10px] text-accent-ink')}>
-            With Volta
+            {t.withVolta}
           </span>
         </div>
       </div>
@@ -151,9 +154,9 @@ const LABELS: readonly LabelDef[] = [
     visibility: (p) => p.devices * 1.6 - 0.6,
     content: (
       <ul className="flex gap-2">
-        {CHANNELS.map(({ name, live }) => (
+        {channels.map(({ name, live }, i) => (
           <li
-            key={name}
+            key={i}
             className={cn(
               'rounded-full px-3 py-1 text-[11px] font-medium whitespace-nowrap',
               live ? 'bg-sunrise text-obsidian' : 'border border-line-strong text-mute',
@@ -168,9 +171,12 @@ const LABELS: readonly LabelDef[] = [
 ]
 
 export function SceneOverlay({ registryRef }: { registryRef: RefObject<LabelRegistry> }) {
+  const t = sceneContent
+  const channels = storyCardsContent.channels.items
+  const labels = useMemo(() => buildLabels(t, channels), [t, channels])
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-      {LABELS.map(({ id, visibility, content, desktopOnly }) => (
+      {labels.map(({ id, visibility, content, desktopOnly }) => (
         <div
           key={id}
           className={cn('absolute top-0 left-0 will-change-transform', desktopOnly && 'max-lg:hidden')}

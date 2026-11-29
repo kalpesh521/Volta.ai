@@ -98,6 +98,21 @@ class Settings(BaseSettings):
     TIMESCALE_SSL_REQUIRED: bool = False
     TIMESCALE_COMPRESS_AFTER_DAYS: int = 7
     TIMESCALE_RETENTION_DAYS: int = 90
+    # Server-side bounds, so a client that vanishes mid-transaction (a write cancelled by its timeout during a
+    # network or host stall) can never hold row locks for hours and stall ingest and the schema DDL behind it.
+    # The server ends any session left idle inside a transaction this long (0 disables).
+    TIMESCALE_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS: int = 60
+    # How often the server checks that the client is still connected while a statement runs or waits on a lock
+    # (0 disables). Without it a backend whose client is gone waits on a lock for as long as the lock is held.
+    TIMESCALE_CLIENT_CONNECTION_CHECK_SECONDS: int = 10
+    # A telemetry write transaction is aborted BY THE SERVER after this long (0 disables). Keep it below
+    # INGEST_WRITE_TIMEOUT_SECONDS so a blocked write fails cleanly server-side before the client gives up on it.
+    TIMESCALE_WRITE_STATEMENT_TIMEOUT_SECONDS: float = 20.0
+    # Schema DDL at boot (ensure_schema) waits at most this long for a table lock, then logs and skips the step.
+    TIMESCALE_DDL_LOCK_TIMEOUT_SECONDS: float = 5.0
+    # The API gives connect + ensure_schema this long at startup. Outside production it then starts without
+    # telemetry history; in production it fails fast with a clear error.
+    TIMESCALE_STARTUP_TIMEOUT_SECONDS: float = 30.0
 
     # Redis holds the latest snapshot + pub/sub for WebSocket fan-out.
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -213,6 +228,14 @@ class Settings(BaseSettings):
     # Global switch for emailing the weekly and monthly report; a user can still opt out for themselves.
     EMAIL_REPORTS_ENABLED: bool = True
     RATE_LIMIT_EMAIL_VERIFICATION: str = "3/minute"
+
+    # --- Help and support (public contact form, app/modules/support) ---
+    # Where new contact-form requests are emailed. Empty: requests are still stored, but nobody is emailed about them.
+    SUPPORT_INBOX_EMAIL: str = ""
+    # Shown to the sender in the acknowledgement email ("We usually reply ...").
+    SUPPORT_REPLY_TIME: str = "within one business day"
+    # Per client IP (or per user when signed in).
+    RATE_LIMIT_CONTACT: str = "5/hour"
 
     # --- Observability ---
     LOG_LEVEL: str = "INFO"

@@ -330,12 +330,39 @@ class DailySummaryOut(EnergyTotals):
     tariff_rate: float | None = None
     export_credit_inr_per_kwh: float | None = None
     savings_method: str | None = None
+    savings_unavailable_reason: str | None = Field(
+        default=None,
+        description="Why estimated_savings is null: no_data | off_grid | no_tariff.",
+    )
+    covered_minutes: int = Field(
+        default=0, description="Distinct minutes of the local day that hold at least one tick."
+    )
+    expected_minutes: int = Field(
+        default=0,
+        description="Minutes of the local day elapsed so far (1440 for past days, 0 for future).",
+    )
+    coverage_ratio: float | None = Field(
+        default=None, description="covered_minutes / expected_minutes, null when nothing elapsed."
+    )
+    is_partial: bool = Field(
+        default=False,
+        description="True when readings exist but cover less than 90% of the elapsed day.",
+    )
     text: str = ""
 
 
 class HourlyBucketOut(EnergyTotals):
     hour_start: datetime
     reading_count: int
+    covered_minutes: int = Field(
+        default=0, description="Distinct minutes of this hour that hold at least one tick."
+    )
+    expected_minutes: int = Field(
+        default=0, description="Minutes of this hour elapsed so far (60 for past hours, 0 for future)."
+    )
+    coverage_ratio: float | None = Field(
+        default=None, description="covered_minutes / expected_minutes, null when nothing elapsed."
+    )
 
 
 class HourlySummaryOut(BaseModel):
@@ -343,6 +370,10 @@ class HourlySummaryOut(BaseModel):
     period: str = "hourly"
     date: date
     timezone: str
+    reading_count: int = Field(default=0, description="Ticks across all buckets of the day.")
+    covered_minutes: int = Field(
+        default=0, description="Distinct minutes of the local day that hold at least one tick."
+    )
     buckets: list[HourlyBucketOut]
 
 

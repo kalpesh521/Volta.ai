@@ -1,22 +1,20 @@
+import { storyCardsContent } from '@/content/landing'
 import { CardShell, Footnote } from './CardShell'
 
 const CURVE = 'M0 50 C 30 46, 50 40, 80 42 S 130 30, 160 26 S 190 10, 200 4'
 
 export function SaveCard() {
+  const t = storyCardsContent.save
   return (
     <CardShell>
       <dl className="grid grid-cols-3 gap-3">
-        {[
-          { value: '₹2,340', label: 'saved this month', accent: true },
-          { value: '87%', label: 'self-powered' },
-          { value: '128', label: 'units banked' },
-        ].map((stat) => (
-          <div key={stat.label}>
+        {t.stats.map((stat, i) => (
+          <div key={i} className="min-w-0">
             <dt className="sr-only">{stat.label}</dt>
             <dd
               className={`font-mono text-[20px] leading-none tabular ${stat.accent ? 'text-accent-ink' : 'text-ink'}`}
             >
-              {stat.value}
+              {stat.figure}
             </dd>
             <p className="mt-1 text-[10px] leading-tight text-mute">{stat.label}</p>
           </div>
@@ -32,7 +30,7 @@ export function SaveCard() {
         <path d={`${CURVE} L200 56 L0 56 Z`} fill="url(#save-fill)" />
         <path d={CURVE} fill="none" stroke="#FFC72C" strokeWidth="1.5" />
       </svg>
-      <Footnote>Sample 5 kW home in Pune. Illustrative.</Footnote>
+      <Footnote>{t.footnote}</Footnote>
     </CardShell>
   )
 }

@@ -1,13 +1,14 @@
-import { STOPS } from '@/content/landing'
+import { storyContent } from '@/content/landing'
 import { cn } from '@/lib/cn'
 
 type ChapterRailProps = { active: number; onSelect: (index: number) => void }
 
 export function ChapterRail({ active, onSelect }: ChapterRailProps) {
+  const t = storyContent
   return (
-    <nav aria-label="Story chapters" className="pointer-events-auto">
+    <nav aria-label={t.chaptersLabel} className="pointer-events-auto">
       <ol className="flex flex-col items-end gap-1">
-        {STOPS.map((stop, i) => {
+        {t.stops.map((stop, i) => {
           const current = i === active
           return (
             <li key={stop.id}>

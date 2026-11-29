@@ -8,7 +8,7 @@ export function CardShell({ title, aside, className, children }: CardShellProps)
   return (
     <GlassCard className={cn('w-full p-5', className)}>
       {(title || aside) && (
-        <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
           {title && <p className="text-[13px] font-medium text-ink">{title}</p>}
           {aside}
         </div>

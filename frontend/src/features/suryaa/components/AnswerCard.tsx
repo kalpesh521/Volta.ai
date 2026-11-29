@@ -14,7 +14,7 @@ import { formatTime } from '@/lib/dates'
 import { cn } from '@/lib/cn'
 import { ConfirmationCard } from './ConfirmationCard'
 import { useAppDispatch } from '@/app/hooks'
-import { SUGGESTED_PROMPTS } from '../prompts'
+import { useSuggestedPrompts } from '../hooks'
 import { askSuryaa } from '../suryaaSlice'
 
 const SECTIONS = [
@@ -30,6 +30,7 @@ export function AnswerCard({ response }: { response: SupervisorResponse }) {
   const dispatch = useAppDispatch()
   const [showNumbers, setShowNumbers] = useState(false)
   const [feedback, setFeedback] = useState<'up' | 'down' | null>(null)
+  const prompts = useSuggestedPrompts(3)
   const { answer } = response
   const refusal = response.route === 'refusal'
   const stale = !refusal && response.data_freshness && response.data_freshness.status !== 'fresh'
@@ -54,7 +55,7 @@ export function AnswerCard({ response }: { response: SupervisorResponse }) {
           </p>
           <p className="text-[12px] text-ink-2">I’m best at questions about your energy. Try one of these:</p>
           <ul className="flex flex-wrap gap-2">
-            {SUGGESTED_PROMPTS.slice(0, 3).map((prompt) => (
+            {prompts.map((prompt) => (
               <li key={prompt}>
                 <button
                   type="button"

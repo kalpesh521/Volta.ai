@@ -153,3 +153,122 @@ async def test_two_competing_batchers_with_redelivered_duplicates_store_each_tic
 
         assert {m.outcome for m in messages} == {"ack"}
         assert await _count(backend, household) == 40
+
+
+# --- incident 2026-11-29: no transaction may outlive its write ------------------------------------------------------
+# A write abandoned by its timeout left a transaction open for 8 hours; its row locks blocked every retry of the same
+# (requeued) batch, and the API's boot-time ALTER TABLE queued behind it. These run against the store's OWN engine
+# (built by connect() from settings), because the guards live in its connection settings.
+
+
+@asynccontextmanager
+async def configured_store(monkeypatch, **overrides):
+    """A store whose engine `connect()` builds from settings, with a unique application_name to find its sessions."""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "TIMESCALE_DATABASE_URL", TIMESCALE_URL)
+    for name, value in overrides.items():
+        monkeypatch.setattr(settings, name, value)
+    app_name = f"volta-test-{uuid.uuid4().hex[:8]}"
+    backend = BatchingTimescaleStore(application_name=app_name)
+    await backend.connect()
+    await backend.ensure_schema()
+    # The observer and the "other session" use a plain engine: no idle timeout, so only the store's guards act.
+    admin = create_async_engine(TIMESCALE_URL, poolclass=NullPool)
+    household = f"p5-{uuid.uuid4().hex[:10]}"
+    try:
+        yield backend, household, app_name, admin
+    finally:
+        async with admin.begin() as conn:
+            await conn.execute(text("DELETE FROM telemetry_ticks WHERE household_id = :household"), {"household": household})
+        await admin.dispose()
+        await backend.close()
+
+
+async def _sessions(admin, app_name: str) -> list[tuple[str, str | None]]:
+    from sqlalchemy import text
+
+    async with admin.connect() as conn:
+        rows = await conn.execute(
+            text("SELECT state, wait_event_type FROM pg_stat_activity WHERE application_name = :name"), {"name": app_name}
+        )
+        return [(row[0], row[1]) for row in rows]
+
+
+async def test_writes_leave_no_session_in_a_transaction_and_carry_the_idle_timeout(monkeypatch):
+    from sqlalchemy import text
+
+    async with configured_store(monkeypatch, TIMESCALE_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS=60) as (backend, household, app_name, admin):
+        await backend.upsert_many([_record(household, i) for i in range(5)])
+        await backend.upsert(_record(household, 9))
+
+        assert all(not state.startswith("idle in transaction") for state, _ in await _sessions(admin, app_name))
+        async with backend._engine.connect() as conn:
+            assert (await conn.execute(text("SHOW idle_in_transaction_session_timeout"))).scalar() == "1min"
+
+
+async def test_an_abandoned_transaction_is_ended_by_the_server_and_the_retry_goes_through(monkeypatch):
+    """
+    The incident: a connection left inside a transaction holding the batch's row locks. Before the fix nothing ended
+    it and the retry of the same batch blocked until killed by hand; now the server ends it after the idle timeout.
+    """
+    async with configured_store(monkeypatch, TIMESCALE_IDLE_IN_TRANSACTION_TIMEOUT_SECONDS=1) as (backend, household, app_name, admin):
+        records = [_record(household, i) for i in range(5)]
+        abandoned = await backend._engine.connect()
+        try:
+            await abandoned.begin()
+            await abandoned.execute(text_upsert(), [timescale_batch.record_to_params(r) for r in records])
+            # ...and never commits: its client is gone as far as the server can tell.
+
+            started = asyncio.get_running_loop().time()
+            await asyncio.wait_for(backend.upsert_many(records), timeout=15)
+            assert asyncio.get_running_loop().time() - started < 10
+            assert await _count(backend, household) == 5
+        finally:
+            # Closing the socket ends the transaction even when the guard under test failed (or later tests would
+            # queue behind its row locks, which is exactly the incident).
+            await abandoned.invalidate()
+            await abandoned.close()
+
+
+async def test_a_write_stuck_on_a_row_lock_is_aborted_by_the_server_as_a_transient_error(monkeypatch):
+    """Another session holds the rows (and is not subject to our idle timeout): the server ends our write, not us."""
+
+    async with configured_store(monkeypatch, TIMESCALE_WRITE_STATEMENT_TIMEOUT_SECONDS=1.0) as (backend, household, app_name, admin):
+        records = [_record(household, i) for i in range(3)]
+        holder = await admin.connect()
+        await holder.begin()
+        await holder.execute(text_upsert(), [timescale_batch.record_to_params(r) for r in records])
+        try:
+            with pytest.raises(DBAPIError) as caught:
+                await asyncio.wait_for(backend.upsert_many(records), timeout=10)
+            assert is_transient_db_error(caught.value)
+            assert all(state != "active" for state, _ in await _sessions(admin, app_name))
+        finally:
+            await holder.rollback()
+            await holder.close()
+        await backend.upsert_many(records)
+        assert await _count(backend, household) == 3
+
+
+async def test_ensure_schema_on_a_ready_table_does_not_wait_behind_an_open_write(monkeypatch):
+    """The startup hang: ALTER TABLE ... SET (timescaledb.compress) on every boot queued behind an open transaction."""
+    async with configured_store(monkeypatch, TIMESCALE_DDL_LOCK_TIMEOUT_SECONDS=1.0) as (backend, household, app_name, admin):
+        holder = await admin.connect()
+        await holder.begin()
+        await holder.execute(text_upsert(), [timescale_batch.record_to_params(_record(household, 0))])
+        try:
+            await asyncio.wait_for(backend.ensure_schema(), timeout=5)
+        finally:
+            await holder.rollback()
+            await holder.close()
+
+
+def text_upsert():
+    from sqlalchemy import text
+
+    return text(timescale_batch._UPSERT_SQL)

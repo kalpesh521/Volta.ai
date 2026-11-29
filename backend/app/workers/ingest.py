@@ -114,7 +114,7 @@ async def run() -> None:
     configure_telemetry(settings, service_name="volta-ingest-worker")
     start_worker_metrics_server(settings.WORKER_METRICS_PORT)
 
-    timescale = BatchingTimescaleStore()
+    timescale = BatchingTimescaleStore(application_name="volta-ingest-worker")
     await timescale.connect()
     await timescale.ensure_schema()
 

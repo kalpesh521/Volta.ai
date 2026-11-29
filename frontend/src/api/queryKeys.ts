@@ -22,6 +22,7 @@ export const qk = {
   report: (id: string) => ['reports', 'detail', id] as const,
   documents: ['knowledge', 'documents'] as const,
   memory: ['assistant', 'memory'] as const,
+  memoryFor: (h: Scope) => ['assistant', 'memory', h] as const,
   conversations: ['assistant', 'conversations'] as const,
   conversation: (id: string) => ['assistant', 'conversations', id] as const,
   admin: { platform: ['admin', 'platform'] as const, ready: ['admin', 'ready'] as const },

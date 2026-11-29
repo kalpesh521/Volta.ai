@@ -9,9 +9,9 @@ import { StatTile } from '@/components/app/StatTile'
 import { Button } from '@/components/ui/Button'
 import { CheckIcon, RefreshIcon } from '@/components/ui/icons'
 import { useNotificationMutations, useNotifications } from '@/features/alerts/queries'
-import { backupHours, formatHours, isGridDown } from '@/features/energy/derive'
-import { useLiveEnergy } from '@/features/energy/queries'
-import { useOnboardingSummary } from '@/features/onboarding/queries'
+import { isGridDown } from '@/features/energy/derive'
+import { useEnergyProfile, useLiveEnergy } from '@/features/energy/queries'
+import { backupHoursAboveReserve, formatDuration } from '@/features/energy/systemView'
 import { formatTime } from '@/lib/dates'
 import { cn } from '@/lib/cn'
 
@@ -28,7 +28,7 @@ export default function AlertsPage() {
   const { data, isPending, isError, error, refetch } = useNotifications()
   const { scan, markRead } = useNotificationMutations()
   const { data: live } = useLiveEnergy()
-  const { data: summary } = useOnboardingSummary()
+  const { data: profile } = useEnergyProfile()
   const active = data?.filter((n) => !n.read) ?? []
   const devices = live?.devices ?? []
   const sensors = [
@@ -39,7 +39,7 @@ export default function AlertsPage() {
     ...devices.slice(0, 4).map((d) => ({ name: d.device_name, ok: d.current_state !== 'offline' })),
   ]
   const online = sensors.filter((s) => s.ok).length
-  const hours = backupHours(live, summary?.battery?.reserve_pct, summary?.battery?.battery_capacity_kwh)
+  const hours = backupHoursAboveReserve(live, profile)
 
   return (
     <>
@@ -180,7 +180,7 @@ export default function AlertsPage() {
                 ? 'The grid is down. Essential loads are protected first.'
                 : 'Grid is connected, no outage detected.'}
             </p>
-            <p className="mt-3 font-mono text-[20px] text-ink">{formatHours(hours)}</p>
+            <p className="mt-3 font-mono text-[20px] text-ink">{formatDuration(hours)}</p>
             <p className="text-[11px] text-mute">Backup above your reserve at the current load</p>
             <Link
               to="/app/alerts/outage"

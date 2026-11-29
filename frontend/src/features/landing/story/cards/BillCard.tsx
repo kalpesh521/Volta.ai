@@ -1,16 +1,12 @@
 import { CheckIcon, FileIcon } from '@/components/ui/icons'
+import { storyCardsContent } from '@/content/landing'
 import { cn } from '@/lib/cn'
 import { CardShell } from './CardShell'
-
-const FIELDS = [
-  { label: 'Imported', value: '64 kWh', confidence: 99 },
-  { label: 'Exported', value: '182 kWh', confidence: 97 },
-  { label: 'Billing period', value: 'Oct 12 – Nov 11', confidence: 64 },
-] as const
 
 const LOW_CONFIDENCE = 80
 
 export function BillCard() {
+  const t = storyCardsContent.bill
   return (
     <CardShell>
       <div className="mb-4 flex items-center gap-3">
@@ -18,24 +14,24 @@ export function BillCard() {
           <FileIcon size={18} />
         </span>
         <p className="flex-1 truncate font-mono text-[13px] text-ink">electricity-bill-nov.pdf</p>
-        <span className="text-[12px] font-medium text-success">Read</span>
+        <span className="text-[12px] font-medium text-success">{t.status}</span>
       </div>
       <dl className="space-y-1.5">
-        {FIELDS.map(({ label, value, confidence }) => {
+        {t.fields.map(({ label, amount, confidence }, i) => {
           const low = confidence < LOW_CONFIDENCE
           return (
             <div
-              key={label}
+              key={i}
               className={cn(
-                'flex items-center justify-between rounded-[10px] px-3 py-2 text-[13px]',
+                'flex items-center justify-between gap-3 rounded-[10px] px-3 py-2 text-[13px]',
                 low ? 'border border-volta/40 bg-volta/10' : 'bg-thumb',
               )}
             >
-              <dt className="text-ink-2">{label}</dt>
-              <dd className="font-mono text-[12px] text-ink tabular">
-                {value} ·{' '}
+              <dt className="min-w-0 text-ink-2">{label}</dt>
+              <dd className="shrink-0 font-mono text-[12px] text-ink tabular">
+                {amount} ·{' '}
                 <span className={low ? 'text-accent-ink' : 'text-mute'}>
-                  {low ? `${confidence}% · confirm` : `${confidence}%`}
+                  {low ? `${confidence}% · ${t.confirm}` : `${confidence}%`}
                 </span>
               </dd>
             </div>
@@ -43,7 +39,7 @@ export function BillCard() {
         })}
       </dl>
       <p className="mt-4 flex items-center gap-2 text-[12px] text-success">
-        <CheckIcon size={14} /> Bill matches your meter
+        <CheckIcon size={14} className="shrink-0" /> {t.matches}
       </p>
     </CardShell>
   )

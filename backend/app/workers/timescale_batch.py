@@ -25,11 +25,11 @@ class BatchingTimescaleStore(TimescaleTelemetryStore):
         cannot trip "ON CONFLICT DO UPDATE command cannot affect row a second time". The caller still
         removes such duplicates first, so the outcome does not depend on driver ordering.
         Idempotent: replaying a batch (redelivery after a crash) rewrites the same rows.
+        Runs in `_write_transaction`: committed, or the connection is discarded, never left open in a transaction
+        (an open one keeps row locks on these keys, so the requeued batch would block on them forever).
         """
         if not records:
             return
-        assert self._sessions is not None
         params = [record_to_params(record) for record in records]
-        async with self._sessions() as session:
-            await session.execute(text(_UPSERT_SQL), params)
-            await session.commit()
+        async with self._write_transaction() as conn:
+            await conn.execute(text(_UPSERT_SQL), params)

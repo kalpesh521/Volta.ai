@@ -1,4 +1,5 @@
-import { useId, type ComponentPropsWithRef, type ReactNode } from 'react'
+import { useId, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
+import { EyeIcon, EyeOffIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/cn'
 
 type FieldProps = {
@@ -38,6 +39,34 @@ const control =
 
 export function Input({ className, ...props }: ComponentPropsWithRef<'input'>) {
   return <input className={cn(control, className)} {...props} />
+}
+
+/** Password input with an accessible show/hide toggle. */
+export function PasswordInput({ className, ...props }: Omit<ComponentPropsWithRef<'input'>, 'type'>) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="relative">
+      <input type={visible ? 'text' : 'password'} className={cn(control, 'pr-12', className)} {...props} />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        aria-pressed={visible}
+        className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-[10px] text-mute transition-colors hover:text-ink"
+      >
+        {visible ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+      </button>
+    </div>
+  )
+}
+
+export function Textarea({ className, ...props }: ComponentPropsWithRef<'textarea'>) {
+  return (
+    <textarea
+      className={cn(control, 'h-auto min-h-32 resize-y py-3 leading-relaxed', className)}
+      {...props}
+    />
+  )
 }
 
 export function Select({ className, children, ...props }: ComponentPropsWithRef<'select'>) {

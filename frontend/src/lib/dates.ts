@@ -12,6 +12,58 @@ export const lastNDays = (n: number, from = new Date()) =>
     return isoDate(date)
   })
 
+/** Calendar zone that defines a household's "day" when the API does not say otherwise. */
+export const DEFAULT_HOME_TIMEZONE = 'Asia/Kolkata'
+
+const zoneDateFormats = new Map<string, Intl.DateTimeFormat>()
+
+/** YYYY-MM-DD of `date` on the wall calendar of `timeZone` (falls back to the browser zone if unknown). */
+export function isoDateInZone(date: Date, timeZone: string) {
+  let format = zoneDateFormats.get(timeZone)
+  if (!format) {
+    try {
+      format = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+    } catch {
+      return isoDate(date)
+    }
+    zoneDateFormats.set(timeZone, format)
+  }
+  const parts = Object.fromEntries(format.formatToParts(date).map((part) => [part.type, part.value]))
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
+
+/** Shift a YYYY-MM-DD calendar date by whole days (pure calendar arithmetic, no zone). */
+export function addDays(iso: string, days: number) {
+  const [y, m, d] = iso.split('-').map(Number)
+  const date = new Date(Date.UTC(y!, m! - 1, d! + days))
+  return date.toISOString().slice(0, 10)
+}
+
+/** The last `n` calendar days ending today in `timeZone`, oldest first. */
+export const lastNDaysInZone = (n: number, timeZone: string, now = new Date()) => {
+  const today = isoDateInZone(now, timeZone)
+  return Array.from({ length: n }, (_, i) => addDays(today, i - (n - 1)))
+}
+
+const calendarWeekday = new Intl.DateTimeFormat('en-IN', { weekday: 'short', timeZone: 'UTC' })
+const calendarLong = new Intl.DateTimeFormat('en-IN', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+})
+const calendarNoon = (iso: string) => new Date(`${iso}T12:00:00Z`)
+
+/** "Mon" for a YYYY-MM-DD calendar date, independent of the browser zone. */
+export const weekdayShort = (iso: string) => calendarWeekday.format(calendarNoon(iso))
+/** "Mon, 23 Nov" for a YYYY-MM-DD calendar date, independent of the browser zone. */
+export const calendarDayLabel = (iso: string) => calendarLong.format(calendarNoon(iso))
+
 const timeFormat = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })
 const dayFormat = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' })
 const weekdayFormat = new Intl.DateTimeFormat('en-IN', { weekday: 'narrow' })

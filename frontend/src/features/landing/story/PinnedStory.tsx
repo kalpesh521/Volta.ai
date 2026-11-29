@@ -1,7 +1,7 @@
 import { motion, useInView, useTransform } from 'motion/react'
 import { lazy, Suspense, useRef } from 'react'
 import { useAppSelector } from '@/app/hooks'
-import { STOPS } from '@/content/landing'
+import { storyContent } from '@/content/landing'
 import { selectActiveStop } from '@/features/story/storySlice'
 import { useIsDesktop, usePrefersReducedMotion } from '@/hooks/useMediaQuery'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
@@ -27,14 +27,15 @@ export function PinnedStory() {
   const inView = useInView(section)
   const railOpacity = useTransform(progress, [0, 0.04], [0, 1])
   const sceneHeight = useTransform(progress, [0, 0.06], ['46svh', '34svh'])
+  const t = storyContent
 
   return (
     <section
       ref={section}
       id="how-it-works"
-      aria-label="How Volta works"
+      aria-label={t.sectionLabel}
       className="relative"
-      style={{ height: `${STOPS.length * (desktop ? 100 : 90)}svh` }}
+      style={{ height: `${t.stops.length * (desktop ? 100 : 90)}svh` }}
     >
       <div ref={frame} className="sticky top-0 h-svh overflow-hidden">
         <motion.div

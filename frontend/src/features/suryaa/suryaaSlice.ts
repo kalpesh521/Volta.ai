@@ -22,24 +22,49 @@ const initialState: SuryaaState = { conversationId: null, turns: [], pending: fa
 
 type RootLike = { suryaa: SuryaaState; household: { activeId: string | null } }
 
+/** Streams still running, so "New conversation" can stop them instead of letting a late answer land in the new thread. */
+const inFlight = new Set<AbortController>()
+
+export const abortInFlightAsks = () => {
+  for (const controller of inFlight) controller.abort()
+  inFlight.clear()
+}
+
 export const askSuryaa = createAsyncThunk<
   SupervisorResponse,
   string,
   { state: RootLike; rejectValue: string }
 >('suryaa/ask', async (question, { getState, dispatch, rejectWithValue, signal, requestId }) => {
   const { suryaa, household } = getState()
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  signal.addEventListener('abort', stop)
+  inFlight.add(controller)
   try {
     return await streamAsk({
       question,
       conversationId: suryaa.conversationId,
       householdId: household.activeId,
-      signal,
+      signal: controller.signal,
       onStatus: (message) => dispatch(stageReceived({ id: requestId, message })),
     })
   } catch (error) {
+    if (controller.signal.aborted) return rejectWithValue('Stopped.')
     return rejectWithValue(errorMessage(error, 'Suryaa could not answer right now.'))
+  } finally {
+    signal.removeEventListener('abort', stop)
+    inFlight.delete(controller)
   }
 })
+
+/**
+ * Start a fresh thread: stop any answer still streaming, then forget the on-screen turns and the conversation id so
+ * the next question opens a new conversation. Stored history on the server is untouched.
+ */
+export const newConversation = () => (dispatch: (action: { type: string }) => unknown) => {
+  abortInFlightAsks()
+  dispatch(conversationStarted())
+}
 
 const findAssistant = (state: SuryaaState, id: string) =>
   state.turns.find((turn): turn is AssistantTurn => turn.role === 'assistant' && turn.id === id)
@@ -79,20 +104,19 @@ const suryaaSlice = createSlice({
       })
       .addCase(askSuryaa.fulfilled, (state, action) => {
         const turn = findAssistant(state, action.meta.requestId)
+        // An answer for a thread that was replaced (New conversation, another home, an opened history item) is dropped.
+        if (!turn) return
         state.pending = false
         state.conversationId = action.payload.conversation_id ?? state.conversationId
-        if (turn) {
-          turn.status = 'done'
-          turn.response = action.payload
-        }
+        turn.status = 'done'
+        turn.response = action.payload
       })
       .addCase(askSuryaa.rejected, (state, action) => {
         const turn = findAssistant(state, action.meta.requestId)
+        if (!turn) return
         state.pending = false
-        if (turn) {
-          turn.status = 'error'
-          turn.error = action.payload ?? 'Suryaa could not answer right now.'
-        }
+        turn.status = 'error'
+        turn.error = action.payload ?? 'Suryaa could not answer right now.'
       })
       .addCase(sessionEnded, () => initialState)
   },

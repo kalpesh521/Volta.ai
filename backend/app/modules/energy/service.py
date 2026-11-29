@@ -8,17 +8,30 @@ the buffer cannot represent a month.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.config import settings
 from app.core.exceptions import EnergyNotFoundError
+from app.modules.energy.daily_aggregate import (
+    WindowAggregate,
+    aggregate_records,
+    aggregate_timescale,
+    coverage_ratio,
+    expected_minutes,
+    is_partial,
+)
+from app.modules.energy.hourly_aggregate import (
+    HourAggregate,
+    aggregate_hours_records,
+    aggregate_hours_timescale,
+)
 from app.modules.energy.insights import (
     combined_text,
     daily_summary_text,
     estimated_savings_inr,
     live_snapshot_text,
-    peak_load_kw,
     tariff_from_system,
 )
 from app.modules.energy.profile import build_simulator_profile
@@ -28,7 +41,6 @@ from app.modules.energy.schemas import (
     DailySummaryOut,
     DevicesOut,
     EnergyFlows,
-    EnergyTotals,
     GridStatusOut,
     HistoryOut,
     HomeLocationOut,
@@ -43,6 +55,7 @@ from app.modules.energy.schemas import (
 from app.modules.energy.store import EnergyStore
 from app.modules.energy.timescale_store import TimescaleTelemetryStore
 from app.modules.energy.redis_live import RedisLiveStore
+from app.modules.onboarding.enums import SystemType
 from app.modules.onboarding.models import SolarSystem
 
 logger = logging.getLogger("volta.energy")
@@ -124,10 +137,6 @@ def normalize_record(record: TelemetryRecord, tolerance_kw: float) -> TelemetryR
     return apply_energy_balance(normalized, tolerance_kw)
 
 
-def _peak_load_kw(records: list[TelemetryRecord]) -> float:
-    return peak_load_kw(row.home_load_power_kw for row in records)
-
-
 def _live_text(record: TelemetryRecord) -> str:
     return live_snapshot_text(
         timestamp=record.timestamp,
@@ -143,35 +152,42 @@ def _live_text(record: TelemetryRecord) -> str:
     )
 
 
-def _totals(records: list[TelemetryRecord]) -> EnergyTotals:
-    solar = home = imported = exported = charge = discharge = 0.0
-    for row in records:
-        solar += row.solar_energy_interval_kwh
-        home += row.home_consumption_interval_kwh
-        imported += row.grid_import_interval_kwh
-        exported += row.grid_export_interval_kwh
-        charge += row.battery_charge_interval_kwh
-        discharge += row.battery_discharge_interval_kwh
-    return EnergyTotals(
-        solar_generation_kwh=_round_kwh(solar),
-        home_consumption_kwh=_round_kwh(home),
-        grid_import_kwh=_round_kwh(imported),
-        grid_export_kwh=_round_kwh(exported),
-        battery_charge_kwh=_round_kwh(charge),
-        battery_discharge_kwh=_round_kwh(discharge),
-    )
+def _household_tz(record: TelemetryRecord) -> tzinfo:
+    """
+    Zone that defines the household's calendar day.
+
+    Prefer the IANA zone on the tick's location (e.g. Asia/Kolkata) so day
+    boundaries do not depend on how a producer serialised the timestamp
+    (a UTC "Z" tick would otherwise make the day start at 05:30 IST).
+    """
+    loc = _extra(record).get("location")
+    if isinstance(loc, dict):
+        name = loc.get("timezone")
+        if isinstance(name, str) and name.strip():
+            try:
+                return ZoneInfo(name.strip())
+            except (ZoneInfoNotFoundError, ValueError):
+                logger.warning("unknown household timezone %r", name)
+    return record.timestamp.tzinfo or timezone.utc
 
 
-def _local_date(ts: datetime) -> date:
-    return ts.date()
-
-
-def _timezone_name(ts: datetime) -> str:
-    tz = ts.tzinfo or timezone.utc
+def _tz_name(tz: tzinfo, sample: datetime) -> str:
     name = getattr(tz, "key", None)
     if isinstance(name, str) and name:
         return name
-    return ts.tzname() or "UTC"
+    return sample.astimezone(tz).tzname() or "UTC"
+
+
+def _savings_unavailable_reason(
+    system: SolarSystem | None, reading_count: int, savings: float | None
+) -> str | None:
+    if reading_count == 0:
+        return "no_data"
+    if savings is not None:
+        return None
+    if system is not None and system.system_type == SystemType.OFF_GRID.value:
+        return "off_grid"
+    return "no_tariff"
 
 
 def to_battery(record: TelemetryRecord) -> BatteryStatusOut:
@@ -399,96 +415,129 @@ class EnergyService:
             records=records,
         )
 
+    async def _aggregate_window(
+        self, household_id: str, start: datetime, end: datetime, tz: tzinfo
+    ) -> WindowAggregate:
+        sessions = getattr(self.timescale, "_sessions", None) if self.timescale else None
+        if sessions is not None:
+            # Sum typed columns in SQL — never ship a day of JSON payloads to Python.
+            return await aggregate_timescale(sessions, household_id, start, end)
+        if self.timescale is not None:
+            rows = await self.timescale.fetch_range(household_id, start, end)
+        else:
+            history = await self.store.get_history(household_id)
+            rows = [row for row in history if start <= row.timestamp.astimezone(tz) < end]
+        return aggregate_records(rows)
+
     async def get_daily(
         self,
         household_id: str,
         day: date | None = None,
         system: SolarSystem | None = None,
+        now: datetime | None = None,
     ) -> DailySummaryOut:
         latest = await self._require_latest(household_id)
-        target = day or _local_date(latest.timestamp)
-        tz = latest.timestamp.tzinfo or timezone.utc
+        tz = _household_tz(latest)
+        target = day or latest.timestamp.astimezone(tz).date()
         start = datetime(target.year, target.month, target.day, tzinfo=tz)
-        end = start + timedelta(days=1)
-        if self.timescale is not None:
-            rows = await self.timescale.fetch_range(household_id, start, end)
-        else:
-            history = await self.store.get_history(household_id)
-            rows = [row for row in history if _local_date(row.timestamp) == target]
-        totals = _totals(rows)
+        end = datetime.combine(target + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+        agg = await self._aggregate_window(household_id, start, end, tz)
+        totals = agg.totals
+        tz_name = _tz_name(tz, start)
         tariff = tariff_from_system(system)
-        savings = estimated_savings_inr(
-            solar_generation_kwh=totals.solar_generation_kwh,
-            grid_export_kwh=totals.grid_export_kwh,
-            tariff=tariff,
+        savings = (
+            estimated_savings_inr(
+                solar_generation_kwh=totals.solar_generation_kwh,
+                grid_export_kwh=totals.grid_export_kwh,
+                tariff=tariff,
+            )
+            if agg.reading_count
+            else None
         )
-        peak = _peak_load_kw(rows)
+        elapsed = expected_minutes(start, end, now or datetime.now(timezone.utc))
+        ratio = coverage_ratio(agg.covered_minutes, elapsed)
         narrative = daily_summary_text(
             day=target,
-            timezone_name=_timezone_name(latest.timestamp),
-            reading_count=len(rows),
+            timezone_name=tz_name,
+            reading_count=agg.reading_count,
             solar_generation_kwh=totals.solar_generation_kwh,
             home_consumption_kwh=totals.home_consumption_kwh,
             grid_import_kwh=totals.grid_import_kwh,
             grid_export_kwh=totals.grid_export_kwh,
             battery_charge_kwh=totals.battery_charge_kwh,
             battery_discharge_kwh=totals.battery_discharge_kwh,
-            peak_load=peak,
+            peak_load=agg.peak_load_kw,
             estimated_savings=savings,
             tariff=tariff,
         )
         return DailySummaryOut(
             household_id=household_id,
             date=target,
-            timezone=_timezone_name(latest.timestamp),
-            reading_count=len(rows),
-            period_start=rows[0].timestamp if rows else None,
-            period_end=rows[-1].timestamp if rows else None,
-            peak_load_kw=peak,
+            timezone=tz_name,
+            reading_count=agg.reading_count,
+            period_start=agg.first_at,
+            period_end=agg.last_at,
+            peak_load_kw=agg.peak_load_kw,
             estimated_savings=savings,
             tariff_rate=tariff.tariff_rate,
             export_credit_inr_per_kwh=tariff.export_credit_inr_per_kwh,
             savings_method=tariff.savings_method,
+            savings_unavailable_reason=_savings_unavailable_reason(
+                system, agg.reading_count, savings
+            ),
+            covered_minutes=agg.covered_minutes,
+            expected_minutes=elapsed,
+            coverage_ratio=ratio,
+            is_partial=is_partial(agg.reading_count, ratio),
             text=narrative,
             **totals.model_dump(),
         )
 
-    async def get_hourly(self, household_id: str, day: date | None = None) -> HourlySummaryOut:
-        latest = await self._require_latest(household_id)
-        target = day or _local_date(latest.timestamp)
-        tz = latest.timestamp.tzinfo or timezone.utc
-        start = datetime(target.year, target.month, target.day, tzinfo=tz)
-        end = start + timedelta(days=1)
+    async def _aggregate_hours(
+        self, household_id: str, start: datetime, end: datetime
+    ) -> list[HourAggregate]:
+        sessions = getattr(self.timescale, "_sessions", None) if self.timescale else None
+        if sessions is not None:
+            # GROUP BY hour in SQL — never ship a day of JSON payloads to Python.
+            return await aggregate_hours_timescale(sessions, household_id, start, end)
         if self.timescale is not None:
             rows = await self.timescale.fetch_range(household_id, start, end)
         else:
-            history = await self.store.get_history(household_id)
-            rows = [row for row in history if _local_date(row.timestamp) == target]
+            rows = await self.store.get_history(household_id)
+        return aggregate_hours_records(rows, start, end)
 
-        buckets: dict[datetime, list[TelemetryRecord]] = {}
-        for row in rows:
-            local = row.timestamp.astimezone(tz)
-            hour_start = local.replace(minute=0, second=0, microsecond=0)
-            buckets.setdefault(hour_start, []).append(row)
-
+    async def get_hourly(
+        self,
+        household_id: str,
+        day: date | None = None,
+        now: datetime | None = None,
+    ) -> HourlySummaryOut:
+        latest = await self._require_latest(household_id)
+        tz = _household_tz(latest)
+        target = day or latest.timestamp.astimezone(tz).date()
+        start = datetime(target.year, target.month, target.day, tzinfo=tz)
+        end = datetime.combine(target + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+        hours = await self._aggregate_hours(household_id, start, end)
+        at = now or datetime.now(timezone.utc)
         out: list[HourlyBucketOut] = []
-        cursor = datetime(target.year, target.month, target.day, tzinfo=tz)
-        for _ in range(24):
-            group = buckets.get(cursor, [])
-            totals = _totals(group)
+        for hour in hours:
+            elapsed = expected_minutes(hour.hour_start, hour.hour_start + timedelta(hours=1), at)
             out.append(
                 HourlyBucketOut(
-                    hour_start=cursor,
-                    reading_count=len(group),
-                    **totals.model_dump(),
+                    hour_start=hour.hour_start,
+                    reading_count=hour.reading_count,
+                    covered_minutes=hour.covered_minutes,
+                    expected_minutes=elapsed,
+                    coverage_ratio=coverage_ratio(hour.covered_minutes, elapsed),
+                    **hour.totals.model_dump(),
                 )
             )
-            cursor = cursor + timedelta(hours=1)
-
         return HourlySummaryOut(
             household_id=household_id,
             date=target,
-            timezone=_timezone_name(latest.timestamp),
+            timezone=_tz_name(tz, start),
+            reading_count=sum(hour.reading_count for hour in hours),
+            covered_minutes=sum(hour.covered_minutes for hour in hours),
             buckets=out,
         )
 

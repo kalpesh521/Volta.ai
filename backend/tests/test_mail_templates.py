@@ -13,6 +13,11 @@ CONTEXTS = {
     "email_verification": {"name": "Meera Rao", "verify_url": "https://app.example.com/verify-email?token=abc", "expires_hours": "48"},
     "critical_alert": {"title": "Battery is low", "body": "Battery is at 12%.", "app_url": "https://app.example.com/"},
     "notification": {"title": "Grid import is high", "body": "Import is 2.1 kW.", "app_url": "https://app.example.com/"},
+    "support_request": {
+        "reference": "VLT-7K3QX9", "name": "Meera Rao", "email": "meera@example.com", "topic": "Bills and tariff",
+        "subject": "Bill looks high", "message": "My October bill is higher than expected.\nCan you check?", "account": "yes",
+    },
+    "support_ack": {"reference": "VLT-7K3QX9", "topic": "Bills and tariff", "reply_time": "within one business day"},
     "report": {
         "label": "Week 46", "kind": "weekly", "body_html": "<!doctype html><html><body><main><h1>Week 46</h1></main></body></html>",
         "body_text": "Week 46\nGeneration: 41 kWh", "unsubscribe_url": "https://api.example.com/auth/email/unsubscribe?token=t0k3n", "app_url": "https://app.example.com/",
@@ -119,3 +124,17 @@ def test_the_report_unsubscribe_link_must_be_https_or_http():
 def test_only_report_and_rule_notifications_can_be_switched_off_by_the_user():
     optional = {name for name, spec in TEMPLATES.items() if spec.optional_for_user}
     assert optional == {"report", "notification"}, "account-security and critical-alert emails must always be sent"
+
+
+def test_the_support_request_escapes_what_the_sender_typed_and_keeps_the_subject_on_one_line():
+    hostile = dict(CONTEXTS["support_request"], subject="Help\r\nBcc: evil@example.com", message="<img src=x onerror=alert(1)>")
+    out = render("support_request", hostile)
+    assert "\n" not in out.subject and "\r" not in out.subject and out.subject.startswith("[Support VLT-7K3QX9]")
+    assert "<img" not in out.html and "&lt;img" in out.html
+    assert "meera@example.com" in out.text, "support replies to the address in the body"
+
+
+def test_the_acknowledgement_repeats_only_the_reference_topic_and_reply_time():
+    out = render("support_ack", CONTEXTS["support_ack"])
+    assert "VLT-7K3QX9" in out.subject and "VLT-7K3QX9" in out.text
+    assert "Bills and tariff" in out.text and "within one business day" in out.text

@@ -1,22 +1,24 @@
 import { Pill } from '@/components/ui/Pill'
+import { storyCardsContent } from '@/content/landing'
 import { CardShell, Footnote, Metric } from './CardShell'
 
 export function CaptureCard() {
+  const t = storyCardsContent.capture
   return (
     <CardShell
-      title="Your home, right now"
+      title={t.title}
       aside={
         <Pill tone="success" live>
-          Live · updated 4 s ago
+          {t.live}
         </Pill>
       }
     >
       <div className="grid grid-cols-3 gap-4">
-        <Metric label="Solar" value="4.82" unit="kW" tone="solar" />
-        <Metric label="Home" value="2.10" unit="kW" tone="load" />
-        <Metric label="Export" value="1.52" unit="kW" tone="grid" />
+        <Metric label={t.solar} value="4.82" unit="kW" tone="solar" />
+        <Metric label={t.home} value="2.10" unit="kW" tone="load" />
+        <Metric label={t.export} value="1.52" unit="kW" tone="grid" />
       </div>
-      <Footnote>Inverter, battery, meter and 6 smart plugs</Footnote>
+      <Footnote>{t.footnote}</Footnote>
     </CardShell>
   )
 }

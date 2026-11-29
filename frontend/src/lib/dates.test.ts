@@ -1,10 +1,44 @@
 import { describe, expect, it } from 'vitest'
-import { formatDay, formatTime, greeting, isoDate, lastNDays, relativeAge, weekdayInitial } from './dates'
+import {
+  addDays,
+  calendarDayLabel,
+  formatDay,
+  formatTime,
+  greeting,
+  isoDate,
+  isoDateInZone,
+  lastNDays,
+  lastNDaysInZone,
+  relativeAge,
+  weekdayInitial,
+  weekdayShort,
+} from './dates'
 
 describe('dates', () => {
   it('formats local ISO dates and windows', () => {
     expect(isoDate(new Date(2026, 0, 5))).toBe('2026-01-05')
     expect(lastNDays(3, new Date(2026, 2, 1))).toEqual(['2026-02-27', '2026-02-28', '2026-03-01'])
+  })
+
+  it('builds calendar days in the home zone, not the browser zone', () => {
+    // 20:00 UTC on the 28th is already 01:30 on the 29th in India.
+    const late = new Date('2026-11-28T20:00:00Z')
+    expect(isoDateInZone(late, 'Asia/Kolkata')).toBe('2026-11-29')
+    expect(isoDateInZone(late, 'UTC')).toBe('2026-11-28')
+    expect(isoDateInZone(late, 'Not/AZone')).toBe(isoDate(late))
+    expect(lastNDaysInZone(7, 'Asia/Kolkata', late)).toEqual([
+      '2026-11-23',
+      '2026-11-24',
+      '2026-11-25',
+      '2026-11-26',
+      '2026-11-27',
+      '2026-11-28',
+      '2026-11-29',
+    ])
+    expect(addDays('2026-03-01', -1)).toBe('2026-02-28')
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01')
+    expect(weekdayShort('2026-11-29')).toBe('Sun')
+    expect(calendarDayLabel('2026-11-23')).toBe('Mon, 23 Nov')
   })
 
   it('describes data age for freshness badges', () => {

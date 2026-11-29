@@ -1,3 +1,4 @@
+import { siteContent } from '@/content/site'
 import { usePrefersReducedMotion } from '@/hooks/useMediaQuery'
 import { useLenis } from '@/hooks/useLenis'
 import { Navbar } from './Navbar'
@@ -5,17 +6,14 @@ import { Faq } from './sections/Faq'
 import { FeatureBento } from './sections/FeatureBento'
 import { FinalCta } from './sections/FinalCta'
 import { Footer } from './sections/Footer'
-import { ForInstallers } from './sections/ForInstallers'
-import { HowSuryaaAnswers } from './sections/HowSuryaaAnswers'
 import { NumbersBand } from './sections/NumbersBand'
-import { SafetyPrivacy } from './sections/SafetyPrivacy'
-import { ThreeSteps } from './sections/ThreeSteps'
 import { WhatIfTeaser } from './sections/WhatIfTeaser'
 import { PinnedStory } from './story/PinnedStory'
 
 export default function LandingPage() {
   const reducedMotion = usePrefersReducedMotion()
   useLenis(!reducedMotion)
+  const t = siteContent
 
   return (
     <div id="top">
@@ -23,18 +21,14 @@ export default function LandingPage() {
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-volta focus:px-4 focus:py-2 focus:text-obsidian"
       >
-        Skip to content
+        {t.skipToContent}
       </a>
       <Navbar />
       <main id="main">
         <PinnedStory />
         <NumbersBand />
         <FeatureBento />
-        <HowSuryaaAnswers />
-        <SafetyPrivacy />
-        <ThreeSteps />
         <WhatIfTeaser />
-        <ForInstallers />
         <Faq />
         <FinalCta />
       </main>

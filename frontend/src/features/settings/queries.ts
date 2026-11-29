@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { assistantApi } from '@/api/endpoints/assistant'
 import { authApi } from '@/api/endpoints/auth'
 import { qk } from '@/api/queryKeys'
+import { useHousehold } from '@/features/household/useHousehold'
 
 export function useEmailPreferences() {
   return useQuery({ queryKey: qk.emailPreferences, queryFn: authApi.emailPreferences })
@@ -15,16 +16,34 @@ export function useUpdateEmailPreferences() {
   })
 }
 
+/** What Suryaa remembers about the active home (memory is stored per home). */
 export function useMemory() {
-  return useQuery({ queryKey: qk.memory, queryFn: assistantApi.memory })
+  const householdId = useHousehold()
+  return useQuery({
+    queryKey: qk.memoryFor(householdId),
+    queryFn: () => assistantApi.memory(householdId),
+  })
 }
 
 export function useMemoryMutations() {
   const queryClient = useQueryClient()
+  const householdId = useHousehold()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: qk.memory })
   return {
-    remove: useMutation({ mutationFn: (id: string) => assistantApi.deleteMemory(id), onSuccess: invalidate }),
-    clear: useMutation({ mutationFn: assistantApi.clearMemory, onSuccess: invalidate }),
+    add: useMutation({
+      mutationFn: (text: string) => assistantApi.addMemory(text, householdId),
+      onSuccess: invalidate,
+    }),
+    update: useMutation({
+      mutationFn: ({ id, text }: { id: string; text: string }) =>
+        assistantApi.updateMemory(id, text, householdId),
+      onSuccess: invalidate,
+    }),
+    remove: useMutation({
+      mutationFn: (id: string) => assistantApi.deleteMemory(id, householdId),
+      onSuccess: invalidate,
+    }),
+    clear: useMutation({ mutationFn: () => assistantApi.clearMemory(householdId), onSuccess: invalidate }),
     clearHistory: useMutation({
       mutationFn: assistantApi.deleteAllConversations,
       onSuccess: () => queryClient.invalidateQueries({ queryKey: qk.conversations }),

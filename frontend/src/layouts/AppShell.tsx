@@ -4,6 +4,7 @@ import { Skeleton } from '@/components/app/States'
 import { PageTransition } from '@/components/motion/PageTransition'
 import { SuryaaWidget } from '@/features/suryaa/components/SuryaaWidget'
 import { LiveEnergyProvider } from '@/features/energy/LiveEnergyProvider'
+import { HomeNotice } from '@/features/household/HomeNotice'
 import { MobileTabBar } from './MobileTabBar'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
@@ -38,6 +39,7 @@ export function AppShell() {
         </div>
         <MobileTabBar />
         <SuryaaWidget />
+        <HomeNotice />
       </div>
     </LiveEnergyProvider>
   )

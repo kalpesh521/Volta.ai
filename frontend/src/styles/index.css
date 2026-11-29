@@ -4,6 +4,8 @@
 @import '@fontsource-variable/jetbrains-mono';
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+/* Short viewports (laptops at 768px and below): tighten vertical rhythm so forms fit without scrolling. */
+@custom-variant short (@media (max-height: 820px));
 
 @theme {
   --font-display: 'Space Grotesk Variable', 'Space Grotesk', Inter, sans-serif;
