@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { assistantApi, type Conversation } from '@/api/endpoints/assistant'
-import { ApiError, errorMessage } from '@/api/errors'
+import { errorMessage } from '@/api/errors'
 import { qk } from '@/api/queryKeys'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { Card } from '@/components/app/Card'
@@ -11,17 +11,8 @@ import { Button } from '@/components/ui/Button'
 import { TrashIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/cn'
 import { conversationsForHome, messagesToTurns, relativeWhen } from '../history'
+import { isHistoryDisabled, useConversations, useDeleteConversation } from '../queries'
 import { abortInFlightAsks, conversationLoaded, newConversation, selectConversationId } from '../suryaaSlice'
-
-const isHistoryDisabled = (error: unknown) => error instanceof ApiError && error.code === 'history_disabled'
-
-function useConversations() {
-  return useQuery({
-    queryKey: qk.conversations,
-    queryFn: assistantApi.conversations,
-    retry: (count, error) => !isHistoryDisabled(error) && count < 1,
-  })
-}
 
 /**
  * The stored conversations of the active home, newest first. Clicking one loads its turns and the next question
@@ -36,14 +27,14 @@ export function ConversationList({ householdId }: { householdId: string | null }
   const [openError, setOpenError] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Conversation | null>(null)
 
-  const remove = useMutation({
-    mutationFn: (id: string) => assistantApi.deleteConversation(id),
-    onSuccess: (_, id) => {
-      if (id === active) dispatch(newConversation())
-      setConfirm(null)
-      return queryClient.invalidateQueries({ queryKey: qk.conversations })
-    },
-  })
+  const remove = useDeleteConversation()
+  const removeConversation = (id: string) =>
+    remove.mutate(id, {
+      onSuccess: () => {
+        if (id === active) dispatch(newConversation())
+        setConfirm(null)
+      },
+    })
 
   const open = async (conversation: Conversation) => {
     if (opening) return
@@ -164,7 +155,7 @@ export function ConversationList({ householdId }: { householdId: string | null }
               size="sm"
               variant="danger"
               disabled={remove.isPending}
-              onClick={() => confirm && remove.mutate(confirm.id)}
+              onClick={() => confirm && removeConversation(confirm.id)}
             >
               {remove.isPending ? 'Deleting…' : 'Delete'}
             </Button>

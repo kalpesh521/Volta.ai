@@ -25,7 +25,7 @@ from app.agents_platform.ambient.narration import NarrationItem, Narrator, Narra
 from app.agents_platform.ambient.reporter.bill import estimate_bill
 from app.agents_platform.ambient.reporter.engine import build_report
 from app.agents_platform.ambient.reporter.notify import ReportEmailer
-from app.agents_platform.ambient.reporter.periods import Period, previous_period
+from app.agents_platform.ambient.reporter.periods import Period, PeriodKind, previous_period
 from app.agents_platform.ambient.reporter.render import render_html, render_text
 from app.agents_platform.ambient.reporter.service import ReportAlreadyExistsError, ReportService
 from app.ai.config import AISettings
@@ -88,6 +88,8 @@ class ReporterRunner:
         previous_days = await load_days(gateway, previous.days)
 
         profile, onboarding = gateway.profile(), gateway.onboarding_details()
+        # Net-metering banking runs month to month: the opening balance is what last month's report carried out.
+        banked_in = await service.banked_units_after(target.household_id, previous) if period.kind is PeriodKind.MONTHLY else 0.0
         bill = (
             estimate_bill(
                 totals=sum_days(days),
@@ -96,6 +98,7 @@ class ReporterRunner:
                 flat_rate=profile.tariff_rate,
                 export_credit=profile.export_credit_inr_per_kwh,
                 sanctioned_load_kw=onboarding.sanctioned_load_kw,
+                banked_units_in=banked_in,
             )
             if profile.grid_available
             else None

@@ -32,7 +32,7 @@ RULES = "rules"  # the Automation Rule agent's drafting prompt
 # name -> (versions in release order, default). The default is the version that has been measured.
 _REGISTERED: dict[str, tuple[tuple[str, ...], str]] = {
     ANSWER: (
-        (prompts.PROMPT_VERSION, prompts.PROMPT_VERSION_V5, prompts.PROMPT_VERSION_V6),
+        (prompts.PROMPT_VERSION, prompts.PROMPT_VERSION_V5, prompts.PROMPT_VERSION_V6, prompts.PROMPT_VERSION_V7),
         prompts.PROMPT_VERSION,
     ),
     ROUTER: ((prompts.PROMPT_VERSION,), prompts.PROMPT_VERSION),

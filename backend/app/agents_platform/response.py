@@ -9,13 +9,16 @@ from app.agents_platform.orchestration.state import SupervisorState
 from app.agents_platform.orchestration.synthesis import (
     all_citations,
     merge_freshness,
+    merge_payloads,
     usable,
 )
 from app.ai.config import LLMRole
 from app.agents_platform.agents.device_action.schemas import ActionResponse
+from app.modules.assistant.domain.evidence import build_evidence
 from app.modules.assistant.prompts import PROMPT_VERSION
 from app.modules.assistant.schemas import (
     AssistantAnswer,
+    EvidenceOut,
     FreshnessOut,
     GroundingOut,
     SourceOut,
@@ -74,6 +77,7 @@ def to_response(
         tools_used=[c.name for c in tool_calls if c.status == "ok"],
         analytics_used=list(dict.fromkeys(a for r in good for a in r.analytics_used)),
         sources=_sources(all_citations(good)),
+        evidence=_evidence(state, good),
         data_freshness=FreshnessOut(
             status=freshness.status.value,  # type: ignore[arg-type]
             data_time=freshness.data_time.isoformat() if freshness.data_time else None,
@@ -124,3 +128,11 @@ def _sources(passages: list[dict[str, Any]]) -> list[SourceOut]:
         except (TypeError, ValueError):
             continue
     return sources
+
+
+def _evidence(state: SupervisorState, good: list[AgentResult]) -> list[EvidenceOut]:
+    """The input values behind the answer, from the agents' own facts. None for a chat reply (greeting, refusal)."""
+    if (state.get("answer") or {}).get("format") == "chat":
+        return []
+    facts, analytics = merge_payloads(good)
+    return [EvidenceOut.model_validate(item) for item in build_evidence(facts, analytics)]

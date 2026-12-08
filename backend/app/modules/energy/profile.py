@@ -103,6 +103,34 @@ APPLIANCE_DEVICE_SPECS: dict[str, dict[str, Any]] = {
 }
 
 
+# Usable share of nameplate for an LFP pack (the BMS keeps ~5% as headroom). The owner's backup
+# reserve is NOT taken off here: the simulator applies it separately as the minimum SoC.
+DEFAULT_DEPTH_OF_DISCHARGE = 0.95
+
+# Default continuous C-rate for an LFP home battery: 1C (a 10 kWh pack moves up to 10 kW).
+DEFAULT_C_RATE = 1.0
+
+
+def battery_usable_kwh(capacity_kwh: float, onboarding_usable_kwh: object = None) -> float:
+    """Usable energy of the pack: the onboarding figure when given, else capacity x 0.95 DoD."""
+    if capacity_kwh <= 0:
+        return 0.0
+    try:
+        stated = float(onboarding_usable_kwh) if onboarding_usable_kwh is not None else 0.0
+    except (TypeError, ValueError):
+        stated = 0.0
+    if 0 < stated <= capacity_kwh:
+        return round(stated, 3)
+    return round(capacity_kwh * DEFAULT_DEPTH_OF_DISCHARGE, 3)
+
+
+def battery_power_limit_kw(inverter_kw: float, capacity_kwh: float, c_rate: float = DEFAULT_C_RATE) -> float:
+    """Charge/discharge ceiling: the smaller of the inverter rating and the pack's C-rate."""
+    if capacity_kwh <= 0 or inverter_kw <= 0:
+        return 0.0
+    return round(min(inverter_kw, capacity_kwh * c_rate), 3)
+
+
 def solar_capacity_kwp(panel_type: str, panel_qty: int) -> float:
     wp = PANEL_WP.get(panel_type, 400.0)
     return round(max(0, panel_qty) * wp / 1000.0, 3)
@@ -128,7 +156,8 @@ def build_simulator_profile(system: SolarSystem) -> SimulatorProfileOut:
     )
     capacity = float(battery.battery_capacity_kwh) if battery_present and battery else 0.0
     reserve = float(battery.reserve_pct) if battery_present and battery else 20.0
-    usable = round(capacity * max(0.0, (100.0 - reserve) / 100.0), 3) if capacity else 0.0
+    usable = battery_usable_kwh(capacity, getattr(battery, "usable_capacity_kwh", None)) if battery_present else 0.0
+    power_limit = battery_power_limit_kw(inverter_kw, capacity) if battery_present else 0.0
 
     grid_available = system.system_type != SystemType.OFF_GRID.value
     meter = system.grid_config.meter_type if system.grid_config else None
@@ -150,8 +179,8 @@ def build_simulator_profile(system: SolarSystem) -> SimulatorProfileOut:
         battery_capacity_kwh=capacity,
         battery_usable_capacity_kwh=usable,
         battery_minimum_soc_percent=min_soc,
-        battery_max_charge_power_kw=inverter_kw if battery_present else 0.0,
-        battery_max_discharge_power_kw=inverter_kw if battery_present else 0.0,
+        battery_max_charge_power_kw=power_limit,
+        battery_max_discharge_power_kw=power_limit,
         grid_available=grid_available,
         zero_export_mode=zero_export,
         location=system.location,

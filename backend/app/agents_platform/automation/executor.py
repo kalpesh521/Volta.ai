@@ -14,6 +14,10 @@ State is kept in memory between readings and written to the row only when it *ch
 cooling) or a rule fires, so a rule that is quiet costs no database writes. After a restart the stored state is read
 back; a corrupt value resets to inactive instead of stopping the worker.
 
+A home whose owner paused automation (the kill switch, `home_settings.py`) is not evaluated at all. The flag is read with
+the rules (so at most `cache_seconds` old) and read again, uncached, before anything that fired is acted on or recorded:
+a pause is never outrun by the cache.
+
 Run one worker per home set: two workers evaluating the same home would both fire (see `worker.py`).
 """
 from __future__ import annotations
@@ -36,6 +40,7 @@ from app.agents_platform.automation.models import AutomationRuleDef
 from app.agents_platform.automation.readings import Reading
 from app.agents_platform.automation.state import RuleState
 from app.agents_platform.automation.evaluator import evaluate_all
+from app.agents_platform.automation.home_settings import is_home_paused
 from app.core.metrics import AUTOMATION_EVALUATIONS, AUTOMATION_FIRINGS
 from app.modules.assistant.notifications.deliver import save_notification
 
@@ -61,6 +66,7 @@ class _Loaded:
 class _Cache:
     loaded_at: float
     rules: dict[str, _Loaded] = field(default_factory=dict)
+    paused: bool = False
 
 
 @dataclass
@@ -70,6 +76,7 @@ class ExecutionResult:
     notified: int = 0
     suggested: int = 0
     paused: int = 0
+    home_paused: bool = False  # the owner paused automation for this home: nothing was evaluated or acted on
 
 
 def _utcnow() -> datetime:
@@ -114,8 +121,13 @@ class RuleExecutor:
         """Evaluate one reading of one home. `device_names` (id -> name) wording for suggestions, if the caller has it."""
         now = now or _utcnow()
         self._names_now = device_names
-        loaded = await self._rules(db, household_id)
+        cache = await self._load(db, household_id)
         result = ExecutionResult()
+        if cache.paused:
+            AUTOMATION_EVALUATIONS.labels(outcome="home_paused").inc()
+            result.home_paused = True
+            return result
+        loaded = cache.rules
         if not loaded:
             AUTOMATION_EVALUATIONS.labels(outcome="no_rules").inc()
             return result
@@ -125,6 +137,11 @@ class RuleExecutor:
         new_states, firings = evaluate_all(list(rules.values()), states, reading, now)
         result.evaluated = len(rules)
         AUTOMATION_EVALUATIONS.labels(outcome="evaluated").inc()
+
+        if firings and await is_home_paused(db, household_id):  # paused since the cache was filled: drop this tick
+            self.forget(household_id)
+            AUTOMATION_EVALUATIONS.labels(outcome="home_paused").inc()
+            return ExecutionResult(home_paused=True)
 
         fired_ids = {f.rule_id for f in firings}
         for key, item in loaded.items():
@@ -145,10 +162,15 @@ class RuleExecutor:
 
     # --- loading -----------------------------------------------------------------------------------------
 
-    async def _rules(self, db: AsyncSession, household_id: str) -> dict[str, _Loaded]:
+    async def _load(self, db: AsyncSession, household_id: str) -> _Cache:
         cached = self._cache.get(household_id)
         if cached is not None and self._monotonic() - cached.loaded_at < self._cache_seconds:
-            return cached.rules
+            return cached
+        if await is_home_paused(db, household_id):
+            # Rules are not loaded while paused; the states kept from before carry over to the resume.
+            paused = _Cache(self._monotonic(), cached.rules if cached else {}, paused=True)
+            self._cache[household_id] = paused
+            return paused
         rows = (
             await db.execute(
                 select(AutomationRuleDef).where(
@@ -170,8 +192,9 @@ class RuleExecutor:
             known = previous.get(row.rule_id)
             state = known.state if known and known.fingerprint == row.fingerprint else _state_from_row(row)
             rules[row.rule_id] = _Loaded(row.id, row.user_id, rule, row.fingerprint, state)
-        self._cache[household_id] = _Cache(self._monotonic(), rules)
-        return rules
+        fresh = _Cache(self._monotonic(), rules)
+        self._cache[household_id] = fresh
+        return fresh
 
     async def _persist(self, db: AsyncSession, item: _Loaded, *, fired: bool, now: datetime) -> None:
         row = await db.get(AutomationRuleDef, item.row_id)

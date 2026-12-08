@@ -41,6 +41,7 @@ class RecommendationOut(BaseModel):
     seen_at: datetime | None = None
     dismissed_at: datetime | None = None
     acted_at: datetime | None = None
+    snooze_until: datetime | None = None  # hidden from the open list until then ("Remind me later")
 
     @classmethod
     def from_row(cls, row: RecommendationRow, now: datetime) -> RecommendationOut:
@@ -66,6 +67,7 @@ class RecommendationOut(BaseModel):
             seen_at=opt(row.seen_at),
             dismissed_at=opt(row.dismissed_at),
             acted_at=opt(row.acted_at),
+            snooze_until=opt(row.snooze_until),
         )
 
 
@@ -73,3 +75,13 @@ class RecommendationListOut(BaseModel):
     household_id: str
     items: list[RecommendationOut]
     count: int
+
+
+class RecommendationHistoryOut(BaseModel):
+    """What the user acted on or dismissed in the last `days` days (expired or not), and how many they acted on."""
+
+    household_id: str
+    days: int
+    items: list[RecommendationOut]
+    count: int
+    acted_count: int

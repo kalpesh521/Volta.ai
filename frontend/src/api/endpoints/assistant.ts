@@ -16,7 +16,8 @@ export type ActionProposal = {
   duration_minutes: number | null
   level_percent: number | null
   reasons: string[]
-  checks: Record<string, unknown>
+  /** Safety check name → outcome, as `device_action/safety.py` reports it. */
+  checks: Record<string, 'pass' | 'fail' | 'not_applicable' | 'blocked' | 'off'>
   message: string
   expires_at: string | null
 }
@@ -79,14 +80,16 @@ export type MemoryList = {
 /** Memory is per home: `household_id` picks one of the caller's homes, omitted = their primary home. */
 const homeQuery = (householdId?: string | null) => (householdId ? { household_id: householdId } : undefined)
 
+const listConversations = (householdId: string | null) =>
+  request<{ conversations: Conversation[]; count: number; retention_days: number }>('/v2/assistant/conversations', {
+    query: { limit: 30, household_id: householdId },
+  })
+
 export const assistantApi = {
-  conversations: () =>
-    request<{ conversations: Conversation[]; count: number; retention_days: number }>(
-      '/v2/assistant/conversations',
-      {
-        query: { limit: 30 },
-      },
-    ),
+  /** All of the caller's conversations (every home). Takes no argument so it can be a `queryFn` as is. */
+  conversations: () => listConversations(null),
+  /** Only that home's conversations. */
+  conversationsForHome: (householdId: string | null) => listConversations(householdId),
   messages: (conversationId: string) =>
     request<{ conversation_id: string; messages: ConversationMessage[] }>(
       `/v2/assistant/conversations/${conversationId}/messages`,
@@ -113,11 +116,16 @@ export const assistantApi = {
     request<void>(`/v2/assistant/memory/${id}`, { method: 'DELETE', query: homeQuery(householdId) }),
   clearMemory: (householdId?: string | null) =>
     request<{ deleted: number }>('/v2/assistant/memory', { method: 'DELETE', query: homeQuery(householdId) }),
-  confirmAction: (proposalId: string, confirmed: boolean) =>
+  /** `householdId` is the home the proposal was made for (the server also accepts any of the caller's homes). */
+  confirmAction: (proposalId: string, confirmed: boolean, householdId?: string | null) =>
     request<ActionProposal>(`/assistant/actions/${proposalId}/confirm`, {
       method: 'POST',
       body: { confirmed },
+      query: homeQuery(householdId),
     }),
-  rejectAction: (proposalId: string) =>
-    request<ActionProposal>(`/assistant/actions/${proposalId}/reject`, { method: 'POST' }),
+  rejectAction: (proposalId: string, householdId?: string | null) =>
+    request<ActionProposal>(`/assistant/actions/${proposalId}/reject`, {
+      method: 'POST',
+      query: homeQuery(householdId),
+    }),
 }

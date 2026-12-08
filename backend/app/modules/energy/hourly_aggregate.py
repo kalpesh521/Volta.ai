@@ -21,7 +21,11 @@ from typing import Iterable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.modules.energy.daily_aggregate import _totals
+from app.modules.energy.daily_aggregate import (
+    TICK_INTERVAL_HOURS_SQL,
+    _totals,
+    covered_minutes_of,
+)
 from app.modules.energy.schemas import EnergyTotals, TelemetryRecord
 
 HOUR = timedelta(hours=1)
@@ -37,11 +41,11 @@ def _hour_start(start: datetime, index: int) -> datetime:
     return (_utc(start) + index * HOUR).astimezone(start.tzinfo)
 
 _HOURLY_SQL = text(
-    """
+    f"""
     SELECT
         floor(extract(epoch FROM (time - CAST(:start AS timestamptz))) / 3600)::int AS bucket,
         count(*) AS reading_count,
-        count(DISTINCT date_trunc('minute', time)) AS covered_minutes,
+        coalesce(sum({TICK_INTERVAL_HOURS_SQL}), 0) * 60 AS covered_minutes,
         coalesce(sum(solar_energy_interval_kwh), 0) AS solar,
         coalesce(sum(home_consumption_interval_kwh), 0) AS home,
         coalesce(sum(grid_import_interval_kwh), 0) AS imported,
@@ -99,9 +103,6 @@ def aggregate_hours_records(
         if not group:
             out.append(_empty(start, index))
             continue
-        minutes = {
-            row.timestamp.replace(second=0, microsecond=0).timestamp() for row in group
-        }
         solar = home = imported = exported = charge = discharge = 0.0
         for row in group:
             solar += row.solar_energy_interval_kwh
@@ -114,7 +115,7 @@ def aggregate_hours_records(
             HourAggregate(
                 hour_start=_hour_start(start, index),
                 reading_count=len(group),
-                covered_minutes=len(minutes),
+                covered_minutes=covered_minutes_of(group),
                 totals=_totals(solar, home, imported, exported, charge, discharge),
             )
         )
@@ -141,7 +142,7 @@ async def aggregate_hours_timescale(
         out[index] = HourAggregate(
             hour_start=_hour_start(start, index),
             reading_count=int(row["reading_count"] or 0),
-            covered_minutes=int(row["covered_minutes"] or 0),
+            covered_minutes=int(round(float(row["covered_minutes"] or 0))),
             totals=_totals(
                 float(row["solar"] or 0.0),
                 float(row["home"] or 0.0),

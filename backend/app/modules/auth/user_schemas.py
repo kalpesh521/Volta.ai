@@ -2,7 +2,9 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class UserCreate(BaseModel):
@@ -22,3 +24,14 @@ class UserOut(BaseModel):
     email_verified: bool
     email_reports_enabled: bool
     created_at: datetime
+    # Whether password sign-in is set up. False for a Google-only account, which confirms sensitive changes differently
+    # (see `AccountDeletionRequest`). Never the hash itself.
+    has_password: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_user_row(cls, data: Any) -> Any:
+        if isinstance(data, dict) or not hasattr(data, "hashed_password"):
+            return data
+        fields = {name: getattr(data, name) for name in cls.model_fields if name != "has_password"}
+        return {**fields, "has_password": data.hashed_password is not None}

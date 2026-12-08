@@ -28,6 +28,8 @@ class ReportSummaryOut(BaseModel):
     import_kwh: float
     export_kwh: float
     self_consumption_percent: float | None
+    days_with_data: int  # the report's real state: complete when it equals `days_expected`
+    days_expected: int
 
     @classmethod
     def from_row(cls, row: ReportRow) -> ReportSummaryOut:
@@ -48,6 +50,8 @@ class ReportSummaryOut(BaseModel):
             import_kwh=body.totals.import_kwh,
             export_kwh=body.totals.export_kwh,
             self_consumption_percent=body.totals.self_consumption_percent,
+            days_with_data=body.coverage.days_with_data,
+            days_expected=body.coverage.days_expected,
         )
 
 

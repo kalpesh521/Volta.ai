@@ -28,6 +28,28 @@ export function systemKind(
 export const hasGrid = (kind: SystemKind | null) => kind === 'on_grid' || kind === 'hybrid'
 export const hasBattery = (kind: SystemKind | null) => kind === 'off_grid' || kind === 'hybrid'
 
+/** False for a "No export" meter: no export figures, chart series or credit lines are shown for it. */
+export const exportsToGrid = (profile: Pick<EnergyProfile, 'zero_export_mode'> | null | undefined) =>
+  !profile?.zero_export_mode
+
+/** Grid states the backend treats as an outage (mirrors GRID_OUTAGE_STATES), for payloads without `grid.available`. */
+const GRID_OUTAGE_STATES = new Set(['outage', 'off', 'disconnected', 'islanded'])
+const GRID_OUTAGE_PATTERN = /down|offline|outage|unavailable/i
+
+/**
+ * True only for a grid-connected home whose grid cannot supply it right now. Off-grid homes ("off_grid") are never
+ * "down". Uses the server's `grid.available` when present, else the status text.
+ */
+export function isGridDown(
+  live: { grid: Pick<LiveEnergy['grid'], 'status' | 'available'> } | null | undefined,
+): boolean {
+  if (!live) return false
+  const status = live.grid.status.trim().toLowerCase()
+  if (status === 'off_grid') return false
+  if (typeof live.grid.available === 'boolean') return !live.grid.available
+  return GRID_OUTAGE_STATES.has(status) || GRID_OUTAGE_PATTERN.test(status)
+}
+
 export const SYSTEM_KIND_LABEL: Record<SystemKind, string> = {
   on_grid: 'On-grid',
   off_grid: 'Off-grid',
@@ -50,7 +72,7 @@ export type GridFlow = {
 
 export function gridFlow(live: LiveEnergy, kind: SystemKind | null): GridFlow {
   if (kind === 'off_grid' || live.grid.status === 'off_grid') return { state: 'not_connected', powerKw: 0 }
-  if (/down|offline|outage|unavailable/i.test(live.grid.status)) return { state: 'outage', powerKw: 0 }
+  if (isGridDown(live)) return { state: 'outage', powerKw: 0 }
   const net = live.grid.import_power_kw - live.grid.export_power_kw
   if (Math.abs(net) < FLOW_EPSILON_KW) return { state: 'idle', powerKw: 0 }
   return { state: net > 0 ? 'importing' : 'exporting', powerKw: Math.abs(net) }

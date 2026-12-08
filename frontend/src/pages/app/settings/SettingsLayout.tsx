@@ -6,7 +6,7 @@ const TABS = [
   { to: '/app/settings', label: 'Profile & home', end: true },
   { to: '/app/settings/tariff', label: 'Tariff' },
   { to: '/app/settings/notifications', label: 'Notifications' },
-  { to: '/app/settings/access', label: 'Roles, access & privacy' },
+  { to: '/app/settings/access', label: 'Privacy & data' },
 ]
 
 export default function SettingsLayout() {

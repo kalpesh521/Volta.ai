@@ -5,7 +5,29 @@ import { socketUrl } from '@/api/ws'
 
 export type SocketStatus = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'offline'
 
-type Snapshot = { status: SocketStatus; lastMessageAt: number | null }
+/**
+ * Connection state only. How fresh the data is comes from the reading's own timestamp (see `useLiveFreshness`):
+ * the server replays the last stored tick on every (re)connect, which can be hours old, so "a message just arrived"
+ * never means "the data is live".
+ */
+type Snapshot = { status: SocketStatus }
+
+type TelemetryMessage = { type: 'telemetry'; live: LiveEnergy; snapshot?: boolean; stale?: boolean }
+
+/** The live payload of a socket frame, or null for pings, errors and anything malformed. */
+export function parseTelemetry(raw: unknown): LiveEnergy | null {
+  if (typeof raw !== 'string') return null
+  let message: unknown
+  try {
+    message = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!message || typeof message !== 'object') return null
+  const { type, live } = message as Partial<TelemetryMessage>
+  if (type !== 'telemetry' || !live || typeof live !== 'object' || typeof live.timestamp !== 'string') return null
+  return live
+}
 type Options = {
   householdId: string | null
   getToken: () => string | null
@@ -20,7 +42,7 @@ export class LiveSocket {
   private retry = 0
   private timer: ReturnType<typeof setTimeout> | null = null
   private closed = false
-  private snapshot: Snapshot = { status: 'idle', lastMessageAt: null }
+  private snapshot: Snapshot = { status: 'idle' }
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly options: Options) {}
@@ -45,8 +67,9 @@ export class LiveSocket {
     this.set({ status: 'idle' })
   }
 
-  private set(next: Partial<Snapshot>) {
-    this.snapshot = { ...this.snapshot, ...next }
+  private set(next: Snapshot) {
+    if (next.status === this.snapshot.status) return
+    this.snapshot = next
     this.listeners.forEach((listener) => listener())
   }
 
@@ -60,12 +83,11 @@ export class LiveSocket {
     this.socket = socket
 
     socket.onmessage = (event: MessageEvent<string>) => {
-      const message = JSON.parse(event.data) as { type: string; live?: LiveEnergy }
-      if (message.type === 'telemetry' && message.live) {
-        this.retry = 0
-        this.options.queryClient.setQueryData(qk.energy.live(this.options.householdId), message.live)
-        this.set({ status: 'live', lastMessageAt: Date.now() })
-      }
+      const live = parseTelemetry(event.data)
+      if (!live) return
+      this.retry = 0
+      this.options.queryClient.setQueryData(qk.energy.live(this.options.householdId), live)
+      this.set({ status: 'live' })
     }
 
     socket.onclose = async (event) => {

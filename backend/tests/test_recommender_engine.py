@@ -21,7 +21,9 @@ from app.agents_platform.ambient.recommender.engine import (
 from app.agents_platform.ambient.recommender.models import (
     MAX_RECOMMENDATIONS,
     OPTIMIZER_KINDS,
+    ExportSettlement,
     HistorySummary,
+    HomeTraits,
     Kind,
     RecommenderInputs,
 )
@@ -62,8 +64,15 @@ def history(days=5, solar=12.0, export=2.0):
     return HistorySummary(days=days, avg_solar_kwh=solar, avg_consumption_kwh=10.0, avg_import_kwh=4.0, avg_export_kwh=export)
 
 
+# A home where every rule can pay off: a battery and a time-of-day tariff on net billing.
+EVERY_RULE_PAYS = HomeTraits(battery_present=True, tod_tariff=True, export=ExportSettlement.NET_BILLING)
+
+
 def inputs(**kw) -> RecommenderInputs:
-    base = dict(now=NOW, forecast=forecast_facts(), optimizer=optimizer_facts(), history=history(), optimizer_allowed=True)
+    base = dict(
+        now=NOW, forecast=forecast_facts(), optimizer=optimizer_facts(), history=history(), optimizer_allowed=True,
+        home=EVERY_RULE_PAYS,
+    )
     base.update(kw)
     return RecommenderInputs(**base)
 
@@ -238,6 +247,42 @@ def test_surplus_and_evening_rules_need_enough_energy_to_matter():
     )
     assert not build_candidates(inputs(optimizer=None, history=None, forecast=small))
     assert len(build_candidates(inputs(optimizer=None, history=None, forecast=forecast_facts()))) == 2
+
+
+# ----------------------------------------------------------------------------- gated on the home
+
+
+def evening(home):
+    return [c.kind for c in build_candidates(inputs(optimizer=None, history=None, home=home))].count(Kind.EVENING_SHORTFALL)
+
+
+def self_use(home):
+    got = build_candidates(inputs(optimizer=None, forecast=None, history=history(solar=10.0, export=4.0), home=home))
+    return [c.kind for c in got].count(Kind.RAISE_SELF_CONSUMPTION)
+
+
+def test_the_evening_tip_needs_a_battery_or_a_time_of_day_tariff():
+    on_grid_flat = HomeTraits(battery_present=False, tod_tariff=False, export=ExportSettlement.NET_METERING)
+    assert evening(on_grid_flat) == 0, "an on-grid home without battery on a flat tariff pays the same at 19:00 as at 12:00"
+    assert evening(HomeTraits(battery_present=True)) == 1
+    assert evening(HomeTraits(tod_tariff=True)) == 1
+    assert evening(None) == 0, "unknown homes get no gated advice"
+
+
+@pytest.mark.parametrize(
+    "home, fires",
+    [
+        (HomeTraits(export=ExportSettlement.NET_METERING), False),  # export offsets import 1:1 at retail
+        (HomeTraits(export=ExportSettlement.GROSS), False),  # every unit is sold anyway
+        (HomeTraits(export=ExportSettlement.UNKNOWN), False),
+        (HomeTraits(export=ExportSettlement.NET_BILLING), True),  # export earns less than retail
+        (HomeTraits(export=ExportSettlement.NO_EXPORT), True),
+        (HomeTraits(export=ExportSettlement.NET_METERING, tod_tariff=True), True),
+        (None, False),
+    ],
+)
+def test_the_self_consumption_tip_needs_export_to_be_worth_less_than_retail(home, fires):
+    assert self_use(home) == int(fires)
 
 
 def test_custom_thresholds_apply():

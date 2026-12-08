@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { SuryaaOrb } from '@/components/app/Brand'
-import { CloseIcon, EditIcon, ExpandIcon, MinimizeIcon, ShieldIcon } from '@/components/ui/icons'
+import { CloseIcon, EditIcon, ExpandIcon, MinimizeIcon } from '@/components/ui/icons'
 import { selectUser } from '@/features/auth/authSlice'
 import { useLiveSocketStatus } from '@/features/energy/liveSocketContext'
 import { useLiveEnergy } from '@/features/energy/queries'
@@ -82,10 +82,6 @@ function Welcome() {
           ))}
         </ul>
       </div>
-      <p className="flex items-start gap-2 text-[11px] text-mute">
-        <ShieldIcon size={14} className="mt-px shrink-0 text-success" />
-        Suryaa never switches an appliance without your confirmation.
-      </p>
     </div>
   )
 }

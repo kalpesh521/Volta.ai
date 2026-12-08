@@ -40,11 +40,3 @@ export function Badge({
     </span>
   )
 }
-
-export function SampleBadge({ className }: { className?: string }) {
-  return (
-    <Badge tone="neutral" className={cn('font-mono uppercase tracking-[0.06em]', className)}>
-      Sample data
-    </Badge>
-  )
-}

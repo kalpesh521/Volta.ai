@@ -1,7 +1,7 @@
 """
 Conversation history: the chat screen's list of earlier conversations, owner-scoped.
 
-  GET    /v2/assistant/conversations                       the caller's conversations that have stored turns
+  GET    /v2/assistant/conversations                       the caller's conversations that have stored turns (?household_id=)
   GET    /v2/assistant/conversations/export                everything stored for the caller, as a JSON download
   GET    /v2/assistant/conversations/{id}/messages         the turns of one conversation, oldest first
   DELETE /v2/assistant/conversations/{id}                  hard delete one conversation: turns, row and checkpoints
@@ -51,10 +51,17 @@ def get_history_store(
 async def list_conversations(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    household_id: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only this home's conversations. Omit for all of them. Another user's home simply matches nothing.",
+    ),
     user: User = Depends(get_current_user),
     store: HistoryStore = Depends(get_history_store),
 ) -> ConversationListOut:
-    conversations = await store.list_conversations(user.id, limit=limit, offset=offset)
+    conversations = await store.list_conversations(
+        user.id, limit=limit, offset=offset, household_id=(household_id or "").strip() or None
+    )
     return ConversationListOut(
         conversations=conversations, count=len(conversations), retention_days=store.retention_days
     )

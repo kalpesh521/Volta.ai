@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.ai.config import ai_settings
+from app.modules.assistant.domain.answer_format import LEGACY_FORMAT, AnswerFormat
 
 
 class AskRequest(BaseModel):
@@ -22,11 +23,26 @@ class AskRequest(BaseModel):
 
 
 class AssistantAnswer(BaseModel):
-    observation: str
-    explanation: str
-    recommendation: str
-    estimated_impact: str
+    """
+    One answer. Read `summary` first: it answers the question in one or two sentences. `format` says which of the
+    other fields matter (see `domain/answer_format.py`); the four older fields stay for v1 clients and may be empty.
+    """
+
+    format: AnswerFormat = LEGACY_FORMAT
+    summary: str = ""
+    observation: str = ""
+    explanation: str = ""
+    recommendation: str = ""
+    estimated_impact: str = ""
     data_time: str
+
+
+class EvidenceOut(BaseModel):
+    """One input value the answer was worked out from, for the "How I worked this out" panel. Built by code, not the model."""
+
+    label: str
+    value: float | str
+    unit: str | None = None
 
 
 class SourceOut(BaseModel):
@@ -96,6 +112,9 @@ class AssistantResponse(BaseModel):
     analytics_used: list[str]
     data_freshness: FreshnessOut
     sources: list[SourceOut] = Field(default_factory=list)
+    evidence: list[EvidenceOut] = Field(
+        default_factory=list, description="The input values behind the answer, for display. Empty for chat replies."
+    )
     meta: AssistantMeta
 
 

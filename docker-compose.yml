@@ -287,6 +287,27 @@ services:
         limits:
           memory: 256m
 
+  alert-worker:
+    # Evaluates every home's alert rules once a minute (power cut, low battery in a cut, voltage / frequency out of band,
+    # import near the sanctioned load, inverter offline in daylight, low solar, daily underperformance), so alerts no
+    # longer wait for "Check now". Also sends emails held back by a user's quiet hours. Copies elect one leader through the
+    # same Redis lease as the automation worker; keep one replica (backend/app/workers/alerts.py). ALERTS_INTERVAL_SECONDS.
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_METRICS_PORT: "9100"
+    command: ["python", "-m", "app.workers.alerts"]
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 256m
+
   ambient:
     # The Recommender (tracker 4.4): daily recommendations per home, and one extra run after a major event notification.
     # Every AI_RECOMMENDER_INTERVAL_SECONDS it looks for homes without today's run, takes AI_RECOMMENDER_BATCH_SIZE of them

@@ -15,14 +15,24 @@ from datetime import datetime, timezone
 
 from decimal import Decimal
 
+from pydantic import ValidationError
+
+from app.agents_platform.agents.bill_tariff.home import (
+    DETAIL_COLUMNS,
+    HomeTariff,
+    TariffConfigError,
+    detail_to_columns,
+    validate_detail,
+)
 from app.core.config import settings
 from app.core.exceptions import (
+    AppError,
     ForbiddenError,
     OnboardingAlreadyCompleteError,
     OnboardingNotFoundError,
     SystemTypeConflictError,
 )
-from app.modules.onboarding.enums import OnboardingStep, SystemType
+from app.modules.onboarding.enums import MeterType, OnboardingStep, SystemType, TariffType
 from app.modules.onboarding.models import SolarSystem
 from app.modules.onboarding.repository import OnboardingRepository
 from app.modules.onboarding.schemas import (
@@ -45,6 +55,41 @@ def _default_energy_charge() -> Decimal:
 
 def _default_export_credit() -> Decimal:
     return Decimal(str(settings.DEFAULT_EXPORT_CREDIT_INR_PER_KWH))
+
+
+_SETTLEMENT_TO_METER = {
+    "net_metering": MeterType.NET_METERING.value,
+    "net_billing": MeterType.NET_METERING.value,  # a bidirectional meter; exports are paid instead of banked
+    "gross_metering": MeterType.GROSS_METERING.value,
+    "no_export": MeterType.NO_EXPORT.value,
+}
+
+
+def _merged_detail(data: GridStepIn, existing: object | None, meter_type: str) -> dict[str, object]:
+    """Detail fields the request sent (null clears) over the saved ones (a field left out keeps its value)."""
+    sent = data.model_fields_set
+    merged: dict[str, object] = {}
+    for name in DETAIL_COLUMNS:
+        if name in sent:
+            merged[name] = getattr(data, name)
+        else:
+            merged[name] = getattr(existing, name, None) if existing is not None else None
+    # A saved settlement mode that contradicts a newly chosen meter type gives way to the meter type.
+    mode = merged.get("settlement_mode")
+    if "settlement_mode" not in sent and mode and _SETTLEMENT_TO_METER.get(str(mode)) != meter_type:
+        merged["settlement_mode"] = None
+    return merged
+
+
+def _tariff_type(chosen: str, home: HomeTariff) -> str:
+    """The label follows what is actually priced: ToD windows -> Time-of-use, several slabs -> Slab-based."""
+    if home.tod_windows:
+        return TariffType.TIME_OF_USE.value
+    if home.slabs and len(home.slabs) > 1:
+        return TariffType.SLAB_BASED.value
+    if chosen != TariffType.FLAT_RATE.value and (home.slabs is not None or home.tod_windows is not None):
+        return TariffType.FLAT_RATE.value  # detail was saved and has neither: it is a flat rate
+    return chosen
 
 
 def _resolve_rate(
@@ -197,22 +242,42 @@ class OnboardingService:
             )
 
         existing = system.grid_config
+        energy = _resolve_rate(
+            data.energy_charge_inr_per_kwh,
+            existing.energy_charge_inr_per_kwh if existing else None,
+            _default_energy_charge(),
+        )
+        export = _resolve_rate(
+            data.export_credit_inr_per_kwh,
+            existing.export_credit_inr_per_kwh if existing else None,
+            _default_export_credit(),
+        )
+        meter_type = data.meter_type.value
+        detail = _merged_detail(data, existing, meter_type)
+        if detail.get("settlement_mode"):
+            meter_type = _SETTLEMENT_TO_METER[detail["settlement_mode"]]
+        try:
+            home = HomeTariff(
+                energy_charge_inr_per_kwh=energy,
+                export_credit_inr_per_kwh=export,
+                sanctioned_load_kw=data.sanctioned_load_kw,
+                meter_type=meter_type,
+                discom=data.discom,
+                **detail,
+            )
+            validate_detail(home)
+        except (ValidationError, TariffConfigError) as exc:
+            message = str(exc) if isinstance(exc, TariffConfigError) else "The saved tariff detail is not valid."
+            raise AppError(message, code="invalid_tariff") from exc
         await self.repo.upsert_grid(
             system=system,
-            meter_type=data.meter_type.value,
+            meter_type=meter_type,
             sanctioned_load_kw=data.sanctioned_load_kw,
-            tariff_type=data.tariff_type.value,
+            tariff_type=_tariff_type(data.tariff_type.value, home),
             discom=data.discom,
-            energy_charge_inr_per_kwh=_resolve_rate(
-                data.energy_charge_inr_per_kwh,
-                existing.energy_charge_inr_per_kwh if existing else None,
-                _default_energy_charge(),
-            ),
-            export_credit_inr_per_kwh=_resolve_rate(
-                data.export_credit_inr_per_kwh,
-                existing.export_credit_inr_per_kwh if existing else None,
-                _default_export_credit(),
-            ),
+            energy_charge_inr_per_kwh=energy,
+            export_credit_inr_per_kwh=export,
+            detail=detail_to_columns(home),
         )
         await self.repo.update_system(system, last_step=OnboardingStep.GRID.value)
         return system
@@ -327,7 +392,7 @@ class OnboardingService:
                 if system.battery_config else None
             ),
             grid=(
-                GridConfigOut.model_validate(system.grid_config)
+                GridConfigOut.from_row(system.grid_config)
                 if system.grid_config else None
             ),
             appliances=[

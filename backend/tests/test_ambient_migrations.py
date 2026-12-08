@@ -54,6 +54,7 @@ def migrated_metadata() -> sa.MetaData:
         with Operations.context(context):
             load("202611150001_recommendations").upgrade()
             load("202611150002_reports").upgrade()
+            load("2026120406_recommendation_snooze").upgrade()
         reflected = sa.MetaData()
         reflected.reflect(connection)
     return reflected
@@ -80,8 +81,12 @@ def test_the_downgrades_remove_everything_they_created():
     with engine.begin() as connection:
         with Operations.context(MigrationContext.configure(connection)):
             first, second = load("202611150001_recommendations"), load("202611150002_reports")
+            snooze = load("2026120406_recommendation_snooze")
             first.upgrade()
             second.upgrade()
+            snooze.upgrade()
+            snooze.downgrade()
+            assert "snooze_until" not in {c["name"] for c in sa.inspect(connection).get_columns("recommendations")}
             second.downgrade()
             first.downgrade()
         assert sa.inspect(connection).get_table_names() == []

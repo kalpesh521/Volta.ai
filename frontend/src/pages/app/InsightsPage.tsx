@@ -1,154 +1,146 @@
-import { SampleBadge } from '@/components/app/Badge'
+import { Link } from 'react-router'
+import type { Forecast } from '@/api/endpoints/insights'
+import { errorMessage } from '@/api/errors'
+import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
-import { ProgressBar } from '@/components/app/Choice'
 import { PageHeader } from '@/components/app/PageHeader'
+import { EmptyState, ErrorState, Skeleton } from '@/components/app/States'
 import { StatTile } from '@/components/app/StatTile'
 import { AreaChart } from '@/components/charts/AreaChart'
-import { PairedBars } from '@/components/charts/Bars'
-import { CarIcon, SunIcon, WasherIcon, WaterIcon } from '@/components/ui/icons'
-import { selfPowered } from '@/features/energy/derive'
-import { useDailySummary, useEnergyProfile } from '@/features/energy/queries'
-import { systemKind } from '@/features/energy/systemView'
-import { formatInr } from '@/lib/format'
-import { SAMPLE } from '@/mocks'
+import { SunIcon } from '@/components/ui/icons'
+import { useEnergyProfile } from '@/features/energy/queries'
+import { hasBattery, systemKind } from '@/features/energy/systemView'
+import { useForecast } from '@/features/insights/forecastQueries'
+import { axisLabels, batteryHeadline, savingLabel } from '@/features/insights/forecastView'
+import { formatNumber } from '@/lib/format'
 
-const ICONS = { water: WaterIcon, washer: WasherIcon, car: CarIcon } as const
+type SectionProps = { data: Forecast }
+
+function ForecastCard({ data }: SectionProps) {
+  if (data.forecast_status !== 'ok' || !data.points.length) {
+    return (
+      <Card title="Solar forecast · next 24 h">
+        <EmptyState icon={<SunIcon />} title="No forecast yet" body={data.forecast_note ?? 'Check back in a few minutes.'} />
+      </Card>
+    )
+  }
+  return (
+    <Card title={`Solar forecast · next ${data.hours} h`} action={<span className="text-[10px] text-mute">Low · likely · high</span>}>
+      <AreaChart
+        ariaLabel={`Solar forecast for the next ${data.hours} hours with its likely range`}
+        points={data.points.map((p, i) => ({ x: i, y: p.likely, low: p.low, high: p.high }))}
+        band
+        dashed
+        height={170}
+        xLabels={axisLabels(data.points.map((p) => p.hour))}
+      />
+    </Card>
+  )
+}
+
+function BatteryCard({ data }: SectionProps) {
+  const plan = data.battery_plan
+  return (
+    <Card title="Battery plan · next 24 h" action={plan && <span className="text-[10px] text-mute">{batteryHeadline(plan)}</span>}>
+      {plan ? (
+        <AreaChart
+          ariaLabel="Planned battery level through the next 24 hours"
+          points={plan.points.map((p, i) => ({ x: i, y: p.soc }))}
+          color="#FF6A13"
+          yMax={100}
+          threshold={{ value: plan.reserve_percent, label: `${Math.round(plan.reserve_percent)}% reserve` }}
+          height={170}
+          xLabels={axisLabels(plan.points.map((p) => p.hour))}
+        />
+      ) : (
+        <EmptyState title="No battery plan right now" body={data.plan_note ?? 'Suryaa could not plan your battery for the next day.'} />
+      )}
+    </Card>
+  )
+}
+
+function BestTimesCard({ data }: SectionProps) {
+  const items = data.best_times
+  return (
+    <Card title="Best time to run">
+      {items.length ? (
+        <ul className="flex flex-col gap-2.5">
+          {items.map((item) => (
+            <li key={item.appliance} className="rounded-[12px] bg-field/60 px-3 py-2.5" title={item.basis}>
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] font-semibold text-ink">{item.appliance}</p>
+                  <p className="font-mono text-[11px] text-mute">
+                    {item.window} · usually {item.usual_start}
+                  </p>
+                </div>
+                <span className="font-mono text-[13px] text-success">{savingLabel(item)}</span>
+              </div>
+              {item.unverified && (item.saving_inr ?? 0) >= 0.5 && (
+                <Badge className="mt-2" tone="neutral">
+                  Estimate · illustrative tariff
+                </Badge>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <EmptyState
+          title="Nothing to schedule"
+          body={data.plan_note ?? 'None of your controllable appliances needs moving.'}
+          action={
+            <Link to="/app/recommendations" className="text-[12px] text-accent-ink underline">
+              See recommendations
+            </Link>
+          }
+        />
+      )}
+    </Card>
+  )
+}
 
 export default function InsightsPage() {
-  const { data: today } = useDailySummary()
+  const { data, isPending, isError, error, refetch } = useForecast(24)
   const { data: profile } = useEnergyProfile()
-  const share = selfPowered(today, systemKind(profile))
-  const { forecast, batteryPlan, bestTimes, monthly, importExport14, bankedCredits } = SAMPLE
+  const showBattery = hasBattery(systemKind(profile))
 
   return (
     <>
-      <PageHeader
-        title="Insights & forecast"
-        subtitle="Tomorrow’s sun, your battery plan and the cheapest times to run things."
-        actions={<SampleBadge />}
-      />
-      <div className="flex flex-col gap-[14px]">
-        <div className="grid gap-[14px] sm:grid-cols-3">
-          <StatTile
-            label="Expected generation"
-            icon={<SunIcon />}
-            value={forecast.expectedKwh}
-            unit="kWh"
-            footer="Tomorrow · likely"
-          />
-          <StatTile
-            label="Self-sufficiency"
-            value={share === null ? '—' : Math.round(share)}
-            unit="%"
-            footer="Today, from your meter"
-          />
-          <StatTile
-            label="Banked credits"
-            value={bankedCredits.units}
-            unit="units"
-            footer={`Worth ~${formatInr(bankedCredits.worthInr)}`}
-            footerTone="orange"
-          />
+      <PageHeader title="Insights & forecast" subtitle="The next 24 hours of sun, your battery plan and the cheapest times to run things." />
+      {isPending ? (
+        <div className="flex flex-col gap-[14px]">
+          <Skeleton className="h-24 w-full rounded-[16px]" />
+          <Skeleton className="h-48 w-full rounded-[16px]" />
         </div>
-        <div className="grid gap-[14px] lg:grid-cols-2">
-          <Card
-            title="Solar forecast · next 24 h"
-            action={<span className="text-[10px] text-mute">Low · likely · high</span>}
-          >
-            <AreaChart
-              ariaLabel="Solar forecast for the next 24 hours with confidence band"
-              points={forecast.points.map((p) => ({ x: p.hour, y: p.likely, low: p.low, high: p.high }))}
-              band
-              dashed
-              height={170}
-              xLabels={['00', '06', '12', '18', '24']}
+      ) : isError ? (
+        <Card>
+          <ErrorState message={errorMessage(error)} onRetry={() => void refetch()} />
+        </Card>
+      ) : (
+        <div className="flex flex-col gap-[14px]">
+          <div className="grid gap-[14px] sm:grid-cols-3">
+            <StatTile
+              label="Expected generation"
+              icon={<SunIcon />}
+              value={data.expected_kwh != null ? formatNumber(data.expected_kwh) : '—'}
+              unit="kWh"
+              footer={
+                data.expected_kwh_low != null && data.expected_kwh_high != null
+                  ? `Next ${data.hours} h · likely (range ${formatNumber(data.expected_kwh_low)}–${formatNumber(data.expected_kwh_high)})`
+                  : `Next ${data.hours} h`
+              }
+              footerTone="muted"
             />
-          </Card>
-          <Card
-            title="Battery plan for tomorrow"
-            action={<span className="text-[10px] text-mute">Full ~12:40 · reserve 20%</span>}
-          >
-            <AreaChart
-              ariaLabel="Predicted battery level through the day"
-              points={batteryPlan.map((p) => ({ x: p.hour, y: p.soc }))}
-              color="#FF6A13"
-              yMax={100}
-              threshold={{ value: 20, label: '20% reserve' }}
-              height={170}
-              xLabels={['00', '06', '12', '18', '24']}
-            />
-          </Card>
+          </div>
+          <div className={showBattery ? 'grid gap-[14px] lg:grid-cols-2' : 'grid gap-[14px]'}>
+            <ForecastCard data={data} />
+            {showBattery && <BatteryCard data={data} />}
+          </div>
+          <div className="grid gap-[14px] lg:grid-cols-2">
+            <BestTimesCard data={data} />
+          </div>
         </div>
-        <div className="grid gap-[14px] lg:grid-cols-3">
-          <Card title="Best time to run">
-            <ul className="flex flex-col gap-2.5">
-              {bestTimes.map((item) => {
-                const Icon = ICONS[item.icon]
-                return (
-                  <li
-                    key={item.appliance}
-                    className="flex items-center gap-3 rounded-[12px] bg-field/60 px-3 py-2.5"
-                  >
-                    <span className="text-accent-ink">
-                      <Icon size={18} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[12px] font-semibold text-ink">{item.appliance}</p>
-                      <p className="font-mono text-[11px] text-mute">{item.window}</p>
-                    </div>
-                    <span className="font-mono text-[13px] text-success">~{formatInr(item.saving)}</span>
-                  </li>
-                )
-              })}
-            </ul>
-          </Card>
-          <Card title="Monthly comparison">
-            <table className="w-full text-[12px]">
-              <thead>
-                <tr className="text-left text-[10px] text-mute uppercase">
-                  <th className="pb-2 font-normal">kWh</th>
-                  <th className="pb-2 text-right font-normal">This</th>
-                  <th className="pb-2 text-right font-normal">Last</th>
-                  <th className="pb-2 text-right font-normal">Last yr</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {monthly.map((row) => (
-                  <tr key={row.label}>
-                    <td className="py-2 text-ink-2">{row.label}</td>
-                    <td className="py-2 text-right font-mono text-ink">{row.thisMonth}</td>
-                    <td className="py-2 text-right font-mono text-mute">{row.lastMonth}</td>
-                    <td className="py-2 text-right font-mono text-mute">{row.lastYear}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
-          <Card title="Import vs export · 14 days">
-            <PairedBars
-              ariaLabel="Grid import and export for the last 14 days"
-              data={importExport14.map((d) => ({ label: `Day ${d.day}`, a: d.import, b: d.export }))}
-            />
-            <div className="mt-3 flex gap-4 text-[11px] text-ink-2">
-              <span className="flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-silver" /> Import
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-solar" /> Export
-              </span>
-            </div>
-            <div className="mt-4 border-t border-line pt-4">
-              <div className="mb-2 flex justify-between text-[11px]">
-                <span className="text-mute">Banked credits</span>
-                <span className="font-mono text-ink">
-                  {bankedCredits.units} / {bankedCredits.capUnits}
-                </span>
-              </div>
-              <ProgressBar value={(bankedCredits.units / bankedCredits.capUnits) * 100} />
-            </div>
-          </Card>
-        </div>
-      </div>
+      )}
     </>
   )
 }

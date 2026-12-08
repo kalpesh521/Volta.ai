@@ -1,0 +1,24 @@
+{
+  "id": "bescom-residential",
+  "version": "illustrative-2025",
+  "discom": "BESCOM",
+  "category": "residential",
+  "effective_from": "2025-04-01",
+  "effective_to": null,
+  "currency": "INR",
+  "preset_label": "BESCOM (Karnataka) LT-2(a) residential",
+  "slabs": [
+    {"up_to_units": 100, "rate": 4.75},
+    {"up_to_units": null, "rate": 7.0}
+  ],
+  "fixed_charge_per_month": 0,
+  "sanctioned_load_charge_per_kw": 145,
+  "tod_bands": [],
+  "fuel_adjustment_per_kwh": 0.36,
+  "duty_percent": 9,
+  "duty_on": "energy",
+  "billing_cycle": "monthly",
+  "export": {"mode": "gross_metering", "credit_per_kwh": 3.86, "bank_units": false},
+  "source": "Illustrative values close to the BESCOM LT-2(a) order, with a gross-metering feed-in rate. Replace with the official tariff order: check your latest tariff order, your PPA and your bill before relying on them.",
+  "verified": false
+}

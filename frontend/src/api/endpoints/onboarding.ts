@@ -8,6 +8,10 @@ export const BACKUP_HOURS = [2, 4, 8] as const
 export const METER_TYPES = ['Net metering', 'Gross metering', 'No export'] as const
 export const TARIFF_TYPES = ['Flat rate', 'Time-of-use', 'Slab-based'] as const
 export const APPLIANCE_KEYS = ['wash', 'heater', 'ev', 'pump', 'ac', 'fridge'] as const
+export const SETTLEMENT_MODES = ['net_metering', 'net_billing', 'gross_metering', 'no_export'] as const
+export const FIXED_CHARGE_BASES = ['per_kw_month', 'per_month'] as const
+export const BILLING_CYCLES = ['monthly', 'bimonthly'] as const
+export const DUTY_BASES = ['energy', 'energy_fixed_fac'] as const
 
 export type PanelType = (typeof PANEL_TYPES)[number]
 export type SystemType = (typeof SYSTEM_TYPES)[number]
@@ -16,6 +20,10 @@ export type PrimaryGoal = (typeof PRIMARY_GOALS)[number]
 export type MeterType = (typeof METER_TYPES)[number]
 export type TariffType = (typeof TARIFF_TYPES)[number]
 export type ApplianceKey = (typeof APPLIANCE_KEYS)[number]
+export type SettlementMode = (typeof SETTLEMENT_MODES)[number]
+export type FixedChargeBasis = (typeof FIXED_CHARGE_BASES)[number]
+export type BillingCycle = (typeof BILLING_CYCLES)[number]
+export type DutyBase = (typeof DUTY_BASES)[number]
 export type OnboardingStep = 'system' | 'battery' | 'grid' | 'appliances'
 
 export type SystemStepIn = {
@@ -33,7 +41,30 @@ export type BatteryStepIn = {
   backup_hours: (typeof BACKUP_HOURS)[number]
   reserve_pct: number
 }
-export type GridStepIn = {
+/** One telescopic slab: units up to `upto_kwh` a month (null = everything above the previous slab). */
+export type TariffSlab = { upto_kwh: number | null; rate: number }
+/** A time-of-day window: a flat ₹/kWh on top of the slab rate (negative = rebate, e.g. solar hours). */
+export type TodWindow = { label: string; start: string; end: string; adjust_inr_per_kwh: number }
+
+/**
+ * Detailed tariff. On save, a field left out keeps its saved value and a field sent as null clears it, so the
+ * onboarding wizard (which sends none) never wipes what Tariff settings saved.
+ */
+export type TariffDetail = {
+  slabs?: TariffSlab[] | null
+  fixed_charge_inr?: number | null
+  fixed_charge_basis?: FixedChargeBasis | null
+  electricity_duty_pct?: number | null
+  duty_on?: DutyBase | null
+  fac_inr_per_kwh?: number | null
+  tod_windows?: TodWindow[] | null
+  settlement_mode?: SettlementMode | null
+  surplus_settlement_inr_per_kwh?: number | null
+  billing_cycle?: BillingCycle | null
+  tariff_preset?: string | null
+}
+
+export type GridStepIn = TariffDetail & {
   meter_type: MeterType
   sanctioned_load_kw: number
   tariff_type: TariffType
@@ -52,7 +83,26 @@ export type SolarSystem = SystemStepIn & {
   completed_at: string | null
 }
 export type BatteryConfig = BatteryStepIn
-export type GridConfig = GridStepIn & { energy_charge_inr_per_kwh: number; export_credit_inr_per_kwh: number }
+/** The saved grid config as the API returns it: every money/kW field is a JSON number. */
+export type GridConfig = {
+  meter_type: MeterType
+  sanctioned_load_kw: number
+  tariff_type: TariffType
+  discom: string | null
+  energy_charge_inr_per_kwh: number
+  export_credit_inr_per_kwh: number
+  slabs: TariffSlab[] | null
+  fixed_charge_inr: number | null
+  fixed_charge_basis: FixedChargeBasis | null
+  electricity_duty_pct: number | null
+  duty_on: DutyBase | null
+  fac_inr_per_kwh: number | null
+  tod_windows: TodWindow[] | null
+  settlement_mode: SettlementMode
+  surplus_settlement_inr_per_kwh: number | null
+  billing_cycle: BillingCycle
+  tariff_preset: string | null
+}
 
 export type OnboardingStatus = {
   is_complete: boolean

@@ -152,9 +152,20 @@ async def test_parity_holds_for_utc_serialised_ticks():
 
 async def test_coverage_fields_per_bucket_and_day():
     midnight = datetime(2026, 11, 29, tzinfo=IST)
-    # 10:00-10:29 every 20 s (30 minutes covered, 90 ticks); nothing else.
+    # 10:00-10:29 every 20 s, each tick reporting 20 s of energy (30 minutes covered, 90 ticks); nothing else.
     stamps = [midnight + timedelta(hours=10, seconds=20 * i) for i in range(90)]
-    service = await _service([_record(ts) for ts in stamps])
+    twenty_s = 20 / 3600
+
+    def _twenty_second_tick(ts: datetime) -> TelemetryRecord:
+        tick = _record(ts)
+        return tick.model_copy(
+            update={
+                "solar_energy_interval_kwh": tick.solar_power_kw * twenty_s,
+                "home_consumption_interval_kwh": tick.home_load_power_kw * twenty_s,
+            }
+        )
+
+    service = await _service([_twenty_second_tick(ts) for ts in stamps])
     now = midnight + timedelta(hours=10, minutes=45)
     out = await service.get_hourly(HOME, day=date(2026, 11, 29), now=now)
     ten = out.buckets[10]

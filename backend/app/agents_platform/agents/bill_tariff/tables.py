@@ -183,6 +183,11 @@ def table_for(
     reg = registry or default_registry()
     if discom and discom.strip():
         hit = reg.find(discom, category, on_date)
+        # A settings-screen preset is a starting point the user edits, not their tariff: when the home has its own
+        # rate, that wins over the preset's illustrative numbers.
+        if hit is not None and hit.preset_label and flat_rate is not None:
+            flat = flat_table(flat_rate, flat_export_credit, on_date=on_date)
+            return TariffSelection(flat, True, f"using the rate from your tariff settings, not the illustrative {hit.discom} preset")
         if hit is not None:
             return TariffSelection(hit, False, f"matched {hit.id} v{hit.version} for {discom} / {category} on {on_date}")
         known = reg.versions(discom, category)

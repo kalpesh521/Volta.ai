@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import type { DailySummary, EnergyProfile, LiveEnergy } from '@/api/endpoints/energy'
+import type { DailySummary, LiveEnergy } from '@/api/endpoints/energy'
 import { errorMessage } from '@/api/errors'
 import { useAppSelector } from '@/app/hooks'
 import { Badge } from '@/components/app/Badge'
@@ -14,45 +14,55 @@ import { Button, ButtonLink } from '@/components/ui/Button'
 import { BatteryIcon, BellIcon, GridIcon, HomeIcon, ShieldIcon, SunIcon } from '@/components/ui/icons'
 import { useNotifications } from '@/features/alerts/queries'
 import { selectUser } from '@/features/auth/authSlice'
+import { selfPowered } from '@/features/energy/derive'
 import {
   batteryOutlook,
   batteryOutlookText,
   batteryToday,
   buildWeekEnergy,
-  exportCreditText,
   gridNetText,
   gridToday,
+  homeGreeting,
   kwhNumber,
-  selfPoweredShare,
+  selectHealthInput,
+  systemHealth,
   todayTimeline,
   type TimelineTone,
   type WeekEnergyDay,
 } from '@/features/energy/overviewView'
 import {
+  FIRST_READING_BODY,
+  FIRST_READING_TITLE,
+  isAwaitingFirstReading,
+  useDailyRange,
   useDailySummary,
   useEnergyProfile,
   useHomeTimeZone,
   useHourly,
   useLiveEnergy,
-  useWeekGeneration,
 } from '@/features/energy/queries'
 import {
   BATTERY_STATE_LABEL,
-  GRID_STATE_LABEL,
   batteryFlow,
+  exportsToGrid,
   formatKw,
   formatKwh,
-  gridFlow,
-  hasBattery,
   hasGrid,
+  isGridDown,
   systemKind,
   type SystemKind,
 } from '@/features/energy/systemView'
+import { useLiveFreshness } from '@/features/energy/useLiveFreshness'
 import { coverageNote, savingsState } from '@/features/energy/weekSeries'
 import { useRecommendationAction, useRecommendations } from '@/features/recommendations/queries'
 import { cn } from '@/lib/cn'
-import { greeting } from '@/lib/dates'
 import { formatInr } from '@/lib/format'
+
+/**
+ * Overview answers "how is my day going?" in kWh. Instantaneous kW lives on Live Flow; here it is one line.
+ * The page root reads no live data: each card subscribes to the slice it needs, so a reading every second re-renders
+ * only the battery tile and the one-line strip, not the charts.
+ */
 
 /** The active home's system kind; `null` while the profile loads or if it failed. */
 function useSystem() {
@@ -65,68 +75,64 @@ const Line = ({ children, className }: { children: ReactNode; className?: string
 )
 
 // ---------------------------------------------------------------------------------------------------------------
-// Right now strip
+// Header
 
-function RightNow({ live, kind }: { live: LiveEnergy | undefined; kind: SystemKind | null }) {
-  const battery = live && hasBattery(kind) ? batteryFlow(live) : null
-  const grid = live && hasGrid(kind) ? gridFlow(live, kind) : null
-  const items: { label: string; value: string; dot: string }[] = live
-    ? [
-        { label: 'Solar', value: formatKw(live.solar.power_kw), dot: 'bg-solar' },
-        { label: 'Home', value: formatKw(live.load.power_kw), dot: 'bg-ink' },
-        ...(battery
-          ? [
-              {
-                label: 'Battery',
-                value:
-                  battery.state === 'idle'
-                    ? 'Idle'
-                    : `${BATTERY_STATE_LABEL[battery.state]} ${formatKw(battery.powerKw)}`,
-                dot: 'bg-volta',
-              },
-            ]
-          : []),
-        ...(grid
-          ? [
-              {
-                label: 'Grid',
-                value:
-                  grid.state === 'importing' || grid.state === 'exporting'
-                    ? `${GRID_STATE_LABEL[grid.state]} ${formatKw(grid.powerKw)}`
-                    : GRID_STATE_LABEL[grid.state],
-                dot: 'bg-silver',
-              },
-            ]
-          : []),
-      ]
-    : []
+function HealthBadge({ kind }: { kind: SystemKind | null }) {
+  const { data: live } = useLiveEnergy(selectHealthInput)
+  const freshness = useLiveFreshness()
+  const health = systemHealth({ freshness, live, kind })
+  if (!health) return null
+  return (
+    <Badge tone={health.tone} dot={health.pulse}>
+      {health.label}
+    </Badge>
+  )
+}
+
+function Greeting() {
+  const user = useAppSelector(selectUser)
+  const timeZone = useHomeTimeZone()
+  return <>{homeGreeting(user?.name, new Date(), timeZone)}</>
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Right now: one line, the detail is on Live Flow
+
+const selectNow = (live: LiveEnergy) => ({ solarKw: live.solar.power_kw, homeKw: live.load.power_kw })
+
+function RightNow() {
+  const { data: now, error } = useLiveEnergy(selectNow)
+  const freshness = useLiveFreshness()
+  const isLive = freshness.state === 'live'
   return (
     <section
       aria-label="Right now"
-      className="app-card flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+      className="app-card flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-3 text-[12px]"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px]">
-        <span className="flex items-center gap-1.5 text-[10px] tracking-[0.08em] text-mute uppercase">
-          <span className="relative flex size-1.5 text-success" aria-hidden>
-            <span className="absolute inset-0 animate-ping rounded-full bg-current opacity-60" />
+      <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <span
+          className={cn(
+            'flex items-center gap-1.5 text-[10px] tracking-[0.08em] uppercase',
+            isLive ? 'text-mute' : 'text-accent-ink',
+          )}
+        >
+          <span className={cn('relative flex size-1.5', isLive ? 'text-success' : 'text-volta')} aria-hidden>
+            {isLive && <span className="absolute inset-0 animate-ping rounded-full bg-current opacity-60" />}
             <span className="relative size-1.5 rounded-full bg-current" />
           </span>
-          Right now
+          {isLive ? 'Right now' : freshness.label}
         </span>
-        {live ? (
-          <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            {items.map((item) => (
-              <li key={item.label} className="flex items-center gap-1.5 whitespace-nowrap">
-                <span aria-hidden className={cn('size-2 rounded-full', item.dot)} />
-                <span className="text-mute">{item.label}</span>
-                <span className="font-mono text-ink tabular">{item.value}</span>
-              </li>
-            ))}
-          </ul>
+        {now ? (
+          <span className="text-ink-2">
+            Solar <span className="font-mono text-ink tabular">{formatKw(now.solarKw)}</span> · Home{' '}
+            <span className="font-mono text-ink tabular">{formatKw(now.homeKw)}</span>
+          </span>
+        ) : isAwaitingFirstReading(error) ? (
+          <span className="text-ink-2">{FIRST_READING_TITLE}</span>
         ) : (
-          <Skeleton className="h-4 w-56" />
+          <Skeleton className="h-4 w-40" />
         )}
-      </div>
+      </p>
       <Link
         to="/app/flow"
         className="shrink-0 text-[12px] font-medium text-accent-ink underline-offset-2 hover:underline"
@@ -140,152 +146,17 @@ function RightNow({ live, kind }: { live: LiveEnergy | undefined; kind: SystemKi
 // ---------------------------------------------------------------------------------------------------------------
 // Today tiles
 
-function GridTile({
-  daily,
-  profile,
-  live,
-  kind,
-  loading,
-}: {
-  daily: DailySummary | undefined
-  profile: EnergyProfile | undefined
-  live: LiveEnergy | undefined
-  kind: SystemKind | null
-  loading: boolean
-}) {
-  const grid = gridToday(daily, profile)
-  const credit = exportCreditText(grid)
-  const outage = live ? gridFlow(live, kind).state === 'outage' : false
-  return (
-    <div className="app-card relative flex min-h-[112px] flex-col p-4">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-[10px] tracking-[0.08em] text-mute uppercase">Grid today</p>
-        <span className="text-ink-2 [&_svg]:size-5">
-          <GridIcon />
-        </span>
-      </div>
-      {loading ? (
-        <Skeleton className="mt-3 h-7 w-24" />
-      ) : grid ? (
-        <dl className="mt-2 grid grid-cols-2 gap-3">
-          <div>
-            <dt className="text-[10px] text-mute">Imported</dt>
-            <dd className="font-mono text-[17px] leading-none font-semibold text-ink tabular sm:text-[20px]">
-              {kwhNumber(grid.importKwh)}
-              <span className="ml-1 block text-[10px] font-normal text-mute sm:inline">kWh</span>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[10px] text-mute">Exported</dt>
-            <dd className="font-mono text-[17px] leading-none font-semibold text-ink tabular sm:text-[20px]">
-              {kwhNumber(grid.exportKwh)}
-              <span className="ml-1 block text-[10px] font-normal text-mute sm:inline">kWh</span>
-            </dd>
-          </div>
-        </dl>
-      ) : (
-        <p className="mt-2 font-mono text-[26px] leading-none font-semibold text-ink">—</p>
-      )}
-      <p className="mt-auto pt-3 text-[10px] text-mute">
-        {grid ? (
-          <>
-            <Line>{gridNetText(grid)}</Line>
-            {credit && <Line className="text-success">{credit}</Line>}
-          </>
-        ) : (
-          !loading && <Line>No readings stored yet today</Line>
-        )}
-        {outage && <Line className="text-danger">Grid outage right now</Line>}
-      </p>
-    </div>
-  )
-}
-
-function TodayTiles() {
-  const { profile, kind, status: profileStatus } = useSystem()
-  const { data: live, isPending: livePending } = useLiveEnergy()
-  const { data: daily, status: dailyStatus } = useDailySummary()
-  const homeZone = useHomeTimeZone()
-  const timeZone = daily?.timezone || homeZone
-  const dailyLoading = dailyStatus === 'pending'
-  const withData = daily && daily.reading_count > 0 ? daily : undefined
-  const noReadings = !dailyLoading && !withData
-  const partial = withData?.is_partial ? (coverageNote(withData) ?? 'Partial day') : null
-  const savings = savingsState(daily, dailyStatus)
-  const share = selfPoweredShare(daily, kind)
-
-  if (profileStatus === 'pending') {
-    return (
-      <div className="grid grid-cols-2 gap-[14px] xl:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-[112px] w-full rounded-[18px]" />
-        ))}
-      </div>
-    )
-  }
-
-  const empty = noReadings
-    ? dailyStatus === 'error'
-      ? 'Couldn’t load today’s data'
-      : 'No readings stored yet today'
-    : null
-
-  const solar = (
-    <StatTile
-      key="solar"
-      label="Solar today"
-      icon={<SunIcon />}
-      loading={dailyLoading}
-      value={withData ? kwhNumber(withData.solar_generation_kwh) : '—'}
-      unit={withData ? 'kWh' : undefined}
-      footerTone="muted"
-      footer={
-        empty ?? (
-          <>
-            {partial && <Line>Partial · {partial}</Line>}
-            {hasGrid(kind) && savings.kind === 'value' && (
-              <Line className="text-success">Saved {savings.text} vs your grid tariff</Line>
-            )}
-            {hasGrid(kind) && savings.kind === 'unavailable' && savings.action === 'tariff' && (
-              <Link to="/app/settings/tariff" className="block underline underline-offset-2 hover:text-ink">
-                {savings.detail}
-              </Link>
-            )}
-            {!partial && !hasGrid(kind) && <Line>Generated since midnight</Line>}
-          </>
-        )
-      }
-    />
-  )
-
-  const home = (
-    <StatTile
-      key="home"
-      label="Home used today"
-      icon={<HomeIcon />}
-      loading={dailyLoading}
-      value={withData ? kwhNumber(withData.home_consumption_kwh) : '—'}
-      unit={withData ? 'kWh' : undefined}
-      footerTone="muted"
-      footer={
-        empty ?? (
-          <>
-            {kind === 'hybrid' && share !== null && <Line>{Math.round(share)}% not from the grid</Line>}
-            {withData?.peak_load_kw != null && <Line>Peak demand {formatKw(withData.peak_load_kw)}</Line>}
-          </>
-        )
-      }
-    />
-  )
-
+function BatteryTile({ timeZone }: { timeZone: string }) {
+  const { profile } = useSystem()
+  // The battery tile is the one tile that genuinely changes with every reading.
+  const { data: live, isPending, error } = useLiveEnergy()
   const flow = live ? batteryFlow(live) : null
   const outlookText = batteryOutlookText(batteryOutlook(live, profile, new Date(), timeZone))
-  const battery = (
+  return (
     <StatTile
-      key="battery"
       label="Battery"
       icon={<BatteryIcon />}
-      loading={livePending}
+      loading={isPending && !error}
       value={live ? String(Math.round(live.battery.soc_percent)) : '—'}
       unit={live ? '%' : undefined}
       footerTone="muted"
@@ -307,9 +178,149 @@ function TodayTiles() {
             </Line>
             {outlookText && <Line>{outlookText}</Line>}
           </>
+        ) : isAwaitingFirstReading(error) ? (
+          FIRST_READING_TITLE
         ) : (
           'Waiting for live data'
         )
+      }
+    />
+  )
+}
+
+const selectGridDown = (live: LiveEnergy) => isGridDown(live)
+
+function GridTile({
+  daily,
+  exports,
+  loading,
+  empty,
+}: {
+  daily: DailySummary | undefined
+  exports: boolean
+  loading: boolean
+  empty: string | null
+}) {
+  const { data: outage } = useLiveEnergy(selectGridDown)
+  const grid = gridToday(daily)
+  const value = (label: string, kwh: number) => (
+    <div>
+      <dt className="text-[10px] text-mute">{label}</dt>
+      <dd className="font-mono text-[17px] leading-none font-semibold text-ink tabular sm:text-[20px]">
+        {kwhNumber(kwh)}
+        <span className="ml-1 block text-[10px] font-normal text-mute sm:inline">kWh</span>
+      </dd>
+    </div>
+  )
+  return (
+    <div className="app-card relative flex min-h-[112px] flex-col p-4">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[10px] tracking-[0.08em] text-mute uppercase">Grid today</p>
+        <span className="text-ink-2 [&_svg]:size-5">
+          <GridIcon />
+        </span>
+      </div>
+      {loading ? (
+        <Skeleton className="mt-3 h-7 w-24" />
+      ) : grid ? (
+        <dl className={cn('mt-2 grid gap-3', exports ? 'grid-cols-2' : 'grid-cols-1')}>
+          {value('Imported', grid.importKwh)}
+          {exports && value('Exported', grid.exportKwh)}
+        </dl>
+      ) : (
+        <p className="mt-2 font-mono text-[26px] leading-none font-semibold text-ink">—</p>
+      )}
+      <p className="mt-auto pt-3 text-[10px] text-mute">
+        {grid ? exports && <Line>{gridNetText(grid)}</Line> : !loading && empty && <Line>{empty}</Line>}
+        {outage && <Line className="text-danger">Grid outage right now</Line>}
+      </p>
+    </div>
+  )
+}
+
+function TodayTiles() {
+  const { profile, kind, status: profileStatus } = useSystem()
+  const { data: daily, status: dailyStatus } = useDailySummary()
+  const homeZone = useHomeTimeZone()
+  const timeZone = daily?.timezone || homeZone
+  const dailyLoading = dailyStatus === 'pending'
+  const withData = daily && daily.reading_count > 0 ? daily : undefined
+  const partial = withData?.is_partial ? (coverageNote(withData) ?? 'Partial day') : null
+  const savings = savingsState(daily, dailyStatus)
+  const share = selfPowered(daily, kind)
+  const exports = exportsToGrid(profile)
+
+  if (profileStatus === 'pending') {
+    return (
+      <div className="grid grid-cols-2 gap-[14px] xl:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-[112px] w-full rounded-[18px]" />
+        ))}
+      </div>
+    )
+  }
+
+  const empty = dailyLoading || withData
+    ? null
+    : dailyStatus === 'error'
+      ? 'Couldn’t load today’s data'
+      : daily?.has_data === false
+        ? FIRST_READING_TITLE
+        : 'No readings stored yet today'
+
+  const solar = (
+    <StatTile
+      key="solar"
+      label="Solar today"
+      icon={<SunIcon />}
+      loading={dailyLoading}
+      value={withData ? kwhNumber(withData.solar_generation_kwh) : '—'}
+      unit={withData ? 'kWh' : undefined}
+      footerTone="muted"
+      footer={empty ?? (partial ? <Line>Partial · {partial}</Line> : 'Generated since midnight')}
+    />
+  )
+
+  const home = (
+    <StatTile
+      key="home"
+      label="Home used today"
+      icon={<HomeIcon />}
+      loading={dailyLoading}
+      value={withData ? kwhNumber(withData.home_consumption_kwh) : '—'}
+      unit={withData ? 'kWh' : undefined}
+      footerTone="muted"
+      footer={
+        empty ?? (
+          <>
+            {share !== null && <Line>{Math.round(share)}% not from the grid</Line>}
+            {withData?.peak_load_kw != null && withData.peak_load_kw > 0 && (
+              <Line>Highest 15-min demand {formatKw(withData.peak_load_kw)}</Line>
+            )}
+          </>
+        )
+      }
+    />
+  )
+
+  const saved = (
+    <StatTile
+      key="savings"
+      label="Saved today"
+      icon={<ShieldIcon />}
+      loading={dailyLoading}
+      value={savings.kind === 'value' ? formatInr(savings.inr) : savings.kind === 'unavailable' ? savings.text : '—'}
+      footerTone={savings.kind === 'value' ? 'green' : 'muted'}
+      footer={
+        savings.kind === 'value' ? (
+          'vs buying it all from the grid'
+        ) : savings.kind === 'unavailable' && savings.action === 'tariff' ? (
+          <Link to="/app/settings/tariff" className="underline underline-offset-2 hover:text-ink">
+            {savings.detail}
+          </Link>
+        ) : savings.kind === 'unavailable' ? (
+          (empty ?? savings.detail)
+        ) : undefined
       }
     />
   )
@@ -328,40 +339,28 @@ function TodayTiles() {
     />
   )
 
-  const selfPowered = (
-    <StatTile
-      key="self"
-      label="Not from the grid"
-      icon={<ShieldIcon />}
-      loading={dailyLoading}
-      value={share !== null ? String(Math.round(share)) : '—'}
-      unit={share !== null ? '%' : undefined}
-      footerTone="muted"
-      footer={
-        empty ??
-        (withData && share !== null
-          ? `${formatKwh(Math.max(0, withData.home_consumption_kwh - withData.grid_import_kwh))} of ${formatKwh(withData.home_consumption_kwh)} came from solar`
-          : 'Not enough home use yet today')
-      }
-    />
-  )
-
-  const grid = (
-    <GridTile key="grid" daily={daily} profile={profile} live={live} kind={kind} loading={dailyLoading} />
-  )
+  const battery = <BatteryTile key="battery" timeZone={timeZone} />
+  const grid = <GridTile key="grid" daily={daily} exports={exports} loading={dailyLoading} empty={empty} />
 
   const tiles =
     kind === 'off_grid'
       ? [solar, home, battery, batteryUse]
       : kind === 'hybrid'
-        ? [solar, home, battery, grid]
+        ? [solar, home, battery, grid, saved]
         : kind === 'on_grid'
-          ? [solar, home, grid, selfPowered]
+          ? [solar, home, grid, saved]
           : [solar, home]
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="stagger grid grid-cols-2 gap-[14px] xl:grid-cols-4">{tiles}</div>
+      <div
+        className={cn(
+          'stagger grid grid-cols-2 gap-[14px]',
+          tiles.length === 5 ? 'sm:grid-cols-3 xl:grid-cols-5' : 'xl:grid-cols-4',
+        )}
+      >
+        {tiles}
+      </div>
       {profileStatus === 'error' && (
         <p className="text-[11px] text-mute">
           Couldn’t load your system details, so battery and grid figures are hidden.
@@ -395,18 +394,16 @@ function LegendSwatch({ className, label }: { className: string; label: string }
   )
 }
 
-function WeekCard({ kind }: { kind: SystemKind | null }) {
-  const { days, today, isPending } = useWeekGeneration()
+const WeekCard = memo(function WeekCard({ kind, exports }: { kind: SystemKind | null; exports: boolean }) {
+  const { days, today, isPending, hasData } = useDailyRange(7)
   const week = buildWeekEnergy(days, today)
-  const allPending = isPending && week.days.every((d) => d.state === 'loading')
-  const withData = week.days.filter((d) => d.kwh !== null)
-  const totalSolar = withData.reduce((sum, d) => sum + (d.kwh ?? 0), 0)
-  const totalHome = withData.reduce((sum, d) => sum + (d.homeKwh ?? 0), 0)
   const showGrid = hasGrid(kind)
   return (
     <Card title="Last 7 days" action={<Badge>Energy · kWh</Badge>} className="lg:col-span-2">
-      {allPending ? (
+      {isPending ? (
         <Skeleton className="h-[160px] w-full" />
+      ) : !hasData ? (
+        <EmptyState icon={<SunIcon />} title={FIRST_READING_TITLE} body={FIRST_READING_BODY} />
       ) : (
         <>
           <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-ink-2">
@@ -436,20 +433,28 @@ function WeekCard({ kind }: { kind: SystemKind | null }) {
                 <p className="text-[12px] font-medium text-ink">Grid</p>
                 <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-ink-2">
                   <LegendSwatch className="bg-steel" label="Imported" />
-                  <LegendSwatch className="bg-success" label="Exported" />
+                  {exports && <LegendSwatch className="bg-success" label="Exported" />}
                 </ul>
               </div>
               <GroupedBars
-                ariaLabel="Energy imported from and exported to the grid per day for the last 7 days"
+                ariaLabel={
+                  exports
+                    ? 'Energy imported from and exported to the grid per day for the last 7 days'
+                    : 'Energy imported from the grid per day for the last 7 days'
+                }
                 height={80}
-                maxValue={week.maxGridKwh}
-                series={[
-                  { key: 'import', label: 'Imported', fillClass: 'fill-steel' },
-                  { key: 'export', label: 'Exported', fillClass: 'fill-success' },
-                ]}
+                maxValue={exports ? week.maxGridKwh : Math.max(0, ...week.days.map((d) => d.importKwh ?? 0))}
+                series={
+                  exports
+                    ? [
+                        { key: 'import', label: 'Imported', fillClass: 'fill-steel' },
+                        { key: 'export', label: 'Exported', fillClass: 'fill-success' },
+                      ]
+                    : [{ key: 'import', label: 'Imported', fillClass: 'fill-steel' }]
+                }
                 data={week.days.map((day) => ({
                   label: dayLabel(day),
-                  values: [day.importKwh, day.exportKwh],
+                  values: exports ? [day.importKwh, day.exportKwh] : [day.importKwh],
                   state: groupState(day),
                   title: day.gridDescription,
                   emphasize: day.isToday,
@@ -460,7 +465,7 @@ function WeekCard({ kind }: { kind: SystemKind | null }) {
           )}
         </>
       )}
-      {(week.hasPartial || week.hasNoData) && !allPending && (
+      {(week.hasPartial || week.hasNoData) && !isPending && hasData && (
         <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-mute">
           {week.hasPartial && (
             <LegendSwatch className="border border-dashed border-volta bg-solar/40" label="Partial day" />
@@ -468,18 +473,10 @@ function WeekCard({ kind }: { kind: SystemKind | null }) {
           {week.hasNoData && <LegendSwatch className="border border-dashed border-mute" label="No data" />}
         </ul>
       )}
-      {week.helper && <p className="mt-2 text-[11px] text-ink-2">{week.helper}</p>}
-      {withData.length > 0 && (
-        <p className="mt-4 border-t border-line pt-3 text-[11px] text-mute">
-          {withData.length === 1 ? '1 day' : `${withData.length} days`} with data:{' '}
-          <span className="font-mono text-ink">{formatKwh(totalSolar)}</span> generated ·{' '}
-          <span className="font-mono text-ink">{formatKwh(totalHome)}</span> used
-          {week.hasPartial && ' (includes partial days)'}
-        </p>
-      )}
+      {week.helper && hasData && <p className="mt-2 text-[11px] text-ink-2">{week.helper}</p>}
     </Card>
   )
-}
+})
 
 // ---------------------------------------------------------------------------------------------------------------
 // Recommendation
@@ -535,13 +532,14 @@ function RecommendCard() {
               <p className="mt-1 text-[10px] text-mute">Based on {top.impact.basis.replace(/\.$/, '')}.</p>
             )}
             <div className="mt-4 flex gap-2">
+              {/* "Done" records that the owner acted on it; Volta itself does not switch anything here. */}
               <Button
                 size="xs"
                 variant="subtle"
                 disabled={act.isPending}
                 onClick={() => act.mutate({ id: top.id, action: 'acted' })}
               >
-                Accept
+                Done
               </Button>
               <Button
                 size="xs"
@@ -584,7 +582,7 @@ const toneDot: Record<TimelineTone, string> = {
   alert: 'bg-danger',
 }
 
-function TimelineCard({ kind }: { kind: SystemKind | null }) {
+const TimelineCard = memo(function TimelineCard({ kind }: { kind: SystemKind | null }) {
   const { data: hourly, isPending, isError, error, refetch } = useHourly()
   const { data: notifications } = useNotifications()
   const events = todayTimeline({ hourly, kind, now: new Date(), notifications: notifications ?? [] })
@@ -605,7 +603,13 @@ function TimelineCard({ kind }: { kind: SystemKind | null }) {
       ) : !events.length ? (
         <EmptyState
           icon={<BellIcon />}
-          title={hasReadings ? 'Nothing notable yet today' : 'Waiting for today’s first readings'}
+          title={
+            hourly?.has_data === false
+              ? FIRST_READING_TITLE
+              : hasReadings
+                ? 'Nothing notable yet today'
+                : 'Waiting for today’s first readings'
+          }
           body={
             hasReadings
               ? 'Solar start, the best solar hour and battery or grid changes appear here as the day goes on.'
@@ -628,38 +632,29 @@ function TimelineCard({ kind }: { kind: SystemKind | null }) {
           ))}
         </ol>
       )}
-      {hourly && <p className="mt-4 text-[10px] text-mute">Times are hour blocks on your home’s clock.</p>}
+      {hourly && hasReadings && (
+        <p className="mt-4 text-[10px] text-mute">Times are hour blocks on your home’s clock.</p>
+      )}
     </Card>
   )
-}
+})
 
 // ---------------------------------------------------------------------------------------------------------------
 
 export default function OverviewPage() {
-  const user = useAppSelector(selectUser)
-  const { data: live } = useLiveEnergy()
-  const { kind } = useSystem()
-  const firstName = user?.name.split(' ')[0] ?? 'there'
-  // A missing balance flag means "not checked", not a failure: only a reported imbalance or a battery fault needs attention.
-  const healthy = live ? live.energy_balance_valid !== false && !live.battery.fault_code : null
+  const { profile, kind } = useSystem()
   return (
     <>
       <PageHeader
-        title={`${greeting()}, ${firstName}.`}
+        title={<Greeting />}
         subtitle="Here’s how your day is going — energy so far today and over the last week."
-        actions={
-          healthy !== null && (
-            <Badge tone={healthy ? 'green' : 'orange'} dot>
-              {healthy ? 'System healthy' : 'Needs attention'}
-            </Badge>
-          )
-        }
+        actions={<HealthBadge kind={kind} />}
       />
       <div className="flex flex-col gap-[14px]">
-        <RightNow live={live} kind={kind} />
+        <RightNow />
         <TodayTiles />
         <div className="stagger grid gap-[14px] lg:grid-cols-3">
-          <WeekCard kind={kind} />
+          <WeekCard kind={kind} exports={exportsToGrid(profile)} />
           <RecommendCard />
         </div>
         <TimelineCard kind={kind} />

@@ -146,9 +146,10 @@ class AISettings(BaseSettings):
     AI_KNOWLEDGE_AGENT_DEADLINE_SECONDS: float = 10.0
     AI_DEVICE_ACTION_AGENT_DEADLINE_SECONDS: float = 8.0
     # Command agents. Memory is one database write. The Automation Rule agent makes up to 1 + AI_AUTOMATION_AGENT_MAX_REPAIRS
-    # model calls, so its ceiling sits just under the whole-request deadline.
+    # model calls inside this one ceiling; the agent node cancels whatever is still running when it expires. 15 s leaves half of the 30 s whole-request deadline for guards, synthesis and finalize, so a slow
+    # drafting model ends as an agent `timeout` with a plain answer, never as a whole-request 504.
     AI_MEMORY_AGENT_DEADLINE_SECONDS: float = 4.0
-    AI_AUTOMATION_AGENT_DEADLINE_SECONDS: float = 25.0
+    AI_AUTOMATION_AGENT_DEADLINE_SECONDS: float = 15.0
     # Planning agents run solvers and may wait on a forecast provider, so their ceilings are higher.
     AI_FORECAST_AGENT_DEADLINE_SECONDS: float = 10.0
     AI_OPTIMIZER_AGENT_DEADLINE_SECONDS: float = 12.0

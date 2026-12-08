@@ -6,8 +6,13 @@ model not to invent numbers; this module checks that it obeyed. An answer number
 is grounded when it is a rounding (or truncation) of a number the model was
 given, optionally in another unit (kW/W, fraction/percent, seconds/minutes/hours).
 
+Clock times (`10:30`, `3 PM`) are checked too: a time must appear in the facts (an optimiser window, sunrise, an
+analytics reason) or in the question. An `HH:MM` must match exactly; an hour-only time ("around 11 AM") may be the
+nearest hour of a fact time. Timestamps in the facts count at their own wall-clock time and, when they are UTC, at
+Indian time as well, because answers speak in the home's local time.
+
 What is deliberately NOT checked, because it carries no energy claim:
-  * clock times and dates (`10:30`, `3 PM`, `2026-11-09`) and four-digit years
+  * dates (`2026-11-09`) and four-digit years
   * unit-less whole numbers up to 10 (counts and ordinals: "2 devices", "step 1")
 
 Pure Python and no I/O, so it is cheap enough to run on every answer.
@@ -17,10 +22,15 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-_ANSWER_FIELDS = ("observation", "explanation", "recommendation", "estimated_impact")
+# The answer's text fields (summary first). Kept literal, not imported from `answers`, so this module stays import-free.
+_ANSWER_FIELDS = ("summary", "observation", "explanation", "recommendation", "estimated_impact")
+_LOCAL_OFFSET = timezone(timedelta(hours=5, minutes=30))  # IST: the homes this assistant serves
+_HOUR_ROUNDING_MINUTES = 30
+_MINUTES_PER_DAY = 24 * 60
 _SMALL_INTEGER_LIMIT = 10
 _YEAR_RANGE = range(1900, 2101)
 _EPSILON = 1e-9
@@ -44,6 +54,12 @@ _NUMBER = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+_CLOCK = re.compile(
+    r"(?<![\w.:])(?P<h>\d{1,2}):(?P<m>[0-5]\d)(?::[0-5]\d)?(?:\s*(?P<ap>[ap])\.?m\.?(?![A-Za-z]))?",
+    re.IGNORECASE,
+)
+_HOUR_KEY = re.compile(r"(?:^|_)hour(?:_(?:start|end|from|to))?$|^(?:start|end|from|to)_hour$", re.IGNORECASE)
+_HOUR_ONLY = re.compile(r"(?<![\w.:])(?P<h>\d{1,2})\s*(?P<ap>[ap])\.?m\.?(?![A-Za-z])", re.IGNORECASE)
 _CURRENCY_BEFORE = re.compile(r"(?:₹|\brs\.?|\binr)\s*$", re.IGNORECASE)
 _FACT_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
@@ -104,12 +120,93 @@ def check_grounding(
 ) -> GroundingResult:
     """
     Check the answer's text fields against `facts` (what the model was shown) and the user's
-    own question (a number the user typed may be repeated back).
+    own question (a number or time the user typed may be repeated back).
     """
-    allowed = collect_fact_numbers(*facts, question)
-    claims = [claim for name in _ANSWER_FIELDS for claim in _extract_claims(str(answer.get(name) or ""))]
-    ungrounded = tuple(claim.text for claim in claims if not _is_grounded(claim, allowed))
-    return GroundingResult(checked=len(claims), ungrounded=tuple(dict.fromkeys(ungrounded)))
+    sources = (*facts, question)
+    allowed = collect_fact_numbers(*sources)
+    texts = [str(answer.get(name) or "") for name in _ANSWER_FIELDS]
+    claims = [claim for text in texts for claim in _extract_claims(text)]
+    ungrounded = [claim.text for claim in claims if not _is_grounded(claim, allowed)]
+    times = [claim for text in texts for claim in _extract_times(text)]
+    if times:
+        allowed_times = collect_fact_times(*sources)
+        ungrounded.extend(claim.text for claim in times if not _time_is_grounded(claim, allowed_times))
+    return GroundingResult(checked=len(claims) + len(times), ungrounded=tuple(dict.fromkeys(ungrounded)))
+
+
+@dataclass(frozen=True)
+class _TimeClaim:
+    text: str
+    minutes: int  # minutes after midnight
+    exact: bool  # True for HH:MM, False for an hour alone ("3 PM")
+
+
+def _to_24h(hour: int, ampm: str | None) -> int | None:
+    if ampm:
+        if not 1 <= hour <= 12:
+            return None
+        return hour % 12 + (12 if ampm.lower() == "p" else 0)
+    return hour if 0 <= hour <= 24 else None
+
+
+def _extract_times(text: str) -> list[_TimeClaim]:
+    scrubbed = _ISO_DATETIME.sub(" ", text)
+    found: list[_TimeClaim] = []
+    for match in _CLOCK.finditer(scrubbed):
+        hour = _to_24h(int(match.group("h")), match.group("ap"))
+        if hour is not None:
+            found.append(_TimeClaim(match.group().strip().rstrip("."), (hour * 60 + int(match.group("m"))) % _MINUTES_PER_DAY, True))
+    for match in _HOUR_ONLY.finditer(_CLOCK.sub(" ", scrubbed)):
+        hour = _to_24h(int(match.group("h")), match.group("ap"))
+        if hour is not None:
+            found.append(_TimeClaim(match.group().strip().rstrip("."), hour * 60, False))
+    return found
+
+
+def collect_fact_times(*sources: Any) -> frozenset[int]:
+    """Every wall-clock time (minutes after midnight) written in the given JSON-like structures."""
+    found: set[int] = set()
+    for source in sources:
+        _walk_times(source, found)
+    return frozenset(found)
+
+
+def _walk_times(node: Any, out: set[int]) -> None:
+    if isinstance(node, str):
+        for match in _ISO_DATETIME.finditer(node):
+            _add_timestamp(match.group(), out)
+        out.update(claim.minutes for claim in _extract_times(node) if claim.exact)
+    elif isinstance(node, Mapping):
+        for key, value in node.items():
+            if _HOUR_KEY.search(str(key)) and isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 24:
+                out.add(value * 60)  # an hour stored as a number ("start_hour": 18 allows 18:00)
+            else:
+                _walk_times(value, out)
+    elif isinstance(node, (list, tuple, set, frozenset)):
+        for value in node:
+            _walk_times(value, out)
+
+
+def _add_timestamp(text: str, out: set[int]) -> None:
+    if not re.search(r"[T ]\d{2}:\d{2}", text):
+        return  # a date alone
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return
+    out.add(stamp.hour * 60 + stamp.minute)
+    if stamp.tzinfo is not None and stamp.utcoffset() == timedelta(0):
+        local = stamp.astimezone(_LOCAL_OFFSET)
+        out.add(local.hour * 60 + local.minute)
+
+
+def _time_is_grounded(claim: _TimeClaim, allowed: frozenset[int]) -> bool:
+    if claim.exact:
+        return claim.minutes in allowed or (claim.minutes == 0 and _MINUTES_PER_DAY in allowed)
+    return any(
+        min(abs(claim.minutes - fact), _MINUTES_PER_DAY - abs(claim.minutes - fact)) <= _HOUR_ROUNDING_MINUTES
+        for fact in allowed
+    )
 
 
 def _walk(node: Any, out: set[float]) -> None:

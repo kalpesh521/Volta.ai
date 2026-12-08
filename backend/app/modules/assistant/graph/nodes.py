@@ -18,6 +18,7 @@ from app.ai.config import LLMRole
 from app.ai.errors import LLMInvocationError, LLMNotConfiguredError
 from app.core.metrics import GROUNDING_CHECKS
 from app.modules.assistant.domain.analytics import Analytic, AnalyticsBundle, Severity, run_analytics
+from app.modules.assistant.domain.answer_format import format_for
 from app.modules.assistant.domain.answers import AnswerDraft, FallbackReason, compose_fallback_answer
 from app.modules.assistant.domain.context import AIContext, fit_to_budget
 from app.modules.assistant.domain.freshness import DataFreshness, FreshnessStatus, assess_freshness
@@ -63,6 +64,7 @@ _CONTEXT_FIELDS: dict[ToolName, str] = {
 _BLOCKED: dict[Intent, FallbackReason] = {
     Intent.DEVICE_CONTROL: FallbackReason.DEVICE_CONTROL,
     Intent.OUT_OF_SCOPE: FallbackReason.OUT_OF_SCOPE,
+    Intent.SMALL_TALK: FallbackReason.SMALL_TALK,
 }
 
 
@@ -232,6 +234,7 @@ async def generate(
         facts=state.get("prompt_context") or state.get("context", {}),
         analytics=state.get("prompt_analytics") or state.get("analytics", {}).get("results", {}),
         freshness=state.get("prompt_freshness") or state.get("freshness", {}),
+        answer_format=format_for(state.get("intents") or [], fallback_reason=state.get("fallback_reason")),
     )
     try:
         result = await runtime.context.llm.ainvoke(
@@ -317,7 +320,11 @@ def finalize(state: AssistantState) -> dict[str, Any]:
     live_advice = state.get("live_advice", True)
     passages = ((state.get("context") or {}).get("knowledge") or {}).get("passages") or []
     answer = finalize_answer(
-        state.get("answer") or {}, freshness=freshness, live_advice=live_advice, passages=passages
+        state.get("answer") or {},
+        freshness=freshness,
+        live_advice=live_advice,
+        passages=passages,
+        answer_format=format_for(state.get("intents") or [], fallback_reason=state.get("fallback_reason")),
     )
     confidence = assess_confidence(
         fallback_reason=state.get("fallback_reason"),

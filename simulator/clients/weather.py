@@ -114,7 +114,8 @@ def _round(value: float | None, digits: int) -> float | None:
 
 def enrich_weather(record: WeatherRecord, config: SimulatorConfig) -> WeatherRecord:
     """Add sun geometry, clear-sky reference, condition text; round for readability."""
-    data = record.model_copy(deep=True)
+    # Every field is an immutable scalar/datetime, so a shallow copy is enough.
+    data = record.model_copy()
     local = data.timestamp
     sun = solar_position(local, config.latitude, config.longitude)
     sky = clear_sky(sun, float(config.location_elevation_m or 0.0), config.clear_sky_turbidity)
@@ -153,6 +154,8 @@ def enrich_weather(record: WeatherRecord, config: SimulatorConfig) -> WeatherRec
     data.dew_point_c = _round(data.dew_point_c, 2)
     data.apparent_temperature_c = _round(data.apparent_temperature_c, 2)
     data.wind_gusts_kmh = _round(data.wind_gusts_kmh, 1)
+    data.temperature_max_today_c = _round(data.temperature_max_today_c, 2)
+    data.temperature_min_today_c = _round(data.temperature_min_today_c, 2)
     return data
 
 
@@ -164,9 +167,16 @@ def _scale_radiation(data: WeatherRecord, ghi_factor: float, beam_factor: float)
         data.direct_normal_irradiance_wm2 = data.direct_normal_irradiance_wm2 * beam_factor
 
 
-def _shift_temperature(data: WeatherRecord, delta_c: float, dew_delta_c: float = 0.0) -> None:
+def _shift_temperature(
+    data: WeatherRecord, delta_c: float, dew_delta_c: float = 0.0, *, whole_day: bool = False
+) -> None:
     dew = data.dew_point_c if data.dew_point_c is not None else dew_point_c(data.temperature_c, data.humidity_percent)
     data.temperature_c = data.temperature_c + delta_c
+    if whole_day:
+        if data.temperature_max_today_c is not None:
+            data.temperature_max_today_c += delta_c
+        if data.temperature_min_today_c is not None:
+            data.temperature_min_today_c += delta_c
     data.dew_point_c = min(data.temperature_c - 0.5, dew + dew_delta_c)
     data.humidity_percent = humidity_from_dew_point(data.temperature_c, data.dew_point_c)
     data.apparent_temperature_c = None
@@ -174,7 +184,7 @@ def _shift_temperature(data: WeatherRecord, delta_c: float, dew_delta_c: float =
 
 def overlay_scenario(record: WeatherRecord, scenario: str) -> WeatherRecord:
     """Force weather traits for named scenarios without a second API call."""
-    data = record.model_copy(deep=True)
+    data = record.model_copy()
     local = data.timestamp
     hours = local.hour + local.minute / 60.0
     if scenario == "cloudy_day":
@@ -214,10 +224,10 @@ def overlay_scenario(record: WeatherRecord, scenario: str) -> WeatherRecord:
             data.weather_code = 61
             _shift_temperature(data, -3.0, 0.5)
     elif scenario == "heatwave":
-        _shift_temperature(data, 5.5, -2.0)
+        _shift_temperature(data, 5.5, -2.0, whole_day=True)
         data.cloud_cover_percent = min(data.cloud_cover_percent, 20.0)
     elif scenario == "winter_cold":
-        _shift_temperature(data, -7.0, -4.0)
+        _shift_temperature(data, -7.0, -4.0, whole_day=True)
     elif scenario == "sensor_failure":
         data.shortwave_radiation_wm2 = 0.0
         data.direct_radiation_wm2 = 0.0
@@ -236,6 +246,7 @@ class WeatherClient:
         self.config = config
         self._tz = ZoneInfo(config.timezone)
         self._hourly: dict[datetime, dict[str, float | int | None]] = {}
+        self._day_range_cache: dict[date, tuple[float | None, float | None]] = {}
         self._sunrise_by_day: dict[date, datetime] = {}
         self._sunset_by_day: dict[date, datetime] = {}
         self._last_fetch_wall: datetime | None = None
@@ -329,6 +340,7 @@ class WeatherClient:
         hourly = payload.get("hourly") or {}
         times = hourly.get("time") or []
         self._hourly.clear()
+        self._day_range_cache.clear()
         for index, raw_time in enumerate(times):
             hour_ts = parse_local(raw_time, self._tz)
             if hour_ts is None:
@@ -422,6 +434,7 @@ class WeatherClient:
 
         sunrise, sunset = self._sun_times(local)
         quality = self._quality if self._last_success else "fallback"
+        day_max, day_min = self._day_temperature_range(local.date())
         return WeatherRecord(
             timestamp=local,
             temperature_c=value("temperature_c"),
@@ -446,4 +459,21 @@ class WeatherClient:
             sunset=sunset,
             source=self._source,
             data_quality=quality,
+            temperature_max_today_c=day_max,
+            temperature_min_today_c=day_min,
         )
+
+    def _day_temperature_range(self, day: date) -> tuple[float | None, float | None]:
+        """(max, min) of the cached hourly temperatures for that local day."""
+        cached = self._day_range_cache.get(day)
+        if cached is not None:
+            return cached
+        temps = [
+            float(row["temperature_2m"])
+            for hour, row in self._hourly.items()
+            if hour.date() == day and row.get("temperature_2m") is not None
+        ]
+        # A partial day (edge of the fetched window) would give a biased range.
+        result: tuple[float | None, float | None] = (max(temps), min(temps)) if len(temps) >= 20 else (None, None)
+        self._day_range_cache[day] = result
+        return result

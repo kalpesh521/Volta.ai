@@ -25,7 +25,11 @@ class DocumentStorage:
             parent.rmdir()
 
     def _path(self, key: str) -> Path:
-        parts = Path(key).parts
-        if not key or any(part in {"", ".", ".."} for part in parts):
+        candidate = Path(key)
+        if not key or candidate.is_absolute() or any(part in {"", ".", ".."} for part in candidate.parts):
             raise ValueError("Invalid storage key")
-        return self.root.joinpath(*parts)
+        path = self.root.joinpath(*candidate.parts)
+        # Belt and braces: whatever the key, the file must sit under the root once symlinks and `..` are resolved.
+        if not path.resolve().is_relative_to(self.root.resolve()):
+            raise ValueError("Invalid storage key")
+        return path

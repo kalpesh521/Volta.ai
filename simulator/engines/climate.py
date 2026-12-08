@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 from simulator.engines import randomness as rnd
 from simulator.engines.sun import (
     apparent_temperature_c,
+    beam_fraction_for_cloud,
     clear_sky,
     dew_point_c,
     humidity_from_dew_point,
@@ -352,7 +353,7 @@ class SyntheticClimate:
         sky = clear_sky(sun, self.elevation_m, self.turbidity)
         c = cloud / 100.0
         transmission = 1.0 - 0.75 * c**3.4
-        beam_fraction = max(0.0, 1.0 - c) ** 1.4
+        beam_fraction = beam_fraction_for_cloud(c)
         if today.regime in ("overcast", "rain"):
             # Monsoon nimbostratus is far thicker than a winter overcast deck.
             transmission *= 0.62 if today.monsoon else 0.8
@@ -421,6 +422,8 @@ class SyntheticClimate:
             "sunrise": sunrise,
             "sunset": sunset,
             "day_regime": today.regime,
+            "temperature_max_today_c": today.tmax,
+            "temperature_min_today_c": today.tmin,
         }
 
 

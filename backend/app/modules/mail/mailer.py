@@ -104,5 +104,10 @@ def _discard_pending(session) -> None:
 
 async def drain_deferred(timeout: float = 5.0) -> None:
     """Wait for queued-after-commit sends in flight (tests, shutdown)."""
+    loop = asyncio.get_running_loop()
+    # A send started on an event loop that has since closed can never report back to it (its done callback is
+    # scheduled on that loop), so it would sit here forever and waiting on it raises "Event loop is closed".
+    stale = {future for future in _in_flight if future.get_loop() is not loop}
+    _in_flight.difference_update(stale)
     if _in_flight:
         await asyncio.wait(set(_in_flight), timeout=timeout)

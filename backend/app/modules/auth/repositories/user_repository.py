@@ -41,6 +41,11 @@ class UserRepository:
         await self.db.flush()
         return user
 
+    async def set_name(self, user: User, name: str) -> User:
+        user.name = name
+        await self.db.flush()
+        return user
+
     async def set_email_verified(self, user: User) -> User:
         if user.email_verified_at is None:
             user.email_verified_at = datetime.now(timezone.utc)

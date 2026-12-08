@@ -1,19 +1,26 @@
-import { useMutation } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { assistantApi, type ActionProposal } from '@/api/endpoints/assistant'
+import type { ActionProposal } from '@/api/endpoints/assistant'
 import { errorMessage } from '@/api/errors'
 import { useAppDispatch } from '@/app/hooks'
 import { Button } from '@/components/ui/Button'
 import { CheckIcon, LockIcon } from '@/components/ui/icons'
+import { useActionDecision } from '../queries'
 import { proposalUpdated } from '../suryaaSlice'
+import { actionTitle, checkRows, confirmLabel, remainingFraction, remainingMs } from './confirmation'
 
-const WINDOW_MS = 120_000
-
-export function ConfirmationCard({ proposal }: { proposal: ActionProposal }) {
+export function ConfirmationCard({
+  proposal,
+  householdId,
+}: {
+  proposal: ActionProposal
+  /** The home the answer was about, so the decision is never sent against another home. */
+  householdId?: string | null
+}) {
   const dispatch = useAppDispatch()
-  const deadline = proposal.expires_at ? new Date(proposal.expires_at).getTime() : null
   const [now, setNow] = useState(() => Date.now())
-  const remaining = deadline ? Math.max(0, deadline - now) : 0
+  // The ring spans the window as it was when the card first appeared, so it always ends exactly at the server's deadline.
+  const [windowMs] = useState(() => remainingMs(proposal.expires_at, Date.now()))
+  const remaining = remainingMs(proposal.expires_at, now)
   const awaiting = proposal.status === 'awaiting_confirmation' && remaining > 0
 
   useEffect(() => {
@@ -22,19 +29,16 @@ export function ConfirmationCard({ proposal }: { proposal: ActionProposal }) {
     return () => clearInterval(id)
   }, [awaiting])
 
-  const decide = useMutation({
-    mutationFn: (confirmed: boolean) =>
-      confirmed
-        ? assistantApi.confirmAction(proposal.proposal_id, true)
-        : assistantApi.rejectAction(proposal.proposal_id),
-    onSuccess: (next) => dispatch(proposalUpdated(next)),
-  })
+  const decide = useActionDecision(proposal, householdId)
+  const decideAction = (confirmed: boolean) =>
+    decide.mutate(confirmed, { onSuccess: (next) => dispatch(proposalUpdated(next)) })
 
   const blocked = proposal.status === 'rejected'
   const expired =
     proposal.status === 'expired' || (proposal.status === 'awaiting_confirmation' && remaining === 0)
   const circumference = 2 * Math.PI * 16
-  const action = `${proposal.command?.replaceAll('_', ' ') ?? 'Change'} ${proposal.device?.replaceAll('_', ' ') ?? 'device'}`
+  const action = actionTitle(proposal.command, proposal.device, proposal.level_percent)
+  const rows = checkRows(proposal.checks)
 
   return (
     <section
@@ -58,7 +62,7 @@ export function ConfirmationCard({ proposal }: { proposal: ActionProposal }) {
               stroke="#FF6A13"
               strokeWidth="3"
               strokeLinecap="round"
-              strokeDasharray={`${(remaining / WINDOW_MS) * circumference} ${circumference}`}
+              strokeDasharray={`${remainingFraction(remaining, windowMs) * circumference} ${circumference}`}
               transform="rotate(-90 20 20)"
             />
             <text x="20" y="24" textAnchor="middle" className="fill-ink font-mono text-[10px]">
@@ -67,30 +71,33 @@ export function ConfirmationCard({ proposal }: { proposal: ActionProposal }) {
           </svg>
         )}
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] font-semibold text-ink capitalize">{action}</p>
+          <p className="text-[13px] font-semibold text-ink first-letter:uppercase">{action}</p>
           {proposal.duration_minutes && (
             <p className="text-[11px] text-mute">For {proposal.duration_minutes} min</p>
           )}
           <p className="mt-1 text-[12px] text-ink-2">{proposal.message}</p>
         </div>
       </div>
-      {Object.keys(proposal.checks).length > 0 && (
-        <ul className="mt-3 grid gap-1.5 text-[12px]">
-          {Object.entries(proposal.checks).map(([name, passed]) => (
-            <li key={name} className="flex items-center gap-2 text-ink-2">
-              {passed ? (
+      {rows.length > 0 && (
+        <ul className="mt-3 grid gap-1.5 text-[12px]" aria-label="Safety checks">
+          {rows.map((row) => (
+            <li key={row.key} className="flex items-center gap-2 text-ink-2">
+              {row.outcome === 'ok' ? (
                 <CheckIcon size={13} className="text-success" />
               ) : (
                 <LockIcon size={13} className="text-danger" />
               )}
-              {name.replaceAll('_', ' ')}
+              <span className={row.outcome === 'failed' ? 'text-danger' : undefined}>
+                {row.label}
+                {row.outcome === 'failed' && <span className="sr-only"> (did not pass)</span>}
+              </span>
             </li>
           ))}
         </ul>
       )}
       {blocked && (
         <p className="mt-3 text-[12px] text-danger">
-          Blocked: {proposal.reasons.join(' ') || 'safety checks did not pass.'}
+          Blocked for safety. Nothing was sent to the device.
         </p>
       )}
       {expired && (
@@ -108,15 +115,19 @@ export function ConfirmationCard({ proposal }: { proposal: ActionProposal }) {
             size="sm"
             className="rounded-[9px]"
             disabled={decide.isPending}
-            onClick={() => decide.mutate(true)}
+            onClick={() => decideAction(true)}
           >
-            Yes, {proposal.command === 'turn_off' ? 'turn it off' : 'turn it on'}
+            {confirmLabel(proposal.command, proposal.level_percent)}
           </Button>
-          <Button size="sm" variant="subtle" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
+          <Button size="sm" variant="subtle" disabled={decide.isPending} onClick={() => decideAction(false)}>
             No, cancel
           </Button>
         </div>
       )}
+      <p className="mt-3 flex items-center gap-1.5 text-[11px] text-mute">
+        <LockIcon size={11} />
+        Suryaa never switches anything without your confirmation.
+      </p>
     </section>
   )
 }

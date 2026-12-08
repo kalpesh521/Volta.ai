@@ -11,7 +11,7 @@ from typing import Any
 
 from app.agents_platform.contracts import AgentResult, AnswerParts
 from app.agents_platform.memory_store.facts import MEMORY_KEY, wrap_for_prompt
-from app.modules.assistant.domain.answers import FallbackReason, fallback_note
+from app.modules.assistant.domain.answers import ANSWER_TEXT_FIELDS, FallbackReason, fallback_note
 from app.modules.assistant.domain.context import fit_to_budget
 from app.modules.assistant.domain.freshness import DataFreshness, FreshnessStatus
 from app.modules.assistant.domain.projection import project_freshness
@@ -110,8 +110,7 @@ def merge_drafts(results: Sequence[AgentResult], *, reason: FallbackReason | Non
     drafts = [r.draft for r in results if r.draft is not None]
     if not drafts:
         return unavailable_answer()
-    fields = ("observation", "explanation", "recommendation", "estimated_impact")
-    merged = {name: " ".join(_unique(getattr(d, name) for d in drafts)) for name in fields}
+    merged = {name: " ".join(_unique(getattr(d, name) for d in drafts)) for name in ANSWER_TEXT_FIELDS}
     if reason is not None and any(r.fallback_reason is None for r in results if r.draft is not None):
         note = fallback_note(reason).strip()
         if note:
@@ -122,6 +121,7 @@ def merge_drafts(results: Sequence[AgentResult], *, reason: FallbackReason | Non
 def unavailable_answer() -> AnswerParts:
     """When no agent produced a usable result: say so plainly instead of guessing."""
     return AnswerParts(
+        summary="Sorry, I couldn't load your home's data in time to answer that. Please try again in a moment.",
         observation="I could not load the information needed to answer that right now.",
         explanation="The data sources did not respond in time.",
         recommendation="Please try again in a moment.",

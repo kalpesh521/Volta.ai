@@ -74,7 +74,14 @@ from app.core.metrics import (
     PII_ENTITIES,
     SUPERVISOR_REGENERATIONS,
 )
-from app.modules.assistant.domain.answers import AnswerDraft, FallbackReason, compose_fallback_answer
+from app.modules.assistant.domain.answer_format import format_for
+from app.modules.assistant.domain.answers import (
+    ANSWER_TEXT_FIELDS,
+    AnswerDraft,
+    FallbackReason,
+    compose_fallback_answer,
+    small_talk_answer,
+)
 from app.modules.assistant.domain.analytics import AnalyticsBundle
 from app.modules.assistant.domain.context import AIContext
 from app.modules.assistant.domain.finalize import finalize_answer
@@ -430,6 +437,10 @@ async def synthesize(
         analytics=analytics,
         freshness=freshness,
         ungrounded_numbers=state.get("ungrounded") or (),
+        answer_format=format_for(
+            state["intents"], route=Plan.model_validate(state.get("plan") or {}).route,
+            has_proposal=any(r.proposals for r in good),
+        ),
     )
     try:
         # The hint (agents merged, planning, regeneration) lets model routing pick a tier; without routing it is unread.
@@ -554,8 +565,17 @@ def deterministic_fallback(state: SupervisorState) -> dict[str, Any]:
 
 
 def refuse(state: SupervisorState) -> dict[str, Any]:
-    """A request that must not be answered: no agent runs and no tokens are spent. The wording is fixed."""
-    reason = (state.get("plan") or {}).get("refusal")
+    """
+    A fixed reply: a request that must not be answered, or small talk that needs no data. No agent runs and no tokens
+    are spent. The wording is fixed.
+    """
+    plan = state.get("plan") or {}
+    if plan.get("direct") == FallbackReason.SMALL_TALK.value:
+        return _answer_update(
+            AnswerParts.model_validate(small_talk_answer().model_dump()),
+            fallback_reason=FallbackReason.SMALL_TALK.value,
+        )
+    reason = plan.get("refusal")
     if reason in {r.value for r in Refusal}:
         return _answer_update(refusal_parts(Refusal(reason)), fallback_reason=reason)
     draft = compose_fallback_answer(
@@ -573,8 +593,12 @@ def refuse(state: SupervisorState) -> dict[str, Any]:
 # --- exit -----------------------------------------------------------------------------------------
 
 
-_DETERMINISTIC_REFUSALS = frozenset({FallbackReason.OUT_OF_SCOPE.value, *(r.value for r in Refusal)})
-_REDACTED_FIELDS = ("observation", "explanation", "recommendation", "estimated_impact")
+# Fixed replies: nothing to offer after them and nothing uncertain in them. Small talk is not a refusal, but it is just
+# as fixed.
+_DETERMINISTIC_REFUSALS = frozenset(
+    {FallbackReason.OUT_OF_SCOPE.value, FallbackReason.SMALL_TALK.value, *(r.value for r in Refusal)}
+)
+_REDACTED_FIELDS = ANSWER_TEXT_FIELDS
 
 
 def _redact_answer(answer: dict[str, str]) -> dict[str, str]:
@@ -607,6 +631,12 @@ def finalize_turn(state: SupervisorState, settings: AISettings) -> dict[str, Any
         freshness=freshness,
         live_advice=any(r.live_advice for r in good),
         passages=all_citations(good),
+        answer_format=format_for(
+            state.get("intents") or [],
+            fallback_reason=state.get("fallback_reason"),
+            route=Plan.model_validate(state.get("plan") or {}).route,
+            has_proposal=any(r.proposals for r in good),
+        ),
     )
 
     command = state.get("offered_command")

@@ -145,7 +145,9 @@ def apply_cli_overrides(config: SimulatorConfig, args: argparse.Namespace) -> Si
         updates["solar_capacity_kwp"] = args.solar_capacity_kwp
     if args.battery_capacity_kwh is not None:
         updates["battery_capacity_kwh"] = args.battery_capacity_kwh
-        updates["battery_usable_capacity_kwh"] = args.battery_capacity_kwh * 0.8
+        # Same convention as the backend profile: 95 % usable window, reserve
+        # applied once through battery_minimum_soc_percent.
+        updates["battery_usable_capacity_kwh"] = args.battery_capacity_kwh * 0.95
     if args.scenario:
         updates["scenario"] = args.scenario
     if args.output_file:

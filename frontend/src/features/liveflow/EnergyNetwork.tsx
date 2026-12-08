@@ -1,7 +1,6 @@
 import { useReducedMotion } from 'motion/react'
-import { useId } from 'react'
 import {
-  describeNetwork,
+  describeNetworkParts,
   flowDurationS,
   flowStrokeWidth,
   type NetworkModel,
@@ -12,7 +11,8 @@ import { cn } from '@/lib/cn'
 /**
  * Hub model: every part exchanges power with the inverter in the middle. A line is only animated when power actually
  * flows (≥ FLOW_EPSILON_KW, already applied by networkModel); its thickness follows the power and a chevron shows the
- * direction even with reduced motion.
+ * direction even with reduced motion. The drawing is decorative for assistive tech: its text alternative is the
+ * visually hidden "Right now" list in the figure caption (the same sentences the diagram shows).
  */
 
 const W = 360
@@ -268,11 +268,10 @@ export function EnergyNetwork({
   ratedKw: number
 }) {
   const reduced = useReducedMotion() ?? false
-  const titleId = useId()
   const { battery, grid } = model
   const gridLive = grid && grid.state !== 'not_connected'
   const outage = grid?.state === 'outage'
-  const description = describeNetwork(model)
+  const description = describeNetworkParts(model)
 
   // Short lines: the SVG is ~320 px wide on a phone, so kW and the words go on separate lines.
   const gridValue = grid
@@ -296,13 +295,15 @@ export function EnergyNetwork({
 
   return (
     <figure className="m-0">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="mx-auto block w-full max-w-[440px]"
-        role="img"
-        aria-labelledby={titleId}
-      >
-        <title id={titleId}>{`Energy flow diagram. ${description.join(' ')}`}</title>
+      <figcaption className="sr-only">
+        <h3>Right now</h3>
+        <ul>
+          {description.map((line) => (
+            <li key={line.part}>{line.text}</li>
+          ))}
+        </ul>
+      </figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} className="mx-auto block w-full max-w-[440px]" aria-hidden focusable="false">
 
         {/* Lines first so nodes sit on top. */}
         <FlowLine
@@ -374,6 +375,7 @@ export function EnergyNetwork({
                 ? `${Math.round(solarPercent)}% of array`
                 : undefined
           }
+          sub2={model.curtailedKw > 0 ? `${formatKw(model.curtailedKw)} held back` : undefined}
         />
 
         {/* Home */}
@@ -398,12 +400,19 @@ export function EnergyNetwork({
               label={socPercent !== null ? `Battery · ${Math.round(socPercent)}%` : 'Battery'}
               value={battery.state === 'idle' ? 'Idle' : formatKw(battery.powerKw)}
               sub={BATTERY_STATE_LABEL[battery.state].toLowerCase()}
-              sub2={reservePercent !== null ? `reserve ${Math.round(reservePercent)}%` : undefined}
+              sub2={
+                model.gridToBatteryKw > 0
+                  ? `${formatKw(model.gridToBatteryKw)} from grid`
+                  : reservePercent !== null
+                    ? `reserve ${Math.round(reservePercent)}%`
+                    : undefined
+              }
             />
           </>
         )}
 
-        {/* Grid: hidden line for off-grid homes, a clearly labelled ghost node instead of "0.00 kW idle". */}
+        {/* Grid: hidden line for off-grid homes, a clearly labelled ghost node instead of "0.00 kW idle";
+            nothing at all when the system type is unknown. */}
         {grid ? (
           <>
             <NodeCircle
@@ -422,12 +431,12 @@ export function EnergyNetwork({
               valueClass={outage ? 'fill-danger' : undefined}
             />
           </>
-        ) : (
+        ) : model.kind === 'off_grid' ? (
           <>
             <NodeCircle at={POS.grid} icon="grid" tone={TONE.grid} dim dashed />
             <Caption x={POS.grid.x} y={POS.grid.y + R + 22} label="Grid" value="None" sub="off-grid" />
           </>
-        )}
+        ) : null}
       </svg>
     </figure>
   )

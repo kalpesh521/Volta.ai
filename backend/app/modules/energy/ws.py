@@ -5,6 +5,8 @@ import asyncio
 import logging
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import jwt
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -15,7 +17,7 @@ from app.core.cors import is_allowed_origin
 from app.core.database import AsyncSessionLocal
 from app.core.security import TokenType, decode_token
 from app.modules.auth.repositories.user_repository import UserRepository
-from app.modules.energy.schemas import _HOUSEHOLD_ID_PATTERN
+from app.modules.energy.schemas import _HOUSEHOLD_ID_PATTERN, TelemetryRecord
 from app.modules.energy.service import stamp_onboarding_place, to_live
 from app.modules.onboarding.repository import OnboardingRepository
 
@@ -26,6 +28,32 @@ _HOUSEHOLD_RE = re.compile(_HOUSEHOLD_ID_PATTERN)
 
 
 _LEGACY_HOUSEHOLDS = frozenset({"home_001"})
+
+# The snapshot sent on (re)connect is the last stored tick, which can be hours old
+# (read back from Timescale). Older than this, it is flagged so no client shows it as live.
+SNAPSHOT_STALE_AFTER = timedelta(minutes=2)
+
+
+def telemetry_frame(
+    record: TelemetryRecord, *, snapshot: bool = False, now: datetime | None = None
+) -> dict[str, Any]:
+    """
+    One `telemetry` message. `snapshot` marks the replay of the stored latest
+    tick on connect; `stale` is true when that tick is older than
+    SNAPSHOT_STALE_AFTER. Pushed ticks are fresh by construction.
+
+    `record` duplicates `live` and is kept only for the static energy console
+    (public/energy-console.html), which still reads it; the React app reads `live`.
+    """
+    at = now or datetime.now(timezone.utc)
+    stale = snapshot and at - record.timestamp > SNAPSHOT_STALE_AFTER
+    return {
+        "type": "telemetry",
+        "snapshot": snapshot,
+        "stale": stale,
+        "record": record.model_dump(mode="json"),
+        "live": to_live(record).model_dump(mode="json"),
+    }
 
 
 async def _user_from_token(token: str):
@@ -122,7 +150,9 @@ async def energy_live_socket(
     """
     Query: `token` (user access JWT) and optional `household_id`.
     Omit household_id to use the primary completed home from the login token.
-    Sends `{type: hello|telemetry|ping|error, ...}`.
+    Sends `{type: hello|telemetry|ping|error, ...}`. The first `telemetry`
+    after `hello` is the stored latest tick (`snapshot: true`, `stale` when
+    older than two minutes).
     """
     origin = websocket.headers.get("origin")
     if not _origin_allowed(origin):
@@ -174,13 +204,7 @@ async def energy_live_socket(
     )
     if latest is not None:
         latest = stamp_onboarding_place(latest, onboarding_location)
-        await websocket.send_json(
-            {
-                "type": "telemetry",
-                "record": latest.model_dump(mode="json"),
-                "live": to_live(latest).model_dump(mode="json"),
-            }
-        )
+        await websocket.send_json(telemetry_frame(latest, snapshot=True))
 
     stop = asyncio.Event()
 
@@ -204,19 +228,11 @@ async def energy_live_socket(
             async for body in redis_live.subscribe(household_id):
                 if stop.is_set():
                     break
-                from app.modules.energy.schemas import TelemetryRecord
-
                 record = stamp_onboarding_place(
                     TelemetryRecord.model_validate_json(body),
                     onboarding_location,
                 )
-                await websocket.send_json(
-                    {
-                        "type": "telemetry",
-                        "record": record.model_dump(mode="json"),
-                        "live": to_live(record).model_dump(mode="json"),
-                    }
-                )
+                await websocket.send_json(telemetry_frame(record))
         except Exception:
             logger.exception("websocket redis subscribe failed household=%s", household_id)
             stop.set()

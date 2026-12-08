@@ -151,7 +151,7 @@ def derive_insights(
 
 
 def _narrative(
-    label: str, totals: TotalsOut, comparison: Comparison | None, bill: BillOut | None, coverage: Coverage
+    kind: str, label: str, totals: TotalsOut, comparison: Comparison | None, bill: BillOut | None, coverage: Coverage
 ) -> str:
     parts = [
         f"Report for {label}. Your solar system generated {totals.generation_kwh} kWh and your home used "
@@ -173,7 +173,10 @@ def _narrative(
             parts.append(f"Per day with data, compared with {comparison.previous_label}: " + ", ".join(bits) + ".")
     if bill is not None:
         caveat = "" if bill.tariff_verified else " This is an estimate: the tariff used is not an official tariff order."
-        parts.append(f"Your estimated electricity bill for the days with readings is about {bill.total_inr:.0f} INR.{caveat}")
+        what = "grid cost" if kind == "weekly" else "electricity bill"
+        parts.append(f"Your estimated {what} for the days with readings is about {bill.total_inr:.0f} INR.{caveat}")
+        if bill.banked_units_out_kwh > 0:
+            parts.append(f"{bill.banked_units_out_kwh} banked units carry over to next month.")
     return " ".join(parts)
 
 
@@ -215,7 +218,7 @@ def build_report(
         )
     unverified = bill is not None and not bill.tariff_verified
     if unverified:
-        warnings.append("The bill is an estimate on an illustrative tariff, not an official tariff order.")
+        warnings.append("The rupee figure is an estimate on an illustrative tariff, not an official tariff order.")
     if bill is not None and bill.tariff_is_fallback:
         warnings.append("Your DISCOM's tariff was not available, so a fallback tariff was used for the bill.")
 
@@ -234,7 +237,7 @@ def build_report(
         bill=bill,
         unverified=unverified,
         insights=insights,
-        narrative=_narrative(period.label, totals, comparison, bill, coverage),
+        narrative=_narrative(period.kind.value, period.label, totals, comparison, bill, coverage),
         narration="deterministic",
         warnings=warnings,
     )

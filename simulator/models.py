@@ -69,6 +69,10 @@ class WeatherRecord(ExtensibleModel):
     clear_sky_ghi_wm2: float | None = None
     clearness_index: float | None = None
     day_regime: str | None = None
+    # Today's forecast high / low (°C). Drives season-aware habits (AC, geyser)
+    # instead of guessing the daily mean from one reading.
+    temperature_max_today_c: float | None = None
+    temperature_min_today_c: float | None = None
 
     @field_validator(
         "shortwave_radiation_wm2",
@@ -169,7 +173,6 @@ class EnergyBalanceResult(ExtensibleModel):
     energy_balance_status: str
     energy_balance_error_kw: float
     energy_balance_valid: bool
-    system_losses_kw: float = 0.0
     warnings: list[str] = Field(default_factory=list)
 
 

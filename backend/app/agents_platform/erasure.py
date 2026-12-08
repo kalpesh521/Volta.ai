@@ -2,7 +2,7 @@
 Erase everything the platform stores about one user (tracker 4.4d).
 
 This is a **service seam**, not an endpoint: `AuthService.delete_account` calls it, and so can an operator handling an erasure
-request. There is deliberately no public route (decision Y16).
+request. The account holder reaches it through `DELETE /auth/me`, which re-authenticates first (`AuthService.delete_own_account`).
 
 What happens, in this order:
 
@@ -42,12 +42,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents_platform.agents.device_action.models import ActionProposal, DeviceCommandOutbox, DeviceOverride
 from app.agents_platform.ambient.recommender.service import RecommendationService
 from app.agents_platform.ambient.reporter.service import ReportService
-from app.agents_platform.automation.models import AutomationRuleDef
+from app.agents_platform.automation.models import AutomationHomeSettings, AutomationRuleDef
 from app.agents_platform.conversations import AssistantConversation, thread_id_for
-from app.agents_platform.history.models import AssistantMessage
+from app.agents_platform.history.models import AssistantFeedback, AssistantMessage
 from app.agents_platform.memory_store.service import MemoryService
 from app.ai.checkpointer import CheckpointerProvider
-from app.modules.assistant.notifications.models import HomeNotification
+from app.modules.assistant.notifications.models import HomeAlertState, HomeNotification, NotificationPreference
 from app.modules.assistant.ops.models import AutomationRule
 from app.modules.knowledge.enums import Scope
 from app.modules.knowledge.models import BillExtraction, KnowledgeChunk, KnowledgeDocument, KnowledgeReview
@@ -67,7 +67,11 @@ ERASED = frozenset(
         "reports",
         "automation_rule_defs",
         "automation_rules",
+        "automation_home_settings",  # the per-home kill switch, keyed by household
         "home_notifications",
+        "home_alert_states",  # the alert engine's per-home memory (sustain timers, cooldowns), keyed by household
+        "notification_preferences",  # per-user channel choices and quiet hours
+        "assistant_feedback",  # thumbs and reasons on Suryaa answers
         "assistant_conversations",
         "assistant_messages",  # the stored, masked conversation history
         "device_command_outbox",
@@ -182,11 +186,20 @@ class UserDataEraser:
         report.rows["automation_rule_defs"] = await self._delete(AutomationRuleDef, AutomationRuleDef.user_id == user_id)
         report.rows["automation_rules"] = await self._delete(AutomationRule, AutomationRule.user_id == user_id)
         report.rows["home_notifications"] = await self._delete(HomeNotification, HomeNotification.user_id == user_id)
+        # The database cascades this from `users`, but SQLite and a partial erasure don't rely on that.
+        report.rows["notification_preferences"] = await self._delete(
+            NotificationPreference, NotificationPreference.user_id == user_id
+        )
         report.rows["assistant_messages"] = await self._delete(AssistantMessage, AssistantMessage.user_id == user_id)
+        report.rows["assistant_feedback"] = await self._delete(AssistantFeedback, AssistantFeedback.user_id == user_id)
         report.rows["assistant_conversations"] = await self._delete(AssistantConversation, AssistantConversation.user_id == user_id)
         report.rows["device_command_outbox"] = await self._delete(DeviceCommandOutbox, DeviceCommandOutbox.user_id == user_id)
         if home_ids:
             report.rows["device_overrides"] = await self._delete(DeviceOverride, DeviceOverride.household_id.in_(home_ids))
+            report.rows["automation_home_settings"] = await self._delete(
+                AutomationHomeSettings, AutomationHomeSettings.household_id.in_(home_ids)
+            )
+            report.rows["home_alert_states"] = await self._delete(HomeAlertState, HomeAlertState.household_id.in_(home_ids))
         report.rows["action_proposals"] = await self._delete(ActionProposal, ActionProposal.user_id == user_id)
         report.files = await self._erase_documents(user_id, report)
         if system_ids:

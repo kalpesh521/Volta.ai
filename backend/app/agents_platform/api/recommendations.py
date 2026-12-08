@@ -1,9 +1,14 @@
 """
 Recommendations over HTTP (tracker 4.4).
 
-  GET  /v2/assistant/recommendations                list (`?status=`, `?include_expired=`, `?limit=`)
+  GET  /v2/assistant/recommendations                list (`?status=`, `?include_expired=`, `?limit=`); default: the open
+                                                    list (new and seen, not expired, not snoozed)
+  GET  /v2/assistant/recommendations/history        acted and dismissed items of the last `?days=` days, expired or not,
+                                                    with how many were acted on in that window
   GET  /v2/assistant/recommendations/{id}
   POST /v2/assistant/recommendations/{id}/seen      mark seen (idempotent)
+  POST /v2/assistant/recommendations/{id}/snooze    "Remind me later": seen, hidden for `?hours=` (1-72, default 4);
+                                                    409 if the user already acted on or dismissed it
   POST /v2/assistant/recommendations/{id}/dismiss   dismiss (idempotent; 409 if the user already acted on it)
   POST /v2/assistant/recommendations/{id}/acted     "I did this" (idempotent; 409 if the user dismissed it)
 
@@ -17,6 +22,7 @@ filter is a 400. Optimizer-backed items are hidden from a user whose plan does n
 Do not add `from __future__ import annotations` in this file: FastAPI resolves the annotations of dependencies.
 """
 import uuid
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -24,7 +30,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.ambient.common import utcnow
 from app.agents_platform.ambient.recommender.models import Status
-from app.agents_platform.ambient.recommender.schemas import RecommendationListOut, RecommendationOut
+from app.agents_platform.ambient.recommender.schemas import (
+    RecommendationHistoryOut,
+    RecommendationListOut,
+    RecommendationOut,
+)
 from app.agents_platform.ambient.recommender.service import RecommendationService
 from app.agents_platform.budgets.tiers import Tier
 from app.agents_platform.contracts import AgentName
@@ -72,6 +82,25 @@ async def list_recommendations(
     )
 
 
+@router.get("/history", response_model=RecommendationHistoryOut, summary="What you acted on or dismissed recently")
+async def recommendation_history(
+    days: int = Query(default=30, ge=1, le=90),
+    limit: int = Query(default=50, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: RecommendationService = Depends(get_recommendation_service),
+) -> RecommendationHistoryOut:
+    history = await service.history(user.id, system.household_id, days=days, limit=limit, allow_optimizer=optimizer_allowed(user))
+    now = utcnow()
+    return RecommendationHistoryOut(
+        household_id=system.household_id,
+        days=history.days,
+        items=[RecommendationOut.from_row(r, now) for r in history.items],
+        count=len(history.items),
+        acted_count=history.acted_count,
+    )
+
+
 @router.get("/{recommendation_id}", response_model=RecommendationOut)
 async def get_recommendation(
     recommendation_id: uuid.UUID,
@@ -91,6 +120,20 @@ async def mark_seen(
     service: RecommendationService = Depends(get_recommendation_service),
 ) -> RecommendationOut:
     row = await service.mark_seen(user.id, system.household_id, recommendation_id, allow_optimizer=optimizer_allowed(user))
+    return RecommendationOut.from_row(row, utcnow())
+
+
+@router.post("/{recommendation_id}/snooze", response_model=RecommendationOut, summary="Remind me later")
+async def snooze(
+    recommendation_id: uuid.UUID,
+    hours: int = Query(default=4, ge=1, le=72),
+    user: User = Depends(get_current_user),
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: RecommendationService = Depends(get_recommendation_service),
+) -> RecommendationOut:
+    row = await service.snooze(
+        user.id, system.household_id, recommendation_id, duration=timedelta(hours=hours), allow_optimizer=optimizer_allowed(user)
+    )
     return RecommendationOut.from_row(row, utcnow())
 
 

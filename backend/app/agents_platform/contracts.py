@@ -67,12 +67,19 @@ class AgentCall(BaseModel):
 
 
 class AnswerParts(BaseModel):
-    """The four wording fields. The data time is stamped later by the supervisor."""
+    """
+    The wording of an answer. The data time and the answer format are stamped later by the supervisor.
 
-    observation: str
-    explanation: str
-    recommendation: str
-    estimated_impact: str
+    `summary` answers the question in one or two sentences and is what the user reads first. The four older fields are
+    optional detail: a chat reply leaves them empty, a plan fills them. When a draft has no summary, `finalize_answer`
+    takes its observation, so a draft written before `summary` existed still reads well.
+    """
+
+    summary: str = ""
+    observation: str = ""
+    explanation: str = ""
+    recommendation: str = ""
+    estimated_impact: str = ""
 
 
 class AgentResult(BaseModel):
@@ -122,11 +129,16 @@ class Plan(BaseModel):
     calls: tuple[AgentCall, ...] = ()
     exclusive: bool = False
     refusal: str | None = None  # a FallbackReason value
+    # A fixed reply that is not a refusal (a FallbackReason value, today only `small_talk`): no agent runs, no model is
+    # asked, and the route says "direct" so dashboards do not count a greeting as a refused question.
+    direct: str | None = None
 
     @property
-    def route(self) -> Literal["single", "multi", "exclusive", "refusal"]:
+    def route(self) -> Literal["single", "multi", "exclusive", "refusal", "direct"]:
         if self.refusal:
             return "refusal"
+        if self.direct:
+            return "direct"
         if self.exclusive:
             return "exclusive"
         return "single" if len(self.calls) == 1 else "multi"

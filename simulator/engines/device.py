@@ -13,9 +13,11 @@ the habitual time windows and thresholds:
                    → spin → drain phases; start time varies around the window.
 - water_heater     geyser need follows the season (long winter runs, short or
                    skipped in summer); evening run mostly in winter.
-- air_conditioner  inverter AC: thermostat with hysteresis and minimum run
-                   time, pull-down at full power then modulates with outdoor
-                   heat; night use when it is hot; off when nobody is home.
+- air_conditioner  inverter AC: thermostat on the indoor comfort temperature
+                   (thermal mass, so it runs on warm evenings and nights),
+                   hysteresis and minimum run time, pull-down at full power
+                   then modulates with outdoor heat; afternoon window only
+                   when someone is home; no AC in the cool season.
 - water_pump       tank-fill runs in the morning (and sometimes evening);
                    motor inrush is visible at ≤2 s tick intervals.
 - ev_charger       plugs in on some evenings, charges until the car needs no
@@ -34,6 +36,7 @@ from zoneinfo import ZoneInfo
 
 from simulator.config import SimulatorConfig
 from simulator.engines import randomness as rnd
+from simulator.engines.building import IndoorClimate, steady_indoor_c, indoor_climate
 from simulator.models import DeviceReading, WeatherRecord
 
 _IMPORTANT_POWER_KW = 1.5
@@ -92,10 +95,43 @@ def _minute_of_day(local: datetime) -> float:
     return local.hour * 60.0 + local.minute + local.second / 60.0
 
 
-def _day_mean_temperature(weather: WeatherRecord, local: datetime) -> float:
-    """Rough daily mean from the current reading (max ~15:00, min ~06:00)."""
+# Typical half-range of the daily temperature swing in peninsular India
+# (Pune: ±9–10 °C in winter, ±7 °C pre-monsoon). Used only when the weather
+# source gives no daily high/low.
+_FALLBACK_HALF_SWING_C = 8.0
+
+
+def day_mean_temperature(weather: WeatherRecord, local: datetime) -> float:
+    """Today's mean air temperature: (high + low) / 2 from the weather source.
+
+    Without a daily range, estimate it from the current reading assuming the
+    high is near 15:00 and the low near 06:00.
+    """
+    high, low = weather.temperature_max_today_c, weather.temperature_min_today_c
+    if high is not None and low is not None:
+        return 0.5 * (high + low)
     hours = local.hour + local.minute / 60.0
-    return weather.temperature_c - 5.0 * math.cos(2.0 * math.pi * (hours - 15.0) / 24.0)
+    return weather.temperature_c - _FALLBACK_HALF_SWING_C * math.cos(2.0 * math.pi * (hours - 15.0) / 24.0)
+
+
+_AC_WINDOW_MIN_OCCUPANCY = 0.35
+_AC_EVENING_START_HOUR = 20
+# Bedroom AC sleep timer: switches off between 02:30 and 05:30 unless the room
+# is still very hot.
+_AC_TIMER_HOURS = (2.5, 5.5)
+_AC_TIMER_OVERRIDE_C = 2.5
+_COOL_SEASON_MEAN_C = 24.0
+_COOL_SEASON_MARGIN_C = 4.0
+
+
+def ac_part_load(outdoor_c: float) -> float:
+    """Inverter AC input as a share of rating once the room is at set-point.
+
+    Condenser lift and envelope gain both grow with outdoor air: ~35 % on a
+    26 °C night, ~70 % at 35 °C, ~85 % at 38 °C+ (BEE 5-star 1.5 t units).
+    Below ~45 % the compressor reaches set-point and cycles to fan-only.
+    """
+    return 0.25 + 0.6 * min(1.0, max(0.0, (outdoor_c - 24.0) / 14.0))
 
 
 class DeviceEngine:
@@ -105,6 +141,7 @@ class DeviceEngine:
         self._state: dict[str, dict[str, Any]] = {}
         self._plans: dict[tuple[str, date, str], Any] = {}
         self._commands: dict[str, dict[str, Any]] = {}
+        self._indoor: IndoorClimate | None = None
 
     # ---- public -----------------------------------------------------------------
 
@@ -114,11 +151,13 @@ class DeviceEngine:
         weather: WeatherRecord,
         scenario: str | None = None,
         occupancy: float | None = None,
+        indoor: IndoorClimate | None = None,
     ) -> list[DeviceReading]:
         tz = ZoneInfo(self.config.timezone)
         local = ts.astimezone(tz)
         scenario = scenario or self.config.scenario
         occupancy = 0.6 if occupancy is None else occupancy
+        self._indoor = indoor or indoor_climate(steady_indoor_c(weather), weather)
         self._prune(local.date())
         readings: list[DeviceReading] = []
         for spec in self.catalog:
@@ -303,7 +342,7 @@ class DeviceEngine:
             scenario in ("high_evening_load", "guests_party")
             and device_type == "air_conditioner"
             and (17 <= local.hour <= 23 if scenario == "high_evening_load" else 18 <= local.hour <= 23)
-            and _day_mean_temperature(weather, local) >= 24.0
+            and day_mean_temperature(weather, local) >= 24.0
         ):
             return rated, "forced_cooling"
 
@@ -330,7 +369,7 @@ class DeviceEngine:
         minute = _minute_of_day(local)
         if 160.0 <= minute < 180.0:
             return rated * 1.4, "defrost"
-        room = 26.0 + 0.55 * (weather.temperature_c - 26.0)
+        room = self._indoor.indoor_c if self._indoor else steady_indoor_c(weather)
         duty = 0.28 + 0.013 * (room - 22.0)
         meal = local.hour in (7, 8, 12, 13, 19, 20, 21)
         if meal and occupancy > 0.3 and scenario != "vacation":
@@ -407,13 +446,19 @@ class DeviceEngine:
                 probability = (0.4 + 0.6 * need) if morning else 0.8 * need
                 if not rnd.chance(probability, seed, device_id, day, index, "use"):
                     continue
-                duration = (12.0 + 45.0 * need) if morning else (10.0 + 25.0 * need)
-                if scenario == "guests_party":
-                    duration *= 1.4
-                begin = start + rnd.uniform_between(-15.0, 25.0, seed, device_id, day, index, "start")
-                runs.append((begin, duration, "heating"))
-                if need > 0.5:
-                    runs.append((begin + duration + 35.0, 4.0, "reheat"))
+                party = 1.4 if scenario == "guests_party" else 1.0
+                # Morning baths spread over ~2 h (school/office leave at different times).
+                spread = (-20.0, 60.0) if morning else (-20.0, 30.0)
+                begin = start + rnd.uniform_between(*spread, seed, device_id, day, index, "start")
+                if morning:
+                    # Family members bathe one after another: a first heat-up,
+                    # then a top-up an hour or so later.
+                    runs.append((begin, (8.0 + 18.0 * need) * party, "heating"))
+                    if need > 0.25:
+                        gap = rnd.uniform_between(50.0, 110.0, seed, device_id, day, index, "gap")
+                        runs.append((begin + gap, (5.0 + 14.0 * need) * party, "reheat"))
+                else:
+                    runs.append((begin, (10.0 + 20.0 * need) * party, "heating"))
         self._plans[key] = runs
         return runs
 
@@ -421,7 +466,7 @@ class DeviceEngine:
         rated = float(spec["rated_power_kw"])
         plan_key = (spec["device_id"], local.date(), scenario)
         if plan_key not in self._plans:
-            mean_t = _day_mean_temperature(weather, local)
+            mean_t = day_mean_temperature(weather, local)
             need = min(1.0, max(0.08, (29.0 - mean_t) / 12.0))
             if scenario == "heatwave":
                 need = 0.05
@@ -439,31 +484,46 @@ class DeviceEngine:
         device_id = spec["device_id"]
         schedule = spec.get("schedule") or {}
         threshold = float(schedule.get("on_above_c", 29.0))
-        feels = weather.apparent_temperature_c if weather.apparent_temperature_c is not None else weather.temperature_c
+        room = self._indoor.comfort_c if self._indoor else steady_indoor_c(weather)
         hour = local.hour
         sleeping = hour >= 22 or hour < 6
-        in_window = any(
+        evening = _AC_EVENING_START_HOUR <= hour < 22
+        # The habitual afternoon window only matters when someone is home.
+        in_window = occupancy >= _AC_WINDOW_MIN_OCCUPANCY and any(
             _in_window(local, w["start"], w["end"])
             for w in _windows(spec, [])
         )
+        # Acclimatised to a cool season (daily mean < 24 °C): a warm winter
+        # afternoon gets fans, not AC.
+        cool_season = day_mean_temperature(weather, local) < _COOL_SEASON_MEAN_C
 
         # Cost-conscious households tolerate a few degrees above the nominal
         # threshold during the day and use fans first; tolerance varies by day.
-        tolerance = rnd.uniform_between(1.5, 5.0, self._seed(), device_id, "ac-tolerance", local.date())
+        tolerance = rnd.uniform_between(1.0, 3.5, self._seed(), device_id, "ac-tolerance", local.date())
         if scenario == "heatwave":
             tolerance *= 0.5
         if scenario == "vacation":
             want_on, want_keep = False, False
         elif sleeping:
-            want_on = feels >= threshold - 1.0
-            want_keep = feels >= threshold - 3.5
-        elif occupancy >= 0.5 or in_window:
-            day_trigger = threshold + (0.0 if in_window else tolerance)
-            # Acclimatised to a cool season: a warm winter afternoon gets fans, not AC.
-            if _day_mean_temperature(weather, local) < 24.0:
-                day_trigger += 4.0
-            want_on = feels >= day_trigger
-            want_keep = feels >= day_trigger - 3.0
+            trigger = threshold - 0.5 + (_COOL_SEASON_MARGIN_C if cool_season else 0.0)
+            hours = local.hour + local.minute / 60.0
+            timer = rnd.uniform_between(*_AC_TIMER_HOURS, self._seed(), device_id, "ac-timer", local.date())
+            if hours < 12.0 and hours >= timer:
+                # Past the sleep timer: back on only if the room is still very hot.
+                trigger += _AC_TIMER_OVERRIDE_C
+                want_on = room >= trigger
+                want_keep = want_on
+            else:
+                want_on = room >= trigger
+                want_keep = room >= trigger - 2.0
+        elif in_window or (occupancy >= 0.5 and (evening or scenario == "heatwave")):
+            # One bedroom AC: used in its habitual windows and on hot evenings,
+            # not through a weekday morning (fans first).
+            trigger = threshold + (1.0 if in_window else tolerance)
+            if cool_season:
+                trigger += _COOL_SEASON_MARGIN_C
+            want_on = room >= trigger
+            want_keep = room >= trigger - 2.0
         else:
             want_on, want_keep = False, False
 
@@ -486,10 +546,9 @@ class DeviceEngine:
             return _IDLE_ELECTRONICS_KW["air_conditioner"], "off"
         if since_change < 12.0:
             return rated * self._noise(local, device_id, 0.04), "pull_down"
-        # Inverter compressor modulates after pull-down: ~40 % on a mild
-        # night, ~90 % at 38 °C+ outside.
-        load = 0.4 + 0.5 * min(1.0, max(0.0, (weather.temperature_c - 24.0) / 14.0))
+        load = ac_part_load(weather.temperature_c)
         if load < 0.45:
+            # Mild air: the compressor reaches set-point and idles on fan.
             cycle = (local.timestamp() / 900.0 + rnd.uniform(self._seed(), device_id, "cyc")) % 1.0
             if cycle >= 0.7:
                 return 0.05, "fan_only"
@@ -507,7 +566,7 @@ class DeviceEngine:
         runs: list[tuple[float, float]] = []
         morning_probability = 0.3 if scenario == "vacation" else 0.95
         if rnd.chance(morning_probability, seed, device_id, day, "am"):
-            start = _minutes(window["start"]) + rnd.uniform_between(-15.0, 20.0, seed, device_id, day, "amstart")
+            start = _minutes(window["start"]) + rnd.uniform_between(-15.0, 45.0, seed, device_id, day, "amstart")
             runs.append((start, rnd.uniform_between(15.0, 35.0, seed, device_id, day, "amdur")))
         if scenario != "vacation" and rnd.chance(0.45, seed, device_id, day, "pm"):
             start = rnd.uniform_between(18.0 * 60, 20.0 * 60, seed, device_id, day, "pmstart")

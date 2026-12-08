@@ -15,7 +15,8 @@ rooftop PV on the street exports (and rises further with this home's own
 export). Above `grid_voltage_upper_limit_v` the inverter curtails export
 (volt-watt), which shows up as `solar_curtailed_kw`.
 
-Zero-export mode clips export to `zero_export_limit_kw` (default 0).
+Zero-export mode (or a "No export" meter) clips export to
+`zero_export_limit_kw` (default 0).
 """
 
 from __future__ import annotations
@@ -38,7 +39,9 @@ _FEEDER_PROFILE_V = (
 )
 
 
-def _parse_windows(text: str) -> list[tuple[int, int]]:
+@lru_cache(maxsize=64)
+def _parse_windows(text: str) -> tuple[tuple[int, int], ...]:
+    """'HH:MM-HH:MM,…' → minute ranges. Cached: called every tick with config strings."""
     windows: list[tuple[int, int]] = []
     for chunk in (text or "").split(","):
         chunk = chunk.strip()
@@ -51,10 +54,10 @@ def _parse_windows(text: str) -> list[tuple[int, int]]:
         except ValueError:
             continue
         windows.append((sh * 60 + sm, eh * 60 + em))
-    return windows
+    return tuple(windows)
 
 
-def _in_windows(minute: float, windows: list[tuple[int, int]]) -> bool:
+def _in_windows(minute: float, windows: tuple[tuple[int, int], ...]) -> bool:
     for start, end in windows:
         if start <= end:
             if start <= minute < end:
@@ -219,7 +222,7 @@ class GridEngine:
         if not available:
             import_kw = 0.0
             export_kw = 0.0
-        if cfg.zero_export_mode:
+        if cfg.export_blocked:
             export_kw = min(export_kw, max(0.0, cfg.zero_export_limit_kw))
         if import_kw > 0.0 and export_kw > 0.0:
             if import_kw >= export_kw:
@@ -247,7 +250,7 @@ class GridEngine:
 
         period, rate = tariff_period(cfg, local)
         export_credit = cfg.export_credit_inr_per_kwh
-        if (cfg.meter_type or "").lower() == "no export" or cfg.zero_export_mode:
+        if cfg.export_blocked:
             export_credit = 0.0 if export_credit is not None else None
 
         import_kwh = import_kw * cfg.interval_hours

@@ -29,6 +29,15 @@ class ReportRepository:
         query = query.order_by(ReportRow.period_end.desc(), ReportRow.period_kind, ReportRow.id).limit(limit)
         return list((await self._db.execute(query)).scalars())
 
+    async def find(self, household_id: str, kind: str, period_start: date) -> ReportRow | None:
+        """The stored report of one home and period, for the runner (carrying a balance forward), never for a user read."""
+        result = await self._db.execute(
+            select(ReportRow).where(
+                ReportRow.household_id == household_id, ReportRow.period_kind == kind, ReportRow.period_start == period_start
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def exists(self, household_id: str, kind: str, period_start: date) -> bool:
         result = await self._db.execute(
             select(ReportRow.id).where(

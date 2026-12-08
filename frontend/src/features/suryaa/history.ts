@@ -1,7 +1,15 @@
-import type { Conversation, ConversationMessage, SupervisorResponse } from '@/api/endpoints/assistant'
+import type { Conversation, ConversationMessage } from '@/api/endpoints/assistant'
+import type { FeedbackRating, SuryaaAnswer, SuryaaResponse } from './answer'
 import type { ChatTurn } from './suryaaSlice'
 
-const ROUTES: SupervisorResponse['route'][] = ['single', 'multi', 'exclusive', 'refusal']
+const ROUTES: SuryaaResponse['route'][] = ['single', 'multi', 'exclusive', 'refusal', 'direct']
+
+/** Fields the server sends on stored assistant messages that `assistant.ts` does not declare yet. */
+type StoredMessage = ConversationMessage & {
+  answer?: SuryaaAnswer | null
+  request_id?: string | null
+  feedback?: FeedbackRating | null
+}
 
 /** Stored messages (oldest first) → the turns the thread renders. The conversation id is kept so the next question continues it. */
 export function messagesToTurns(
@@ -9,7 +17,8 @@ export function messagesToTurns(
   householdId: string,
   messages: ConversationMessage[],
 ) {
-  return messages.map((m): ChatTurn => {
+  return messages.map((stored): ChatTurn => {
+    const m = stored as StoredMessage
     if (m.role === 'user') return { id: m.id, role: 'user', text: m.content, at: m.created_at }
     const answer = m.answer ?? {
       observation: m.content,
@@ -19,27 +28,31 @@ export function messagesToTurns(
       data_time: null,
     }
     const route = ROUTES.find((r) => r === m.route) ?? 'single'
+    const response: SuryaaResponse = {
+      household_id: householdId,
+      question: '',
+      conversation_id: conversationId,
+      // Stored answers have no live timestamp; the time they were given is the honest "data as of".
+      answer: { ...answer, data_time: answer.data_time || m.created_at },
+      confidence: m.confidence ?? 'medium',
+      warnings: [],
+      tools_used: [],
+      // A stored answer is a record of the past: freshness was judged when it was given.
+      data_freshness: null,
+      sources: [],
+      route,
+      proposal: null,
+      meta: { request_id: m.request_id ?? null },
+      restored: true,
+      feedback: m.feedback ?? null,
+    }
     return {
       id: m.id,
       role: 'assistant',
       status: 'done',
       stages: [],
       at: m.created_at,
-      response: {
-        household_id: householdId,
-        question: '',
-        conversation_id: conversationId,
-        // Stored answers have no live timestamp; the time they were given is the honest "data as of".
-        answer: { ...answer, data_time: answer.data_time || m.created_at },
-        confidence: m.confidence ?? 'medium',
-        warnings: [],
-        tools_used: [],
-        // A stored answer is a record of the past: freshness was judged when it was given.
-        data_freshness: null,
-        sources: [],
-        route,
-        proposal: null,
-      },
+      response,
     }
   })
 }

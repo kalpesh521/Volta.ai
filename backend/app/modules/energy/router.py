@@ -6,7 +6,7 @@ Write path (simulator):
 
 Read path (owner JWT; household_id must belong to the caller):
   GET  /energy/me/homes
-  GET  /energy/me/live|daily|hourly|history|profile|context   (?household_id= optional)
+  GET  /energy/me/live|daily|daily-range|hourly|history|profile|context   (?household_id= optional)
   GET  /energy/onboarding-profiles                  X-Ingest-Token
   GET  /energy/{household_id}/live|daily|hourly|history|context|...
   GET  /energy/{household_id}/profile   ingest token OR owner JWT
@@ -41,6 +41,7 @@ from app.modules.onboarding.service import OnboardingService
 from app.modules.energy.schemas import (
     AssistantContextOut,
     BatteryStatusOut,
+    DailyRangeOut,
     DailySummaryOut,
     DevicesOut,
     GridStatusOut,
@@ -138,7 +139,24 @@ async def get_my_daily_summary(
     system: SolarSystem = Depends(require_my_completed_system),
     service: EnergyService = Depends(get_energy_service),
 ) -> DailySummaryOut:
-    return await service.get_daily(system.household_id, day=date_filter, system=system)
+    return await service.get_daily(
+        system.household_id, day=date_filter, system=system, empty_if_no_data=True
+    )
+
+
+@router.get(
+    "/me/daily-range",
+    response_model=DailyRangeOut,
+    summary="One daily summary per day of a date range (at most 31 days)",
+)
+async def get_my_daily_range(
+    start: date = Query(alias="from", description="First calendar day (household timezone)."),
+    end: date = Query(alias="to", description="Last calendar day, inclusive."),
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: EnergyService = Depends(get_energy_service),
+) -> DailyRangeOut:
+    """A home with no readings yet returns zero days with `has_data: false`."""
+    return await service.get_daily_range(system.household_id, start, end, system=system)
 
 
 @router.get(
@@ -155,7 +173,9 @@ async def get_my_hourly_summary(
     system: SolarSystem = Depends(require_my_completed_system),
     service: EnergyService = Depends(get_energy_service),
 ) -> HourlySummaryOut:
-    return await service.get_hourly(system.household_id, day=date_filter)
+    return await service.get_hourly(
+        system.household_id, day=date_filter, system=system, empty_if_no_data=True
+    )
 
 
 @router.get(
@@ -286,7 +306,9 @@ async def get_daily_summary(
     system: SolarSystem = Depends(require_owned_household),
     service: EnergyService = Depends(get_energy_service),
 ) -> DailySummaryOut:
-    return await service.get_daily(system.household_id, day=date_filter, system=system)
+    return await service.get_daily(
+        system.household_id, day=date_filter, system=system, empty_if_no_data=True
+    )
 
 
 @router.get(
@@ -303,7 +325,9 @@ async def get_hourly_summary(
     system: SolarSystem = Depends(require_owned_household),
     service: EnergyService = Depends(get_energy_service),
 ) -> HourlySummaryOut:
-    return await service.get_hourly(system.household_id, day=date_filter)
+    return await service.get_hourly(
+        system.household_id, day=date_filter, system=system, empty_if_no_data=True
+    )
 
 
 @router.get(

@@ -353,12 +353,12 @@ def test_a_normal_report_renders_the_numbers_the_comparison_the_bill_and_the_cav
     for expected in ("70 kWh", "9 Nov to 15 Nov 2026", "Compared with 2 Nov to 8 Nov 2026", "about 420 INR", "not an official tariff order", "7 of 7 days"):
         assert expected in page, expected
     assert "+25%" in page and "n/a" not in page
-    assert "Estimated bill: about 420 INR" in text and "Compared with 2 Nov to 8 Nov 2026" in text and "<" not in text
+    assert "Estimated grid cost: about 420 INR" in text and "Compared with 2 Nov to 8 Nov 2026" in text and "<" not in text
 
 
 def test_text_output_keeps_text_as_text_and_the_page_handles_a_report_without_comparison_or_bill():
     period = last_complete_period(W, date(2026, 11, 16))
     body = report(period, week_days(period, solar=0.0, exp=0.0))
     page = render_html(body)
-    assert "n/a" in page and "Estimated bill" not in page and "Compared with" not in page
+    assert "n/a" in page and "Estimated grid cost" not in page and "Compared with" not in page
     assert "<script>" in render_text(hostile_body()), "plain text is not HTML: it is served as text/plain, never interpreted"

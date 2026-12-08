@@ -28,7 +28,7 @@ export function useMemory() {
 export function useMemoryMutations() {
   const queryClient = useQueryClient()
   const householdId = useHousehold()
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: qk.memory })
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: qk.memoryFor(householdId) })
   return {
     add: useMutation({
       mutationFn: (text: string) => assistantApi.addMemory(text, householdId),

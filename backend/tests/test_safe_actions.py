@@ -183,10 +183,10 @@ async def test_reject_cancel_suggest_and_alert(client):
 
         scanned = await client.post("/assistant/notifications/scan", headers=headers)
         assert scanned.status_code == 200, scanned.text
-        imported = next(item for item in scanned.json() if item["kind"] == "high_grid_import")
-        assert imported["priority"] == "warning"
-        assert imported["channels"] == ["in_app"]
-        assert imported["email_status"] == "skipped"
+        # One reading of import is not an alert any more (it must stay near the sanctioned load for 15 minutes:
+        # tests/test_alert_rules_engine.py); every returned item carries its alert/update category.
+        assert all(item["category"] in {"alert", "update"} for item in scanned.json())
+        assert "high_grid_import" not in {item["kind"] for item in scanned.json()}
     finally:
         settings.DEVICE_CONTROL_ENABLED = previous_enabled
         settings.DEVICE_KILL_SWITCH = previous_kill

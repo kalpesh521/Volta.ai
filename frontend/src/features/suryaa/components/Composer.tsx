@@ -73,14 +73,17 @@ export function Composer({
   showSuggestions = true,
   autoFocus = false,
   inputRef,
+  initialText = '',
 }: {
   showSuggestions?: boolean
   autoFocus?: boolean
   inputRef?: Ref<HTMLInputElement>
+  /** Pre-filled question (e.g. from a `?q=` link). The user still sends it themselves. */
+  initialText?: string
 }) {
   const dispatch = useAppDispatch()
   const pending = useAppSelector(selectSuryaaPending)
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initialText)
 
   const ask = (question: string) => {
     const trimmed = question.trim()
@@ -118,9 +121,6 @@ export function Composer({
           <SendIcon size={16} />
         </button>
       </form>
-      <p className="text-center text-[10px] text-pretty text-mute">
-        Numbers come from your system. Suryaa never switches anything without your confirmation.
-      </p>
     </div>
   )
 }

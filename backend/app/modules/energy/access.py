@@ -49,7 +49,7 @@ async def require_my_completed_system(
 ) -> SolarSystem:
     """Resolve a home the JWT owns. Token-only URLs use the primary home."""
     requested = (household_id or "").strip()
-    if requested and requested not in {"home_001"}:
+    if requested:
         system = await repo.get_system_by_household(requested)
         if system is None or system.user_id != current_user.id:
             _deny_unknown()

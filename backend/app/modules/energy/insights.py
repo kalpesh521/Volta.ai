@@ -13,12 +13,15 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Iterable
 
+from app.agents_platform.agents.bill_tariff.home import HomeTariff, home_tariff_from_row, table_from_home
+from app.agents_platform.agents.bill_tariff.models import TariffTable
+from app.agents_platform.agents.bill_tariff.savings import METHOD, DayEnergy, daily_solar_savings
 from app.core.config import settings
 from app.modules.onboarding.enums import SystemType
 from app.modules.onboarding.models import SolarSystem
 
 SAVINGS_CURRENCY = "INR"
-SAVINGS_METHOD = "self_consumed_solar_plus_export_credit"
+SAVINGS_METHOD = METHOD  # bill without solar minus bill with solar, on the home's own tariff
 
 
 class DevicePriority(StrEnum):
@@ -29,13 +32,18 @@ class DevicePriority(StrEnum):
 
 @dataclass(frozen=True)
 class HouseholdTariff:
-    """Import ₹/kWh (`tariff_rate`) and export credit ₹/kWh from grid config."""
+    """
+    The home's tariff. `table` is the full priced tariff (slabs, fixed charge, duty, FAC, ToD, settlement) that
+    savings are computed on; `tariff_rate` / `export_credit_inr_per_kwh` are the headline flat values for display.
+    """
 
     tariff_type: str | None
     tariff_rate: float | None
     export_credit_inr_per_kwh: float | None
     meter_type: str | None
     applicable: bool
+    table: TariffTable | None = None
+    sanctioned_load_kw: float | None = None
 
     @property
     def savings_method(self) -> str | None:
@@ -83,19 +91,32 @@ def tariff_from_system(system: SolarSystem | None) -> HouseholdTariff:
     if system.system_type == SystemType.OFF_GRID.value:
         return UNAVAILABLE_TARIFF
     grid = system.grid_config
-    if grid is None:
+    if grid is None or grid.energy_charge_inr_per_kwh is None or grid.export_credit_inr_per_kwh is None:
         return UNAVAILABLE_TARIFF
-    rate = _money(grid.energy_charge_inr_per_kwh)
-    credit = _money(grid.export_credit_inr_per_kwh)
-    if rate is None or credit is None:
-        return UNAVAILABLE_TARIFF
+    home = home_tariff_from_row(grid)
     return HouseholdTariff(
         tariff_type=grid.tariff_type,
-        tariff_rate=rate,
-        export_credit_inr_per_kwh=credit,
+        tariff_rate=_money(grid.energy_charge_inr_per_kwh),
+        export_credit_inr_per_kwh=_money(grid.export_credit_inr_per_kwh),
         meter_type=grid.meter_type,
         applicable=True,
+        table=table_from_home(home),
+        sanctioned_load_kw=_money(grid.sanctioned_load_kw),
     )
+
+
+def flat_tariff(
+    *, rate: float | None, export_credit: float | None, meter_type: str | None, tariff_type: str | None = None
+) -> HouseholdTariff:
+    """A tariff from headline values only (no slabs/ToD), for callers that do not have the grid row."""
+    if rate is None:
+        return UNAVAILABLE_TARIFF
+    home = HomeTariff(
+        energy_charge_inr_per_kwh=Decimal(str(rate)),
+        export_credit_inr_per_kwh=Decimal(str(export_credit or 0)),
+        meter_type=meter_type,
+    )
+    return HouseholdTariff(tariff_type, rate, export_credit, meter_type, True, table_from_home(home))
 
 
 def estimated_savings_inr(
@@ -103,28 +124,27 @@ def estimated_savings_inr(
     solar_generation_kwh: float,
     grid_export_kwh: float,
     tariff: HouseholdTariff,
+    grid_import_kwh: float | None = None,
+    home_consumption_kwh: float | None = None,
 ) -> float | None:
     """
-    Value of solar vs buying the same kWh from the grid:
+    Rupees solar saved on one day: bill_without_solar(load) - bill_with_solar(import, export), both priced on the
+    home's own tariff by the shared engine (`bill_tariff.savings`). Not a DISCOM bill. Null when the home has no
+    grid tariff.
 
-      self_consumed_kwh = max(0, solar − export)
-      savings = self_consumed × import_rate + export × export_credit
-
-    Not a DISCOM bill. Null when the home has no grid tariff.
+    Pass the day's metered import and home consumption. Without them (legacy callers) the home is assumed to have
+    imported nothing, so load = solar - export: the saving is then priced at the lowest slab and understated.
     """
-    if (
-        not tariff.applicable
-        or tariff.tariff_rate is None
-        or tariff.export_credit_inr_per_kwh is None
-    ):
+    if not tariff.applicable or tariff.table is None:
         return None
-    export = max(0.0, grid_export_kwh)
-    self_consumed = max(0.0, solar_generation_kwh - export)
-    savings = (
-        self_consumed * tariff.tariff_rate
-        + export * tariff.export_credit_inr_per_kwh
-    )
-    return round(savings, 2)
+    imported = 0.0 if grid_import_kwh is None else grid_import_kwh
+    load = home_consumption_kwh
+    if load is None:
+        load = max(0.0, solar_generation_kwh - grid_export_kwh) + imported
+    day = DayEnergy.of(solar=solar_generation_kwh, load=load, imported=imported, exported=grid_export_kwh)
+    load_kw = None if tariff.sanctioned_load_kw is None else Decimal(str(tariff.sanctioned_load_kw))
+    result = daily_solar_savings(day, tariff.table, sanctioned_load_kw=load_kw)
+    return round(float(result.amount_inr), 2)
 
 
 def _goal_label(primary_goal: str) -> str:
@@ -186,8 +206,7 @@ def daily_summary_text(
     else:
         savings_clause = (
             f"Estimated savings ₹{estimated_savings:.2f} "
-            f"(self-consumed solar at ₹{tariff.tariff_rate:.2f}/kWh "
-            f"plus export credit ₹{tariff.export_credit_inr_per_kwh:.2f}/kWh)."
+            "(your bill without solar minus your bill with solar, on your tariff)."
         )
     return (
         f"Daily energy for {day.isoformat()} ({timezone_name}): "

@@ -148,14 +148,23 @@ def test_backup_duration_protects_reserve():
 
 
 def test_estimated_savings_reuses_energy_formula():
+    # No figure on the daily summary: recomputed with the shared engine on the flat rate (net metering by default).
+    # Without solar: 8 kWh x 8.5 = 68. With: the 4 kWh export offsets the 2 kWh import, 2 kWh banked at Rs 3 -> -6.
     savings = calculate_estimated_savings(_daily(), _household())
     assert savings.available is True
-    assert savings.amount_inr == round(6.0 * 8.5 + 4.0 * 6.2, 2)
+    assert savings.amount_inr == 74.0
+    assert savings.method == "bill_without_solar_minus_bill_with_solar"
     missing = calculate_estimated_savings(
         _daily(tariff_rate=None, export_credit_inr_per_kwh=None),
         _household(tariff_rate=None, export_credit_inr_per_kwh=None),
     )
     assert missing.available is False
+
+
+def test_chat_quotes_the_daily_summary_figure_so_it_matches_overview():
+    # The daily summary priced the day on the full tariff (slabs, duty...). Chat must quote it, not recompute.
+    savings = calculate_estimated_savings(_daily(estimated_savings_inr=91.37, savings_method="bill_without_solar_minus_bill_with_solar"), _household())
+    assert savings.amount_inr == 91.37
 
 
 def test_anomalies_detect_outage_unserved_and_reserve():

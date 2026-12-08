@@ -42,7 +42,19 @@ class NotificationOut(BaseModel):
     read: bool
     email_status: str = "skipped"
     channels: list[str] = Field(default_factory=list)
+    # "alert": something about the system that may need attention (counted as active while unread);
+    # "update": a feed item such as the daily summary or an energy tip (never counted as an alert).
+    category: Literal["alert", "update"] = "alert"
     created_at: datetime
+
+
+class NotificationSummaryOut(BaseModel):
+    unread_alerts: int
+    unread_updates: int
+
+
+class ReadAllOut(BaseModel):
+    updated: int
 
 
 class AutomationIn(BaseModel):

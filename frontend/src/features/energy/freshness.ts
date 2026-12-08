@@ -22,12 +22,27 @@ export type Freshness = {
 }
 
 type Input = {
-  /** Epoch ms of the newest reading (receipt time of the last socket message, else the reading's timestamp). */
+  /** Epoch ms of the newest reading, from `readingTime` (the reading's own timestamp, never its receipt time). */
   lastDataAt: number | null
   now: number
   socketStatus: SocketStatus
   /** Home's IANA zone, for "last data 09:14". */
   timeZone: string
+}
+
+/**
+ * When the newest reading was taken, as epoch ms, or null when there is none.
+ *
+ * Freshness must come from the reading itself: the server replays the last stored tick on every (re)connect and an
+ * HTTP poll returns the same old tick, so the time a message *arrived* says nothing about how current the data is.
+ * A timestamp ahead of the moment we received it (an accelerated simulator, a logger with a fast clock) is capped at
+ * the receipt time, so it ages normally instead of looking live forever.
+ */
+export function readingTime(timestamp: string | null | undefined, receivedAt: number | null | undefined): number | null {
+  if (!timestamp) return null
+  const at = Date.parse(timestamp)
+  if (Number.isNaN(at)) return null
+  return receivedAt && receivedAt > 0 ? Math.min(at, receivedAt) : at
 }
 
 const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`

@@ -7,12 +7,15 @@ modelled explicitly and reported as `load_breakdown_kw`:
 
     standby        router, set-top box, chargers, appliance electronics
     lighting       LEDs when it is dark (sunset, heavy cloud) and people are awake
-    fans           ceiling fans driven by apparent temperature, also at night
+    fans           ceiling fans driven by the indoor comfort temperature
+                   (thermal mass keeps them running on warm nights)
     kitchen        meal-time spikes (mixer, induction, kettle, microwave)
     entertainment  TV in the evening, laptops/phones during the day
     misc           ironing / vacuum bursts on some days
+    inverter_standby  hybrid inverter idle draw while PV is off (caller passes it)
 
-Tracked devices (fridge, AC, geyser, …) come from `DeviceEngine`.
+Tracked devices (fridge, AC, geyser, …) come from `DeviceEngine`. Both read
+the indoor temperature from `BuildingThermalModel`, not the outdoor air.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 from simulator.config import SimulatorConfig
 from simulator.engines import randomness as rnd
+from simulator.engines.building import BuildingThermalModel, IndoorClimate
 from simulator.engines.device import DeviceEngine
 from simulator.models import DeviceReading, WeatherRecord
 
@@ -38,19 +42,7 @@ _WEEKEND = (
 # People at home (awake or asleep) at night use fans/AC.
 _SLEEP_PRESENCE = 0.95
 
-# Kept for consumers that imported these names.
-BASE_LOAD_KW = {"night": 0.22, "morning": 0.42, "midday": 0.36, "evening": 0.58}
-OCCUPANCY = {"night": 0.25, "morning": 1.00, "midday": 0.45, "evening": 1.00}
-
-
-def _band(hour: float) -> str:
-    if 0 <= hour < 6:
-        return "night"
-    if 6 <= hour < 10:
-        return "morning"
-    if 10 <= hour < 17:
-        return "midday"
-    return "evening"
+_EVENING_START_HOUR = 17.0
 
 
 def _interp(curve: tuple[float, ...], hours: float) -> float:
@@ -66,12 +58,14 @@ class LoadGenerator:
     ) -> None:
         self.config = config
         self.device_engine = device_engine or DeviceEngine(config)
+        self.building = BuildingThermalModel(config)
         self.consumption_today_kwh = 0.0
         self.consumption_total_kwh = 0.0
         self.peak_today_kw = 0.0
         self._today: date | None = None
         self.last_breakdown: dict[str, float] = {}
         self.last_occupancy = 0.0
+        self.last_indoor: IndoorClimate | None = None
 
     def reset_daily_if_needed(self, ts: datetime) -> None:
         tz = ZoneInfo(self.config.timezone)
@@ -121,7 +115,9 @@ class LoadGenerator:
         weather: WeatherRecord | None,
         scenario: str | None = None,
         devices: list[DeviceReading] | None = None,
+        indoor: IndoorClimate | None = None,
     ) -> dict[str, float]:
+        """Untracked loads (kW). `indoor` defaults to the building's current state."""
         cfg = self.config
         scenario = scenario or cfg.scenario
         local = self._local(ts)
@@ -144,15 +140,14 @@ class LoadGenerator:
         darkness = min(1.0, max(0.0, (10.0 - elevation) / 12.0))
         if weather is not None and weather.shortwave_radiation_wm2 < 120.0 and elevation > 0:
             darkness = max(darkness, 0.6)
-        lighting = darkness * min(1.0, occupancy) * 0.04 * (1.0 + occupants / 2.0)
+        lighting = darkness * min(1.0, occupancy) * 0.05 * (1.0 + occupants / 2.0)
         if presence > occupancy:
             lighting += 0.01 * darkness
 
-        feels = 28.0
-        if weather is not None:
-            feels = weather.apparent_temperature_c if weather.apparent_temperature_c is not None else weather.temperature_c
-        indoor = 26.0 + 0.6 * (feels - 26.0)
-        fan_fraction = min(1.0, max(0.0, (indoor - 24.0) / 7.0))
+        if indoor is None and weather is not None:
+            indoor = self.building.current(weather)
+        comfort = indoor.comfort_c if indoor is not None else 28.0
+        fan_fraction = min(1.0, max(0.0, (comfort - 24.0) / 7.0))
         fans_count = min(occupants, 5)
         ac_running = any(
             d.device_type == "air_conditioner" and d.current_state == "on" for d in (devices or [])
@@ -167,7 +162,7 @@ class LoadGenerator:
                 ("breakfast", 7 * 60 + 15, 30.0, 20.0, 0.5, 1.0),
                 ("lunch", 12 * 60 + 30, 30.0, 25.0, 0.55, 1.0 if weekend else 0.6),
                 ("tea", 16 * 60 + 45, 20.0, 10.0, 0.4, 0.7),
-                ("dinner", 19 * 60 + 45, 40.0, 35.0, 0.7, 1.0),
+                ("dinner", 19 * 60 + 45, 40.0, 40.0, 0.8, 1.0),
             )
             party = 1.6 if scenario == "guests_party" else 1.0
             for name, center, jitter, duration, level, probability in meals:
@@ -185,7 +180,7 @@ class LoadGenerator:
             evening_tv = 19 * 60 <= minute < 23 * 60
             weekend_tv = weekend and 11 * 60 <= minute < 14 * 60
             if (evening_tv or weekend_tv) and occupancy > 0.4:
-                entertainment += 0.09
+                entertainment += 0.12
             entertainment += 0.03 * min(1.0, occupancy) * occupants / 4.0
             if cfg.work_from_home and local.weekday() < 5 and 9 * 60 <= minute < 18 * 60:
                 entertainment += 0.12
@@ -205,30 +200,30 @@ class LoadGenerator:
             "misc": misc,
         }
         jitter = 1.0 + 0.06 * (rnd.smooth_noise(t_seconds, 300.0, seed, "load-jitter") - 0.5)
-        if scenario == "high_evening_load" and _band(local.hour + local.minute / 60.0) == "evening":
+        if scenario == "high_evening_load" and local.hour >= _EVENING_START_HOUR:
             jitter *= 1.85
         return {key: round(value * jitter, 4) for key, value in breakdown.items()}
 
-    def base_load_kw(
+    def generate(
         self,
         ts: datetime,
-        weather: WeatherRecord | None = None,
+        weather: WeatherRecord,
         scenario: str | None = None,
-        devices: list[DeviceReading] | None = None,
-    ) -> float:
-        return sum(self.breakdown(ts, weather, scenario, devices).values())
-
-    def generate(
-        self, ts: datetime, weather: WeatherRecord, scenario: str | None = None
+        *,
+        inverter_standby_kw: float = 0.0,
     ) -> tuple[float, list[DeviceReading]]:
         scenario = scenario or self.config.scenario
         occupancy = self.occupancy(ts, scenario)
-        devices = self.device_engine.step(ts, weather, scenario, occupancy)
-        breakdown = self.breakdown(ts, weather, scenario, devices)
+        indoor = self.building.step(ts, weather)
+        devices = self.device_engine.step(ts, weather, scenario, occupancy, indoor=indoor)
+        breakdown = self.breakdown(ts, weather, scenario, devices, indoor=indoor)
+        if inverter_standby_kw > 0.0:
+            breakdown["inverter_standby"] = round(inverter_standby_kw, 4)
         device_power = sum(item.current_power_kw for item in devices)
         breakdown["tracked_devices"] = round(device_power, 4)
         self.last_breakdown = breakdown
         self.last_occupancy = round(occupancy, 3)
+        self.last_indoor = indoor
         demand_kw = sum(value for key, value in breakdown.items() if key != "tracked_devices") + device_power
         return round(max(0.0, demand_kw), 4), devices
 
@@ -251,6 +246,7 @@ class LoadGenerator:
             "peak_today_kw": self.peak_today_kw,
             "today": self._today.isoformat() if self._today else None,
             "devices": self.device_engine.state(),
+            "building": self.building.state(),
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -259,3 +255,4 @@ class LoadGenerator:
         self.peak_today_kw = float(data.get("peak_today_kw", 0.0))
         self._today = date.fromisoformat(data["today"]) if data.get("today") else None
         self.device_engine.restore(data.get("devices") or {})
+        self.building.restore(data.get("building") or {})

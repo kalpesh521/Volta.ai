@@ -310,7 +310,8 @@ async def test_clear_season_day_has_realistic_totals_and_valid_contract():
         assert not (row.battery_charge_power_kw > 0.02 and row.battery_discharge_power_kw > 0.02)
         assert len(row.battery_status) <= 32 and len(row.grid_status) <= 32
         assert sum(_extra(row, "load_breakdown_kw").get(k, 0.0) for k in
-                   ("standby", "lighting", "fans", "kitchen", "entertainment", "misc", "tracked_devices")
+                   ("standby", "lighting", "fans", "kitchen", "entertainment", "misc",
+                    "inverter_standby", "tracked_devices")
                    ) == pytest.approx(row.home_load_power_kw, abs=0.01)
     night = [r for r in rows if "night" in _extra(r, "active_conditions")]
     assert night and all(r.solar_power_kw == 0.0 for r in night)

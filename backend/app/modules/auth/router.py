@@ -1,11 +1,16 @@
-"""Email/password auth endpoints: signup, login, refresh, logout, /me, password reset."""
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+"""Email/password auth endpoints: signup, login, refresh, logout, /me (read, edit, password, export, delete), password reset."""
+import json
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Body, Depends, Query, Request, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from app.core.deps import get_current_user
 from app.modules.auth.deps import get_auth_service, get_token_service
 from app.core.rate_limit import limiter
 from app.core.config import settings
+from app.core.database import get_db
 from app.core.exceptions import AppError, InvalidTokenError
 from app.models.user import User
 from app.modules.auth.cookies import (
@@ -16,15 +21,19 @@ from app.modules.auth.cookies import (
     set_refresh_cookie,
     wants_cookie,
 )
+from app.modules.auth.export import UserDataExporter
 from app.modules.auth.schemas import (
     AccessTokenResponse,
+    AccountDeletionRequest,
     EmailPreferences,
     EmailPreferencesOut,
     EmailVerificationConfirm,
     LoginRequest,
     LogoutRequest,
+    PasswordChange,
     PasswordResetConfirm,
     PasswordResetRequest,
+    ProfileUpdate,
     RefreshRequest,
     TokenResponse,
 )
@@ -124,6 +133,77 @@ async def logout(
 async def get_me(current_user: User = Depends(get_current_user)) -> UserOut:
     """Protected endpoint - requires a valid, non-expired access token."""
     return UserOut.model_validate(current_user)
+
+
+@router.patch("/me", response_model=UserOut)
+async def update_me(
+    data: ProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> UserOut:
+    """Edit the signed-in user's own profile (the display name)."""
+    return UserOut.model_validate(await auth_service.update_profile(current_user, data.name))
+
+
+@router.post("/me/password", response_model=TokenResponse | AccessTokenResponse)
+@limiter.limit(settings.RATE_LIMIT_LOGIN)
+async def change_password(
+    request: Request,
+    response: Response,
+    data: PasswordChange,
+    current_user: User = Depends(get_current_user),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> TokenResponse | AccessTokenResponse:
+    """
+    Change the password (the current one is required). Signs out every other session: all refresh tokens are revoked and
+    a fresh pair is issued to this device (body, or the httpOnly cookie with `X-Auth-Transport: cookie`).
+    """
+    if wants_cookie(request):
+        ensure_trusted_origin(request)
+    tokens = await auth_service.change_password(current_user, data.current_password, data.new_password)
+    return _issue(request, response, tokens, persistent=is_persistent_session(request))
+
+
+@router.get("/me/export", response_class=Response, responses={200: {"content": {"application/json": {}}}})
+async def export_my_data(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Response:
+    """
+    Everything Volta stores for the signed-in user, as one JSON file download: profile, homes with system and tariff
+    configuration, notification preferences, Suryaa's memory for every home, conversations, document metadata,
+    automations, recommendations, reports, notifications and device actions. What is left out, and why, is listed in
+    `app/modules/auth/export.py`.
+    """
+    payload = await UserDataExporter(db).export(current_user)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="volta-my-data-{stamp}.json"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(settings.RATE_LIMIT_LOGIN)
+async def delete_me(
+    request: Request,
+    response: Response,
+    data: AccountDeletionRequest = Body(...),
+    current_user: User = Depends(get_current_user),
+    auth_service: AuthService = Depends(get_auth_service),
+) -> None:
+    """
+    Permanently delete the signed-in account and everything stored for it (`agents_platform/erasure.py`).
+
+    Re-authentication is required: the current password, or for a Google-only account the account email typed out
+    (see `AccountDeletionRequest`). Every session ends with the account (its refresh tokens are deleted with the user
+    row) and the session cookie is cleared.
+    """
+    if wants_cookie(request):
+        ensure_trusted_origin(request)
+    await auth_service.delete_own_account(current_user, data.password, data.confirm_email)
+    clear_refresh_cookie(response)
 
 
 @router.post("/password-reset/request", status_code=status.HTTP_204_NO_CONTENT)

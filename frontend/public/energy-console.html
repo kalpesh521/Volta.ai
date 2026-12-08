@@ -567,7 +567,7 @@
         if (msg.type === "error") { setLive(false, msg.code || "WS error"); return; }
         if (msg.type === "hello") { setLive(true, "Live · " + (msg.household_id || "backend")); if (msg.household_id) $("houseChip").textContent = msg.household_id; return; }
         if (msg.type === "ping") return;
-        if (msg.type === "telemetry" && msg.record) { setLive(true, "Live · backend"); paintLive(msg.live || msg.record); }
+        if (msg.type === "telemetry" && (msg.live || msg.record)) { setLive(true, "Live · backend"); paintLive(msg.live || msg.record); }
       };
       ws.onclose = () => { setLive(false, "WS closed"); };
       ws.onerror = () => setLive(false, "WS error");

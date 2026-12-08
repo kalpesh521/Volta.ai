@@ -56,3 +56,28 @@ class EmailPreferences(BaseModel):
 
 class EmailPreferencesOut(EmailPreferences):
     email_verified: bool
+
+
+class ProfileUpdate(BaseModel):
+    """What a user may change about their own profile. The email is the sign-in identity and is not editable here."""
+    name: str = Field(min_length=1, max_length=100)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class AccountDeletionRequest(BaseModel):
+    """
+    Re-authentication for deleting the account (DELETE /auth/me):
+
+    * an account with a password must send the current `password`;
+    * a Google-only account (no password) must type its own email address in `confirm_email`.
+
+    The signed-in access token alone is never enough, so a moment at an unlocked screen cannot delete the account by a
+    single click. For Google-only accounts the typed email is a deliberate-intent check, not a second factor: it is the
+    strongest proof available without a fresh Google round trip.
+    """
+    password: str | None = Field(default=None, max_length=128)
+    confirm_email: str | None = Field(default=None, max_length=320)

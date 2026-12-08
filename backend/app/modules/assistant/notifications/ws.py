@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from app.core.config import settings
 from app.core.metrics import track_ws_connection
 from app.core.database import AsyncSessionLocal
+from app.modules.assistant.domain.alerts import UPDATE_KINDS
 from app.modules.assistant.notifications.models import HomeNotification
 from app.modules.assistant.notifications.bus import iter_events, local_hub
 from app.modules.assistant.notifications.serialize import notification_out
@@ -35,6 +36,7 @@ async def load_unread(user_id: uuid.UUID, household_id: str) -> tuple[int, list[
                 HomeNotification.user_id == user_id,
                 HomeNotification.household_id == household_id,
                 HomeNotification.read_at.is_(None),
+                HomeNotification.kind.not_in(sorted(UPDATE_KINDS)),  # the badge counts alerts, not feed updates
             )
         )
         result = await session.execute(

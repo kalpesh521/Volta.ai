@@ -11,6 +11,20 @@ from app.modules.energy.schemas import TelemetryRecord
 
 logger = logging.getLogger("volta.redis")
 
+# Store + publish only when the tick is not older than the stored latest, atomically.
+# KEYS: live key, timestamp key, channel. ARGV: body, epoch ms, ttl seconds.
+# Returns 1 when stored and published, 0 when the tick was older and dropped.
+_SET_IF_NEWER_LUA = """
+local current = redis.call('GET', KEYS[2])
+if current and tonumber(current) > tonumber(ARGV[2]) then
+    return 0
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+redis.call('PUBLISH', KEYS[3], ARGV[1])
+return 1
+"""
+
 
 class RedisLiveStore:
     def __init__(self, client: Redis | None = None) -> None:
@@ -22,6 +36,9 @@ class RedisLiveStore:
 
     def channel(self, household_id: str) -> str:
         return f"{settings.REDIS_KEY_PREFIX}ch:{household_id}"
+
+    def timestamp_key(self, household_id: str) -> str:
+        return f"{settings.REDIS_KEY_PREFIX}ts:{household_id}"
 
     async def connect(self) -> None:
         if self._client is None:
@@ -40,16 +57,28 @@ class RedisLiveStore:
         assert self._client is not None
         return bool(await self._client.ping())
 
-    async def set_and_publish(self, record: TelemetryRecord) -> None:
+    async def set_and_publish(self, record: TelemetryRecord) -> bool:
+        """
+        Make `record` the live snapshot and push it to subscribers, unless a
+        newer tick is already stored (a backfill or an out-of-order retry must
+        not be shown as "right now"). Returns whether it was published.
+        """
         assert self._client is not None
-        body = record.model_dump_json()
         hid = record.household_id
-        await self._client.set(
+        published = await self._client.eval(
+            _SET_IF_NEWER_LUA,
+            3,
             self.live_key(hid),
-            body,
-            ex=max(30, settings.REDIS_LIVE_TTL_SECONDS),
+            self.timestamp_key(hid),
+            self.channel(hid),
+            record.model_dump_json(),
+            str(int(record.timestamp.timestamp() * 1000)),
+            str(max(30, settings.REDIS_LIVE_TTL_SECONDS)),
         )
-        await self._client.publish(self.channel(hid), body)
+        if not int(published or 0):
+            logger.debug("older tick not published live household=%s at=%s", hid, record.timestamp)
+            return False
+        return True
 
     async def get_latest(self, household_id: str) -> TelemetryRecord | None:
         assert self._client is not None

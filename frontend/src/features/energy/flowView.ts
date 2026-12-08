@@ -1,5 +1,4 @@
-import type { EnergyProfile, HourlyBucket, HourlySummary, LiveEnergy } from '@/api/endpoints/energy'
-import { LIVE_MAX_AGE_MS } from './freshness'
+import type { DailySummary, EnergyProfile, HourlyBucket, HourlySummary, LiveEnergy } from '@/api/endpoints/energy'
 import {
   FLOW_EPSILON_KW,
   batteryFlow,
@@ -20,14 +19,12 @@ import {
 // Today's power curve (hourly buckets → per-hour average kW)
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The hourly API also returns coverage per bucket; older responses may omit it, so every field is optional. */
-export type HourlyBucketWithCoverage = HourlyBucket & {
-  covered_minutes?: number
-  expected_minutes?: number
-  coverage_ratio?: number | null
-}
-
-export type CurveKey = 'solar' | 'home' | 'batteryCharge' | 'batteryDischarge' | 'gridImport' | 'gridExport'
+/**
+ * Four series. Battery and grid are NET and signed, in the direction of the home: battery > 0 discharging into the
+ * home, < 0 charging; grid > 0 importing, < 0 exporting. Two lines instead of four keeps the chart readable and
+ * matches how the diagram shows them (one direction at a time).
+ */
+export type CurveKey = 'solar' | 'home' | 'battery' | 'grid'
 export type CurveValues = Record<CurveKey, number>
 
 /**
@@ -55,22 +52,13 @@ export type CurvePoint = {
 /** Same threshold the backend uses for a partial day. */
 export const PARTIAL_HOUR_COVERAGE = 0.9
 
-const zero: CurveValues = {
-  solar: 0,
-  home: 0,
-  batteryCharge: 0,
-  batteryDischarge: 0,
-  gridImport: 0,
-  gridExport: 0,
-}
+const zero: CurveValues = { solar: 0, home: 0, battery: 0, grid: 0 }
 
 const bucketKwh = (b: HourlyBucket): CurveValues => ({
   solar: b.solar_generation_kwh,
   home: b.home_consumption_kwh,
-  batteryCharge: b.battery_charge_kwh,
-  batteryDischarge: b.battery_discharge_kwh,
-  gridImport: b.grid_import_kwh,
-  gridExport: b.grid_export_kwh,
+  battery: b.battery_discharge_kwh - b.battery_charge_kwh,
+  grid: b.grid_import_kwh - b.grid_export_kwh,
 })
 
 export function hourLabel(iso: string, timeZone: string): string {
@@ -83,8 +71,9 @@ export function hourLabel(iso: string, timeZone: string): string {
  * One point per bucket of the home's local day (23/24/25 on DST days — we follow the API, never assume 24).
  *
  * A full hour's kWh equals its average kW. For an hour that is still running or has missing readings the recorded
- * kWh only covers part of the hour, so dividing by 1 h would show a false dip; instead we divide by the minutes that
- * actually hold readings (the backend ticks once a minute and `covered_minutes` counts distinct minutes with a tick).
+ * kWh only covers part of the hour, so dividing by 1 h would show a false dip; instead we divide by the minutes the
+ * readings account for (`covered_minutes`, the backend's sum of tick intervals, right for any logger cadence).
+ * Older responses without coverage fall back to the elapsed minutes of the hour.
  */
 export function buildPowerCurve(
   hourly: Pick<HourlySummary, 'timezone' | 'buckets'> | null | undefined,
@@ -92,7 +81,7 @@ export function buildPowerCurve(
 ): CurvePoint[] {
   if (!hourly) return []
   const timeZone = hourly.timezone
-  return (hourly.buckets as HourlyBucketWithCoverage[]).map((bucket, index) => {
+  return hourly.buckets.map((bucket, index) => {
     const kwh = bucketKwh(bucket)
     const start = new Date(bucket.hour_start).getTime()
     const started = Number.isNaN(start) ? true : start <= now.getTime()
@@ -116,7 +105,7 @@ export function buildPowerCurve(
         kwh: { ...zero },
       }
     }
-    const measuredMinutes = covered !== undefined && covered > 0 ? Math.min(60, covered) : 60
+    const measuredMinutes = Math.min(60, Math.max(1, covered !== undefined && covered > 0 ? covered : elapsed || 60))
     const factor = 60 / measuredMinutes
     const kw = Object.fromEntries(
       Object.entries(kwh).map(([key, value]) => [key, value * factor]),
@@ -170,34 +159,46 @@ export function latestMeasuredIndex(points: readonly CurvePoint[]): number | nul
   return null
 }
 
-/**
- * Today's energy totals from the hourly buckets.
- * The live `grid.total_import_kwh` / `total_export_kwh` are lifetime meter counters, not today's figures, so the sum
- * of today's hourly buckets is the accurate source for grid import/export. We use the same sums for solar and home so
- * every "today" number on the screen comes from the same interval data the chart and the daily summary use.
- */
-export function todayTotals(
-  hourly: Pick<HourlySummary, 'buckets'> | null | undefined,
-): (CurveValues & { readingCount: number }) | null {
-  if (!hourly) return null
-  const totals = { ...zero, readingCount: 0 }
-  for (const bucket of hourly.buckets) {
-    const kwh = bucketKwh(bucket)
-    for (const key of Object.keys(zero) as CurveKey[]) totals[key] += kwh[key]
-    totals.readingCount += bucket.reading_count
-  }
-  return totals
+export type TodayKwh = {
+  solar: number
+  home: number
+  gridImport: number
+  gridExport: number
+  readingCount: number
 }
 
-/** Nice axis maximum and ticks for a kW axis. */
-export function niceAxis(maxValue: number, tickCount = 4): { max: number; ticks: number[] } {
-  const raw = Math.max(maxValue, 0.1) / tickCount
+/**
+ * Today's energy totals for the Live Flow cards, from the SAME daily summary the Overview tiles read, so the two
+ * screens can never show different "today" numbers. The live `grid.total_*_kwh` are lifetime meter counters and are
+ * never used for today.
+ */
+export function todayFromDaily(daily: DailySummary | null | undefined): TodayKwh | null {
+  if (!daily || daily.reading_count <= 0) return null
+  return {
+    solar: daily.solar_generation_kwh,
+    home: daily.home_consumption_kwh,
+    gridImport: daily.grid_import_kwh,
+    gridExport: daily.grid_export_kwh,
+    readingCount: daily.reading_count,
+  }
+}
+
+/** Nice axis for a kW axis that always includes 0 (net battery/grid go below it). */
+export function niceAxis(
+  maxValue: number,
+  tickCount = 4,
+  minValue = 0,
+): { min: number; max: number; ticks: number[] } {
+  const top = Math.max(maxValue, 0.1)
+  const bottom = Math.min(minValue, 0)
+  const raw = (top - bottom) / tickCount
   const magnitude = 10 ** Math.floor(Math.log10(raw))
   const step = ([1, 2, 2.5, 5, 10].find((m) => m * magnitude >= raw) ?? 10) * magnitude
-  const max = step * Math.ceil(Math.max(maxValue, 0.1) / step)
+  const max = step * Math.ceil(top / step)
+  const min = bottom < 0 ? -step * Math.ceil(-bottom / step) : 0
   const ticks: number[] = []
-  for (let v = 0; v <= max + step / 1000; v += step) ticks.push(Number(v.toFixed(6)))
-  return { max, ticks }
+  for (let v = min; v <= max + step / 1000; v += step) ticks.push(Number(v.toFixed(6)) || 0)
+  return { min, max, ticks }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -212,32 +213,42 @@ export type NetworkModel = {
   grid: GridFlow | null
   /** Off-grid home whose demand the system could not cover right now. */
   unservedKw: number
+  /** Part of the battery's charging that comes from the grid (night/ToD charging). */
+  gridToBatteryKw: number
+  /** Solar the inverter is throttling away (battery full, zero-export meter). */
+  curtailedKw: number
 }
 
 /**
  * Every node exchanges power with the inverter/bus in the middle: solar always flows in, the home always draws, the
  * battery and grid can go either way. Using the systemView flows keeps directions and magnitudes identical to Overview.
- * Parts the system type does not have are null (hidden), never shown as "0.00 kW idle".
+ * Parts the system type does not have are null (hidden), never shown as "0.00 kW idle". An unknown kind (the
+ * profile failed to load) hides battery and grid too: guessing parts the home may not have is worse than a notice.
  */
+const atLeastEpsilon = (kw: number | undefined) => (kw !== undefined && kw >= FLOW_EPSILON_KW ? kw : 0)
+
 export function networkModel(live: LiveEnergy, kind: SystemKind | null): NetworkModel {
-  const solarKw = live.solar.power_kw >= FLOW_EPSILON_KW ? live.solar.power_kw : 0
-  const homeKw = live.load.power_kw >= FLOW_EPSILON_KW ? live.load.power_kw : 0
-  const unserved = live.flows?.unserved_load_kw ?? 0
+  const battery = hasBattery(kind) ? batteryFlow(live) : null
+  const grid = hasGrid(kind) ? gridFlow(live, kind) : null
   return {
     kind,
-    solarKw,
-    homeKw,
-    // A null kind means the profile is still loading: show what the reading says rather than hiding parts.
-    battery: kind === null || hasBattery(kind) ? batteryFlow(live) : null,
-    grid: kind === null || hasGrid(kind) ? gridFlow(live, kind) : null,
-    unservedKw: unserved >= FLOW_EPSILON_KW ? unserved : 0,
+    solarKw: atLeastEpsilon(live.solar.power_kw),
+    homeKw: atLeastEpsilon(live.load.power_kw),
+    battery,
+    grid,
+    unservedKw: atLeastEpsilon(live.flows?.unserved_load_kw),
+    gridToBatteryKw:
+      battery?.state === 'charging' && grid && grid.state !== 'outage'
+        ? Math.min(battery.powerKw, atLeastEpsilon(live.flows?.grid_to_battery_kw))
+        : 0,
+    curtailedKw: atLeastEpsilon(live.flows?.solar_curtailed_kw),
   }
 }
 
 const kw2 = (kw: number) => `${kw.toFixed(2)} kW`
 
 /** Plain-language list of what is flowing right now — the diagram's text alternative. */
-export type NetworkPart = 'solar' | 'home' | 'battery' | 'grid' | 'unserved'
+export type NetworkPart = 'solar' | 'home' | 'battery' | 'grid' | 'unserved' | 'curtailed'
 
 export function describeNetworkParts(model: NetworkModel): { part: NetworkPart; text: string }[] {
   const lines: { part: NetworkPart; text: string }[] = []
@@ -256,7 +267,9 @@ export function describeNetworkParts(model: NetworkModel): { part: NetworkPart; 
       text:
         model.battery.state === 'idle'
           ? 'The battery is idle.'
-          : `The battery is ${model.battery.state} at ${kw2(model.battery.powerKw)}.`,
+          : model.gridToBatteryKw > 0
+            ? `The battery is charging at ${kw2(model.battery.powerKw)}, ${kw2(model.gridToBatteryKw)} of it from the grid.`
+            : `The battery is ${model.battery.state} at ${kw2(model.battery.powerKw)}.`,
     })
   }
   if (model.grid) {
@@ -273,13 +286,14 @@ export function describeNetworkParts(model: NetworkModel): { part: NetworkPart; 
               : `Exporting ${kw2(g.powerKw)} to the grid.`
     lines.push({ part: 'grid', text })
   }
+  if (model.curtailedKw > 0)
+    lines.push({
+      part: 'curtailed',
+      text: `${kw2(model.curtailedKw)} of solar is being held back because nothing can use or store it.`,
+    })
   if (model.unservedKw > 0)
     lines.push({ part: 'unserved', text: `${kw2(model.unservedKw)} of demand is not being met.` })
   return lines
-}
-
-export function describeNetwork(model: NetworkModel): string[] {
-  return describeNetworkParts(model).map((line) => line.text)
 }
 
 export type BalanceRow = { label: string; kw: number }
@@ -356,12 +370,48 @@ export function solarPercentOfCapacity(
   return Math.max(0, (live.solar.power_kw / profile.solar_capacity_kwp) * 100)
 }
 
-/** The reading is old enough that "right now" would be misleading. */
-export const STALE_AFTER_MS = LIVE_MAX_AGE_MS
-export function isStale(timestamp: string, now: Date = new Date(), maxAgeMs = STALE_AFTER_MS): boolean {
-  const at = new Date(timestamp).getTime()
-  if (Number.isNaN(at)) return true
-  return now.getTime() - at > maxAgeMs
+/**
+ * "62% of your 4.0 kWp array" plus context: heat, dust and inverter losses keep a healthy array near 75–80% of its
+ * nameplate even at a clear noon, so 62% is not a fault.
+ */
+export const TYPICAL_PEAK_SHARE = '75–80%'
+export function solarShareText(percent: number, capacityKwp: number): string {
+  return `${Math.round(percent)}% of your ${capacityKwp.toFixed(1)} kWp array (a clear-sky peak is typically ${TYPICAL_PEAK_SHARE})`
+}
+
+/** Indian grid supply limits: 230 V ±10% and 50 Hz ±1%. */
+export const GRID_VOLTAGE_RANGE_V = [207, 253] as const
+export const GRID_FREQUENCY_RANGE_HZ = [49.5, 50.5] as const
+
+export type RangeStatus = 'low' | 'ok' | 'high'
+
+export function rangeStatus(value: number | null | undefined, [low, high]: readonly [number, number]): RangeStatus | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null
+  return value < low ? 'low' : value > high ? 'high' : 'ok'
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Health badge (freshness + whether the readings add up)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type FlowHealth = { tone: 'green' | 'orange' | 'red' | 'neutral'; label: string }
+
+/**
+ * The Live Flow header badge: freshness first (old data cannot be "balanced right now"), then whether the readings add
+ * up — the old Power balance card, folded into one line that only speaks up when something is off.
+ */
+export function flowHealth(
+  freshness: { state: 'waiting' | 'live' | 'stale' | 'offline'; label: string },
+  balance: Pick<PowerBalance, 'balanced' | 'differenceKw'> | null,
+  unservedKw = 0,
+): FlowHealth {
+  if (freshness.state === 'waiting') return { tone: 'neutral', label: freshness.label }
+  if (freshness.state === 'offline') return { tone: 'red', label: freshness.label }
+  if (freshness.state === 'stale') return { tone: 'orange', label: freshness.label }
+  if (unservedKw > 0) return { tone: 'red', label: `${kw2(unservedKw)} of demand not met` }
+  if (balance && !balance.balanced)
+    return { tone: 'orange', label: `Readings off by ${kw2(Math.abs(balance.differenceKw))}` }
+  return { tone: 'green', label: 'Live · readings add up' }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -382,6 +432,9 @@ export type ApplianceRow = {
  * generic catalog (a cycling fridge, a washer schedule), so showing them as fact would be false ("Refrigerator off").
  */
 const MODELLED_DEVICE_SOURCES = new Set(['simulator', 'synthetic', 'demo', 'test'])
+
+/** Whether any appliance has a measured reading; with none, the appliance card has nothing true to show. */
+export const anyMetered = (rows: readonly ApplianceRow[]) => rows.some((row) => row.state.kind === 'metered')
 
 /**
  * The appliances the owner told us about (profile), with a real state only when a measured reading for that exact

@@ -38,6 +38,8 @@ class DocumentOut(BaseModel):
     doc_type: DocType
     status: ReviewStatus
     title: str
+    filename: str | None = Field(default=None, description="The uploaded file's name, extension included.")
+    household_id: str | None = Field(default=None, description="The home it belongs to; null = every home of the owner.")
     brand: str | None = None
     discom: str | None = None
     effective_date: date | None = None

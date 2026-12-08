@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 
 from app.core.config import settings
-from app.core.exceptions import EmailAlreadyRegisteredError, InvalidCredentialsError, InvalidTokenError
+from app.core.exceptions import AppError, EmailAlreadyRegisteredError, InvalidCredentialsError, InvalidTokenError
 from app.core.security import generate_opaque_token, hash_password, hash_token, verify_password
 from app.models.user import User
 from app.modules.auth.repositories.email_verification_repository import EmailVerificationRepository
@@ -19,6 +19,15 @@ from app.modules.mail.mailer import MailPort
 from app.modules.mail.unsubscribe import SCOPE_REPORTS, verify_unsubscribe
 
 logger = logging.getLogger("volta.auth")
+
+
+class ReauthenticationError(AppError):
+    """The password or typed email sent to confirm a sensitive change was wrong. 400, not 401: the session itself is fine."""
+
+    code = "reauthentication_failed"
+
+    def __init__(self, message: str = "That doesn't match. Please check and try again."):
+        super().__init__(message)
 
 
 class AuthService:
@@ -139,12 +148,52 @@ class AuthService:
 
         return await self.token_service.issue_token_pair(user.id)
 
+    async def update_profile(self, user: User, name: str) -> User:
+        return await self.user_repo.set_name(user, name.strip())
+
+    async def change_password(self, user: User, current_password: str, new_password: str) -> TokenResponse:
+        """
+        Set a new password after checking the current one. Every existing session is signed out (a stolen refresh token
+        stops working) and a fresh token pair is returned for the device that made the change.
+        """
+        if user.hashed_password is None:
+            raise AppError(
+                "Your account signs in with Google and has no password yet. Use “Forgot password” to set one.",
+                code="no_password_set",
+            )
+        if not verify_password(current_password, user.hashed_password):
+            raise ReauthenticationError("Your current password is not correct.")
+        await self.user_repo.set_password(user, hash_password(new_password))
+        await self.token_service.refresh_token_repo.revoke_all_for_user(user.id)
+        if self.mailer is not None:
+            self.mailer.send("password_changed", user.email, name=user.name)
+        return await self.token_service.issue_token_pair(user.id)
+
+    @staticmethod
+    def verify_deletion_request(user: User, password: str | None, confirm_email: str | None) -> None:
+        """
+        Re-authentication for deleting the account: the current password when the account has one, otherwise (Google-only)
+        the account's own email address typed out. Raises `ReauthenticationError` when it does not match.
+        """
+        if user.hashed_password is not None:
+            if not password or not verify_password(password, user.hashed_password):
+                raise ReauthenticationError("Your password is not correct.")
+            return
+        if not confirm_email or confirm_email.strip().lower() != user.email.lower():
+            raise ReauthenticationError("Type your account's email address exactly to confirm.")
+
+    async def delete_own_account(self, user: User, password: str | None, confirm_email: str | None) -> None:
+        """The self-service `DELETE /auth/me`: re-authenticate, then erase everything (see `delete_account`)."""
+        self.verify_deletion_request(user, password, confirm_email)
+        logger.warning("account deletion requested by the account holder user=%s", user.id)
+        await self.delete_account(user.id)
+
     async def delete_account(self, user_id: uuid.UUID) -> bool:
         """
         Delete an account and the personal data the assistant holds for it. False when there is no such user.
 
-        There is no HTTP endpoint for this yet (decision Y16): this is the seam a future "delete my account" endpoint,
-        or an erasure request handled by an operator, must call. The user's data goes first, in the caller's
+        Called by the self-service `DELETE /auth/me` (after re-authentication, `delete_own_account`) and by an operator
+        handling an erasure request. The user's data goes first, in the caller's
         transaction, so a failure leaves the account whole instead of leaving data behind an account that no longer
         exists. What is erased, and what is kept on purpose, is listed in `agents_platform/erasure.py`.
         """

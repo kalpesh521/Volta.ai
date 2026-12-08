@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice, nanoid, type PayloadAction } from '@reduxjs/toolkit'
 import type { ActionProposal, SupervisorResponse } from '@/api/endpoints/assistant'
 import { errorMessage } from '@/api/errors'
+import type { SuryaaResponse } from './answer'
 import { sessionEnded } from '@/features/auth/authSlice'
 import { streamAsk } from './stream'
 
@@ -10,7 +11,7 @@ export type AssistantTurn = {
   role: 'assistant'
   status: 'thinking' | 'done' | 'error'
   stages: string[]
-  response?: SupervisorResponse
+  response?: SuryaaResponse
   error?: string
   at: string
 }

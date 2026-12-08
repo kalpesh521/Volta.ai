@@ -1,21 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import type { HourlySummary, LiveEnergy } from '@/api/endpoints/energy'
+import type { DailySummary, HourlyBucket, HourlySummary, LiveEnergy } from '@/api/endpoints/energy'
 import {
+  GRID_FREQUENCY_RANGE_HZ,
+  GRID_VOLTAGE_RANGE_V,
+  anyMetered,
   applianceRows,
   buildPowerCurve,
   curveSegments,
-  describeNetwork,
+  describeNetworkParts,
+  flowHealth,
   flowStrokeWidth,
-  isStale,
   latestMeasuredIndex,
+  rangeStatus,
+  solarShareText,
   networkModel,
   niceAxis,
   peakHour,
   powerBalance,
   solarPercentOfCapacity,
-  todayTotals,
-  type HourlyBucketWithCoverage,
+  todayFromDaily,
+  type NetworkModel,
 } from './flowView'
+
+type HourlyBucketWithCoverage = HourlyBucket
+const describeNetwork = (model: NetworkModel) => describeNetworkParts(model).map((line) => line.text)
 
 type LiveOver = {
   solar?: number
@@ -26,6 +34,9 @@ type LiveOver = {
   exp?: number
   status?: string
   unserved?: number
+  gridToBattery?: number
+  curtailed?: number
+  available?: boolean
   source?: string
   devices?: LiveEnergy['devices']
 }
@@ -55,6 +66,7 @@ const live = (o: LiveOver = {}): LiveEnergy =>
     },
     grid: {
       status: o.status ?? 'available',
+      ...(o.available !== undefined ? { available: o.available } : {}),
       import_power_kw: o.imp ?? 0,
       export_power_kw: o.exp ?? 0,
       total_import_kwh: 9999,
@@ -69,6 +81,8 @@ const live = (o: LiveOver = {}): LiveEnergy =>
       battery_to_home_kw: 0,
       grid_to_home_kw: 0,
       unserved_load_kw: o.unserved ?? 0,
+      grid_to_battery_kw: o.gridToBattery ?? 0,
+      solar_curtailed_kw: o.curtailed ?? 0,
     },
     devices: o.devices ?? [],
     weather: null,
@@ -156,6 +170,37 @@ describe('buildPowerCurve', () => {
     expect(points[1]!.kwh.solar).toBe(1)
   })
 
+  it('uses the summed tick intervals as measured minutes, so a 5-minute logger is not scaled up', () => {
+    // A 5-minute logger: 12 ticks, 60 covered minutes (sum of intervals), 0.6 kWh → 0.6 kW, not 0.6 × 5.
+    const points = buildPowerCurve(
+      summary([bucket(hourIso(9), { reading_count: 12, covered_minutes: 60, home_consumption_kwh: 0.6 })]),
+      at,
+    )
+    expect(points[0]!.kw!.home).toBeCloseTo(0.6)
+    expect(points[0]!.status).toBe('measured')
+  })
+
+  it('nets battery and grid in the direction of the home', () => {
+    const points = buildPowerCurve(
+      summary([
+        bucket(hourIso(11), { battery_charge_kwh: 1.5, battery_discharge_kwh: 0.5, grid_export_kwh: 2 }),
+        bucket(hourIso(19), { battery_discharge_kwh: 1, grid_import_kwh: 0.25 }),
+      ]),
+      new Date(hourIso(23)),
+    )
+    expect(points[0]!.kw).toMatchObject({ battery: -1, grid: -2 })
+    expect(points[1]!.kw).toMatchObject({ battery: 1, grid: 0.25 })
+  })
+
+  it('falls back to the elapsed minutes for an older running hour without coverage fields', () => {
+    const legacy = { ...bucket(hourIso(13), { solar_generation_kwh: 1 }) }
+    delete legacy.covered_minutes
+    delete legacy.expected_minutes
+    delete legacy.coverage_ratio
+    const points = buildPowerCurve(summary([legacy]), at) // 20 minutes into the hour
+    expect(points[0]!.kw!.solar).toBeCloseTo(3)
+  })
+
   it('works with older responses that have no coverage fields', () => {
     const legacy = { ...bucket(hourIso(9), { solar_generation_kwh: 2 }) }
     delete legacy.covered_minutes
@@ -193,7 +238,7 @@ describe('curve helpers', () => {
 
   it('finds the peak solar hour and its end label', () => {
     expect(peakHour(points)).toEqual({ label: '11:00', endLabel: '12:00', kw: 3.5, partial: false })
-    expect(peakHour(points, 'gridImport')).toBeNull()
+    expect(peakHour(points, 'grid')).toBeNull()
   })
 
   it('finds the latest hour with readings', () => {
@@ -201,24 +246,27 @@ describe('curve helpers', () => {
     expect(latestMeasuredIndex([])).toBeNull()
   })
 
-  it('sums today grid import/export from hourly buckets, not the lifetime live counters', () => {
-    const totals = todayTotals(
-      summary([
-        bucket(hourIso(1), { grid_import_kwh: 0.4 }),
-        bucket(hourIso(12), { grid_export_kwh: 1.25, solar_generation_kwh: 3 }),
-      ]),
-    )
-    expect(totals!.solar).toBeCloseTo(3)
-    expect(totals!.gridImport).toBeCloseTo(0.4)
-    expect(totals!.gridExport).toBeCloseTo(1.25)
-    expect(totals!.readingCount).toBe(120)
-    expect(todayTotals(null)).toBeNull()
+  it('takes today from the same daily summary Overview reads, never the lifetime live counters', () => {
+    const day = {
+      reading_count: 120,
+      solar_generation_kwh: 3,
+      home_consumption_kwh: 2,
+      grid_import_kwh: 0.4,
+      grid_export_kwh: 1.25,
+    } as DailySummary
+    expect(todayFromDaily(day)).toEqual({ solar: 3, home: 2, gridImport: 0.4, gridExport: 1.25, readingCount: 120 })
+    expect(todayFromDaily({ ...day, reading_count: 0 })).toBeNull()
+    expect(todayFromDaily(null)).toBeNull()
   })
 
-  it('builds a readable axis', () => {
-    expect(niceAxis(3.7)).toEqual({ max: 4, ticks: [0, 1, 2, 3, 4] })
+  it('builds a readable axis, below zero when net flows go negative', () => {
+    expect(niceAxis(3.7)).toEqual({ min: 0, max: 4, ticks: [0, 1, 2, 3, 4] })
     expect(niceAxis(0.03).max).toBeGreaterThan(0)
     expect(niceAxis(7.2).ticks.at(-1)).toBe(niceAxis(7.2).max)
+    const signed = niceAxis(3, 4, -1.2)
+    expect(signed.min).toBeLessThanOrEqual(-1.2)
+    expect(signed.ticks).toContain(0)
+    expect(signed.ticks[0]).toBe(signed.min)
   })
 })
 
@@ -248,6 +296,27 @@ describe('networkModel / describeNetwork', () => {
     )
     expect(night).toContain('The battery is discharging at 0.97 kW.')
     expect(night).toContain('The grid is down (outage).')
+  })
+
+  it('hides battery and grid when the system type is unknown (profile failed), instead of guessing', () => {
+    const model = networkModel(live({ solar: 1, charge: 1, imp: 1 }), null)
+    expect(model.battery).toBeNull()
+    expect(model.grid).toBeNull()
+  })
+
+  it('shows grid-to-battery charging and curtailment', () => {
+    const model = networkModel(live({ load: 0.5, charge: 2, imp: 2.5, gridToBattery: 2, curtailed: 0.3 }), 'hybrid')
+    expect(model.gridToBatteryKw).toBe(2)
+    expect(model.curtailedKw).toBe(0.3)
+    const lines = describeNetwork(model)
+    expect(lines).toContain('The battery is charging at 2.00 kW, 2.00 kW of it from the grid.')
+    expect(lines.some((line) => line.includes('0.30 kW of solar is being held back'))).toBe(true)
+    expect(networkModel(live({ curtailed: 0.04 }), 'hybrid').curtailedKw).toBe(0)
+  })
+
+  it('treats grid.available=false as an outage whatever the status says', () => {
+    expect(networkModel(live({ status: 'connected', available: false }), 'on_grid').grid?.state).toBe('outage')
+    expect(networkModel(live({ status: 'islanded' }), 'on_grid').grid?.state).toBe('outage')
   })
 
   it('reports unmet demand', () => {
@@ -293,11 +362,34 @@ describe('small helpers', () => {
     expect(solarPercentOfCapacity(live({ solar: 2.5 }), null)).toBeNull()
   })
 
-  it('detects stale readings with the same 30 s rule as the top-bar freshness badge', () => {
-    const now = new Date('2026-11-29T06:40:00Z')
-    expect(isStale('2026-11-29T06:39:40Z', now)).toBe(false)
-    expect(isStale('2026-11-29T06:39:20Z', now)).toBe(true)
-    expect(isStale('garbage', now)).toBe(true)
+  it('puts the array share in context', () => {
+    expect(solarShareText(62.4, 4)).toBe('62% of your 4.0 kWp array (a clear-sky peak is typically 75–80%)')
+  })
+
+  it('flags grid voltage outside 207–253 V and frequency outside 49.5–50.5 Hz', () => {
+    expect(rangeStatus(230, GRID_VOLTAGE_RANGE_V)).toBe('ok')
+    expect(rangeStatus(206, GRID_VOLTAGE_RANGE_V)).toBe('low')
+    expect(rangeStatus(254, GRID_VOLTAGE_RANGE_V)).toBe('high')
+    expect(rangeStatus(207, GRID_VOLTAGE_RANGE_V)).toBe('ok')
+    expect(rangeStatus(null, GRID_VOLTAGE_RANGE_V)).toBeNull()
+    expect(rangeStatus(49.4, GRID_FREQUENCY_RANGE_HZ)).toBe('low')
+  })
+
+  it('folds freshness and power balance into one header badge', () => {
+    const live = { state: 'live' as const, label: 'Live' }
+    expect(flowHealth(live, { balanced: true, differenceKw: 0 })).toEqual({
+      tone: 'green',
+      label: 'Live · readings add up',
+    })
+    expect(flowHealth(live, { balanced: false, differenceKw: -0.8 })).toEqual({
+      tone: 'orange',
+      label: 'Readings off by 0.80 kW',
+    })
+    expect(flowHealth(live, { balanced: false, differenceKw: 1 }, 0.5).tone).toBe('red')
+    expect(flowHealth({ state: 'stale', label: 'Data 3 min old' }, { balanced: false, differenceKw: 2 })).toEqual({
+      tone: 'orange',
+      label: 'Data 3 min old',
+    })
   })
 })
 
@@ -351,5 +443,10 @@ describe('applianceRows', () => {
 
   it('is empty without a profile', () => {
     expect(applianceRows(null, live())).toEqual([])
+  })
+
+  it('knows when nothing is metered (the card is then hidden)', () => {
+    expect(anyMetered(applianceRows(profile, live({ source: 'simulator', devices: [reading('fr', 0)] })))).toBe(false)
+    expect(anyMetered(applianceRows(profile, live({ source: 'smart_plug', devices: [reading('wm', 1.8)] })))).toBe(true)
   })
 })

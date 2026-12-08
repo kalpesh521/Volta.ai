@@ -132,6 +132,7 @@ INTENT_PLANS: dict[Intent, IntentPlan] = {
         requires_telemetry=False,
         live_advice=False,
     ),
+    Intent.SMALL_TALK: _plan((), (), requires_telemetry=False, live_advice=False),
     Intent.OUT_OF_SCOPE: _plan((), (), requires_telemetry=False, live_advice=False),
 }
 

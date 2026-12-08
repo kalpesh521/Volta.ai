@@ -22,18 +22,34 @@ from app.modules.assistant.domain.context import AIContext
 from app.modules.assistant.domain.intents import Intent
 
 
+# Every text field of an answer, in the order a reader meets them. Grounding, redaction, history and the cache all
+# iterate this one tuple, so a new field cannot be checked in one place and forgotten in another.
+ANSWER_TEXT_FIELDS = ("summary", "observation", "explanation", "recommendation", "estimated_impact")
+
+
 class AnswerDraft(BaseModel):
-    observation: str = Field(description="What the data shows, quoting exact values from the facts.")
-    explanation: str = Field(description="Why it is happening, based only on the facts and analytics.")
-    recommendation: str = Field(description="What the user can do. Never claim a device was changed.")
+    # `summary` is first on purpose: a model writes fields in schema order, so it answers the question before it
+    # explains. It defaults to "" only so deterministic drafts written before it existed stay valid; `finalize_answer`
+    # fills an empty one from the observation.
+    summary: str = Field(
+        default="",
+        description=(
+            "The direct answer to the question in 1-2 plain sentences, with the key value. Written first. "
+            "For a greeting or thanks, a short friendly reply."
+        ),
+    )
+    observation: str = Field(description="What the data shows, quoting exact values from the facts. Empty if the summary already says it.")
+    explanation: str = Field(description="Why it is happening, based only on the facts and analytics. Empty when not needed.")
+    recommendation: str = Field(description="What the user can do. Never claim a device was changed. Empty when there is nothing to do.")
     estimated_impact: str = Field(
-        description="Energy or cost effect taken from the analytics, or say it cannot be estimated."
+        description="Energy or cost effect quoting an analytics value. Empty when no real number or condition exists."
     )
 
 
 class FallbackReason(StrEnum):
     DEVICE_CONTROL = "device_control"
     OUT_OF_SCOPE = "out_of_scope"
+    SMALL_TALK = "small_talk"  # a greeting, thanks or "what can you do": a fixed friendly reply, not a refusal
     NO_DATA = "no_data"
     KNOWLEDGE_GAP = "knowledge_gap"
     LLM_UNAVAILABLE = "llm_unavailable"
@@ -253,6 +269,23 @@ def _document_answer(ctx: AIContext) -> AnswerDraft | None:
     )
 
 
+def small_talk_answer() -> AnswerDraft:
+    """
+    The reply to a greeting, thanks or "what can you do?". Fixed wording, no data read and no model asked, so "Hi"
+    costs nothing and can never be refused. The other fields are empty: a chat reply is the summary alone.
+    """
+    return AnswerDraft(
+        summary=(
+            "Hi, I'm Suryaa, your home-energy assistant. I can tell you what your solar, battery and grid are doing, "
+            "when to run appliances, and how much you're saving. What would you like to know?"
+        ),
+        observation="",
+        explanation="",
+        recommendation="",
+        estimated_impact="",
+    )
+
+
 def fallback_note(reason: FallbackReason) -> str:
     """The sentence appended to a deterministic answer to say why the AI wording was not used."""
     return _FALLBACK_NOTES.get(reason, "")
@@ -282,8 +315,14 @@ def compose_fallback_answer(
             ),
             estimated_impact="None — no device was changed.",
         )
+    if reason is FallbackReason.SMALL_TALK:
+        return small_talk_answer()
     if reason is FallbackReason.OUT_OF_SCOPE:
         return AnswerDraft(
+            summary=(
+                "That one is outside what I can help with. I answer questions about your home's solar, battery, "
+                "grid, appliances and savings."
+            ),
             observation="That question is outside what I can help with.",
             explanation="I answer questions about your home's solar, battery, grid, appliances and savings.",
             recommendation="Try “What is happening in my home right now?” or “How much solar did I generate today?”.",

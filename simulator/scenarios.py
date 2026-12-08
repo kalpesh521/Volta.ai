@@ -50,7 +50,9 @@ STARTUP_ONLY = frozenset({"battery_low", "battery_full", "battery_degraded"})
 WEATHER_OVERLAY_SCENARIOS = frozenset({"cloudy_day", "rainy_day", "monsoon_storm"})
 
 
-def _auto_weights(day: date, latitude: float, synthetic_weather: bool) -> dict[str, float]:
+def _auto_weights(
+    day: date, latitude: float, synthetic_weather: bool, has_ev_charger: bool = False
+) -> dict[str, float]:
     month = day.month
     northern = latitude >= 0
     hot_months = {4, 5, 6} if northern else {10, 11, 12}
@@ -63,7 +65,8 @@ def _auto_weights(day: date, latitude: float, synthetic_weather: bool) -> dict[s
         "high_evening_load": 0.05,
         "guests_party": 0.05 if weekend else 0.015,
         "vacation": 0.02,
-        "ev_heavy": 0.03,
+        # Only a home with an EV charger can have an EV-heavy day.
+        "ev_heavy": 0.03 if has_ev_charger else 0.0,
         "load_shedding": 0.03,
         "voltage_rise": 0.04 if month not in monsoon_months else 0.01,
         "dusty_panels": 0.03 if month not in monsoon_months else 0.0,
@@ -88,8 +91,9 @@ def scenario_for_day(
     latitude: float,
     seed: int,
     synthetic_weather: bool,
+    has_ev_charger: bool = False,
 ) -> str:
     if base != "auto":
         return base
-    weights = _auto_weights(day, latitude, synthetic_weather)
+    weights = _auto_weights(day, latitude, synthetic_weather, has_ev_charger)
     return weighted_choice(weights, seed, "auto-scenario", day)

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from html import escape
 
-from app.agents_platform.ambient.reporter.models import ReportBody
+from app.agents_platform.ambient.reporter.models import ReportBody, bill_title
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 
@@ -78,11 +78,16 @@ def render_html(body: ReportBody) -> str:
     if body.bill is not None:
         b = body.bill
         note = "" if b.tariff_verified else '<div class="warn">Estimate: the tariff used is not an official tariff order.</div>'
+        banked = (
+            f" Banked units: {e(b.banked_units_in_kwh)} kWh brought in, {e(b.banked_units_out_kwh)} kWh carried on."
+            if b.banked_units_in_kwh or b.banked_units_out_kwh
+            else ""
+        )
         bill = (
-            f"<h2>Estimated bill</h2><p><strong>about {e(f'{b.total_inr:,.0f}')} INR</strong> "
+            f"<h2>{e(bill_title(body.kind))}</h2><p><strong>about {e(f'{b.total_inr:,.0f}')} INR</strong> "
             f"for {e(b.days)} days with readings.</p>{note}"
             f"<small>Energy {e(f'{b.energy_charge_inr:,.0f}')} INR, fixed {e(f'{b.fixed_charge_inr:,.0f}')} INR, "
-            f"export credit {e(f'{b.export_credit_inr:,.0f}')} INR. Tariff: {e(b.tariff_id)}.</small>"
+            f"export credit {e(f'{b.export_credit_inr:,.0f}')} INR. Tariff: {e(b.tariff_id)}.{banked}</small>"
         )
 
     insights = ""
@@ -117,7 +122,9 @@ def render_text(body: ReportBody) -> str:
             f"  Solar used at home: {_signed(c.self_consumption_change_points, ' points')}",
         ]
     if body.bill is not None:
-        lines += ["", f"Estimated bill: about {body.bill.total_inr:,.0f} INR for {body.bill.days} days with readings."]
+        lines += ["", f"{bill_title(body.kind)}: about {body.bill.total_inr:,.0f} INR for {body.bill.days} days with readings."]
+        if body.bill.banked_units_out_kwh:
+            lines.append(f"Banked units carried to next month: {body.bill.banked_units_out_kwh} kWh.")
         if not body.bill.tariff_verified:
             lines.append("Estimate: the tariff used is not an official tariff order.")
     if body.insights:

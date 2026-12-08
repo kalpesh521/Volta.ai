@@ -17,6 +17,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     DateTime,
     ForeignKey,
@@ -144,6 +145,20 @@ class GridConfig(Base):
     export_credit_inr_per_kwh: Mapped[Decimal] = mapped_column(
         Numeric(8, 2), nullable=False, default=Decimal("6.20")
     )
+
+    # ── Detailed tariff (all optional; absent = flat energy charge) ──────────
+    # Read by `bill_tariff.home.home_tariff_from_row`, the one place that turns these into a priced tariff.
+    slabs:               Mapped[list | None]    = mapped_column(JSON, nullable=True)  # [{upto_kwh, rate}]
+    fixed_charge_inr:    Mapped[Decimal | None] = mapped_column(Numeric(8, 2), nullable=True)
+    fixed_charge_basis:  Mapped[str | None]     = mapped_column(String(16), nullable=True)  # per_kw_month | per_month
+    electricity_duty_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    duty_on:             Mapped[str | None]     = mapped_column(String(20), nullable=True)  # energy | energy_fixed_fac
+    fac_inr_per_kwh:     Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    tod_windows:         Mapped[list | None]    = mapped_column(JSON, nullable=True)  # [{label, start, end, adjust_inr_per_kwh}]
+    settlement_mode:     Mapped[str | None]     = mapped_column(String(20), nullable=True)
+    surplus_settlement_inr_per_kwh: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    billing_cycle:       Mapped[str | None]     = mapped_column(String(10), nullable=True)  # monthly | bimonthly
+    tariff_preset:       Mapped[str | None]     = mapped_column(String(64), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

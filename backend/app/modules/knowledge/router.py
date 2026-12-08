@@ -1,8 +1,8 @@
 """
 Document APIs.
 
-  POST   /knowledge/documents                     logged-in user (bills, warranties)
-  GET    /knowledge/documents
+  POST   /knowledge/documents                     logged-in user (bills, warranties); household_id = the active home
+  GET    /knowledge/documents                     ?household_id= that home's files plus the ones tied to no home
   GET    /knowledge/documents/{id}
   GET    /knowledge/documents/{id}/file
   DELETE /knowledge/documents/{id}                also deletes chunks and vectors
@@ -16,8 +16,11 @@ Document APIs.
 
 Do not add `from __future__ import annotations` here. slowapi cannot resolve them.
 """
+import re
 import uuid
 from datetime import date
+from pathlib import PurePath
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response
@@ -68,10 +71,15 @@ async def upload_my_document(
 
 @router.get("/documents", response_model=list[DocumentOut], summary="List private documents")
 async def list_my_documents(
+    household_id: str | None = Query(
+        default=None,
+        max_length=64,
+        description="One of your homes: its documents plus those tied to no home. Omit for all of them.",
+    ),
     current_user: User = Depends(get_current_user),
     service: KnowledgeService = Depends(get_knowledge_service),
 ) -> list[DocumentOut]:
-    return await service.list_private(current_user.id)
+    return await service.list_private(current_user.id, _blank(household_id))
 
 
 @router.get("/documents/{document_id}", response_model=DocumentOut, summary="Get a private document")
@@ -91,7 +99,7 @@ async def download_my_document(
 ) -> Response:
     document = await service.file_for_user(current_user.id, document_id)
     data, media, filename = service.read_file(document)
-    return Response(content=data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    return Response(content=data, media_type=media, headers=download_headers(filename))
 
 
 @router.delete("/documents/{document_id}", status_code=204, summary="Delete a private document")
@@ -201,6 +209,31 @@ async def rollback_shared_document(
 ) -> DocumentOut:
     require_suryaa_admin(current_user)
     return await service.rollback(reviewer_id=current_user.id, document_id=document_id, note=note)
+
+
+_UNSAFE_ASCII = re.compile(r'[^\x20-\x7e]|["\\;%]')
+
+
+def content_disposition(filename: str) -> str:
+    """
+    `attachment` with an ASCII `filename=` fallback and the exact name as RFC 5987 `filename*=UTF-8''…`.
+
+    A raw name inside quotes breaks on `"`, `\\`, newlines and non-ASCII (Devanagari, curly quotes): browsers then
+    mangle it, and a CR/LF could even inject a header. The fallback replaces anything outside printable ASCII (and the
+    characters that end or escape the value) with `_`; modern browsers use the `filename*` form.
+    """
+    name = PurePath(filename.replace("\\", "/")).name.strip() or "document"
+    fallback = _UNSAFE_ASCII.sub("_", name)
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def download_headers(filename: str) -> dict[str, str]:
+    """A private file: never sniffed into HTML, never kept by a shared cache."""
+    return {
+        "Content-Disposition": content_disposition(filename),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    }
 
 
 def _blank(value: str | None) -> str | None:

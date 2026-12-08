@@ -7,11 +7,11 @@ import {
   batteryToday,
   buildWeekEnergy,
   clockInZone,
-  exportCreditText,
   gridNetText,
   gridToday,
+  homeGreeting,
   kwhNumber,
-  selfPoweredShare,
+  systemHealth,
   todayTimeline,
 } from './overviewView'
 
@@ -34,7 +34,13 @@ const daily = (over: Partial<DailySummary> = {}): DailySummary => ({
   ...over,
 })
 
-const live = (over: { load?: number; charge?: number; discharge?: number; stored?: number }): LiveEnergy =>
+const live = (over: {
+  load?: number
+  charge?: number
+  discharge?: number
+  stored?: number
+  grid?: string
+}): LiveEnergy =>
   ({
     solar: { power_kw: 0 },
     load: { power_kw: over.load ?? 1 },
@@ -43,7 +49,7 @@ const live = (over: { load?: number; charge?: number; discharge?: number; stored
       discharge_power_kw: over.discharge ?? 0,
       energy_available_kwh: over.stored ?? 0,
     },
-    grid: { status: 'available', import_power_kw: 0, export_power_kw: 0 },
+    grid: { status: over.grid ?? 'available', import_power_kw: 0, export_power_kw: 0 },
   }) as unknown as LiveEnergy
 
 const battery = { battery_present: true, battery_capacity_kwh: 10, battery_minimum_soc_percent: 20 }
@@ -59,42 +65,24 @@ describe('kwhNumber', () => {
 
 describe('gridToday', () => {
   it('returns null without readings', () => {
-    expect(gridToday(daily({ reading_count: 0 }), null)).toBeNull()
-    expect(gridToday(undefined, null)).toBeNull()
+    expect(gridToday(daily({ reading_count: 0 }))).toBeNull()
+    expect(gridToday(undefined)).toBeNull()
   })
-  it('computes net direction and export credit', () => {
-    const g = gridToday(daily(), { export_credit_inr_per_kwh: 3 })!
-    expect(g).toMatchObject({
-      importKwh: 2,
-      exportKwh: 4,
-      netKwh: 2,
-      netDirection: 'export',
-      exportCreditInr: 12,
-    })
+  it('computes net direction and carries no rupee figure (savings has its own tile)', () => {
+    const g = gridToday(daily())!
+    expect(g).toEqual({ importKwh: 2, exportKwh: 4, netKwh: 2, netDirection: 'export' })
     expect(gridNetText(g)).toBe('Net export 2.00 kWh')
-    expect(exportCreditText(g)).toBe('₹12 export credit')
   })
-  it('has no credit when the rate is unknown and calls tiny nets balanced', () => {
-    const g = gridToday(daily({ grid_import_kwh: 1, grid_export_kwh: 1.01 }), {
-      export_credit_inr_per_kwh: null,
-    })!
-    expect(g.exportCreditInr).toBeNull()
-    expect(g.netDirection).toBe('balanced')
-    expect(exportCreditText(g)).toBeNull()
-    expect(gridNetText(gridToday(daily({ grid_export_kwh: 0 }), null)!)).toBe('Net import 2.00 kWh')
+  it('calls tiny nets balanced', () => {
+    expect(gridToday(daily({ grid_import_kwh: 1, grid_export_kwh: 1.01 }))!.netDirection).toBe('balanced')
+    expect(gridNetText(gridToday(daily({ grid_export_kwh: 0 }))!)).toBe('Net import 2.00 kWh')
   })
 })
 
-describe('batteryToday / selfPoweredShare', () => {
+describe('batteryToday', () => {
   it('reads charge and discharge energy', () => {
     expect(batteryToday(daily())).toEqual({ chargedKwh: 5, dischargedKwh: 3 })
     expect(batteryToday(daily({ reading_count: 0 }))).toBeNull()
-  })
-  it('is only defined for grid homes', () => {
-    expect(selfPoweredShare(daily(), 'hybrid')).toBeCloseTo(80)
-    expect(selfPoweredShare(daily(), 'off_grid')).toBeNull()
-    expect(selfPoweredShare(daily({ home_consumption_kwh: 0 }), 'on_grid')).toBeNull()
-    expect(selfPoweredShare(daily({ grid_import_kwh: 50 }), 'on_grid')).toBe(0)
   })
 })
 
@@ -110,7 +98,7 @@ describe('batteryOutlook', () => {
     expect(batteryOutlookText(o)).toBe('At the 20% reserve')
   })
   it('drops the clock time beyond a day', () => {
-    const o = batteryOutlook(live({ load: 0.1, stored: 10 }), battery, NOW, TZ)
+    const o = batteryOutlook(live({ load: 0.1, discharge: 0.1, stored: 10 }), battery, NOW, TZ)
     expect(o).toMatchObject({ kind: 'lasts', until: null })
     expect(batteryOutlookText(o)).toBe('Over 24 h above reserve at current use')
   })
@@ -119,6 +107,13 @@ describe('batteryOutlook', () => {
     expect(o).toMatchObject({ kind: 'charging', hours: 2 })
     expect(batteryOutlookText(o)).toBe('Full by ~22:00 at this rate')
     expect(batteryOutlook(live({ charge: 2, stored: 10 }), battery, NOW, TZ)).toEqual({ kind: 'full' })
+  })
+  it('only forecasts "lasts until" while discharging or in an outage; otherwise says what it holds', () => {
+    const idle = batteryOutlook(live({ load: 1, stored: 6 }), battery, NOW, TZ)
+    expect(idle).toEqual({ kind: 'holding', aboveReserveKwh: 4, reservePct: 20 })
+    expect(batteryOutlookText(idle)).toBe('Holding 4.00 kWh above the 20% reserve')
+    const outage = batteryOutlook(live({ load: 1, stored: 6, grid: 'outage' }), battery, NOW, TZ)
+    expect(outage).toMatchObject({ kind: 'lasts', hours: 4 })
   })
   it('is unknown without a battery or live data', () => {
     expect(batteryOutlook(undefined, battery, NOW, TZ)).toEqual({ kind: 'unknown' })
@@ -264,5 +259,60 @@ describe('todayTimeline', () => {
     expect(events).toEqual([
       { at: Date.parse('2026-11-29T04:00:00Z'), time: '09:30', title: 'Alert a', tone: 'alert' },
     ])
+  })
+})
+
+describe('systemHealth', () => {
+  const reading = (over: Partial<{ status: string; available: boolean; fault: string | null; valid: boolean }> = {}) => ({
+    grid: { status: over.status ?? 'available', available: over.available },
+    battery: { fault_code: over.fault ?? null },
+    energy_balance_valid: over.valid ?? true,
+  })
+  const fresh = { state: 'live' as const, label: 'Live' }
+
+  it('is healthy and pulsing only with fresh data and nothing wrong', () => {
+    expect(systemHealth({ freshness: fresh, live: reading(), kind: 'hybrid' })).toEqual({
+      tone: 'green',
+      label: 'System healthy',
+      pulse: true,
+    })
+  })
+  it('never calls old data healthy', () => {
+    expect(
+      systemHealth({ freshness: { state: 'stale', label: 'Data 7 min old' }, live: reading(), kind: 'hybrid' }),
+    ).toEqual({ tone: 'orange', label: 'Data 7 min old', pulse: false })
+    expect(
+      systemHealth({ freshness: { state: 'offline', label: 'Offline · last data 09:14' }, live: reading(), kind: null }),
+    ).toMatchObject({ tone: 'red', pulse: false })
+    expect(systemHealth({ freshness: { state: 'waiting', label: '' }, live: reading(), kind: null })).toBeNull()
+    expect(systemHealth({ freshness: fresh, live: undefined, kind: null })).toBeNull()
+  })
+  it('reports a grid outage from grid.available (and the status text for older payloads)', () => {
+    expect(systemHealth({ freshness: fresh, live: reading({ available: false }), kind: 'on_grid' })).toMatchObject({
+      tone: 'red',
+      label: 'Grid outage',
+    })
+    expect(systemHealth({ freshness: fresh, live: reading({ status: 'islanded' }), kind: 'hybrid' })?.label).toBe(
+      'Grid outage',
+    )
+  })
+  it('flags a battery fault and readings that do not add up', () => {
+    expect(systemHealth({ freshness: fresh, live: reading({ fault: 'E12' }), kind: 'hybrid' })?.label).toBe(
+      'Battery needs attention',
+    )
+    expect(systemHealth({ freshness: fresh, live: reading({ valid: false }), kind: 'hybrid' })?.tone).toBe('orange')
+  })
+})
+
+describe('homeGreeting', () => {
+  it('uses the home clock, not the browser clock', () => {
+    // 14:30Z is 20:00 in Kolkata but 06:30 (next day) in Auckland.
+    expect(homeGreeting('Asha Rao', NOW, 'Asia/Kolkata')).toBe('Good evening, Asha.')
+    expect(homeGreeting('Asha', NOW, 'Pacific/Auckland')).toBe('Good morning, Asha.')
+  })
+  it('handles a missing or blank name', () => {
+    expect(homeGreeting('', NOW, TZ)).toBe('Good evening.')
+    expect(homeGreeting('   ', NOW, TZ)).toBe('Good evening.')
+    expect(homeGreeting(undefined, NOW, TZ)).toBe('Good evening.')
   })
 })

@@ -48,7 +48,9 @@ _REFERS_BACK_HI = re.compile(
 
 # A turn that was refused or turned into an action is not a topic a follow-up can continue. Neither is a command to
 # save a fact or draft a rule: "why?" after "remember that ..." must never write a second time.
-_NOT_A_TOPIC = frozenset({Intent.DEVICE_CONTROL.value, Intent.OUT_OF_SCOPE.value, *(c.value for c in CommandIntent)})
+_NOT_A_TOPIC = frozenset(
+    {Intent.DEVICE_CONTROL.value, Intent.OUT_OF_SCOPE.value, Intent.SMALL_TALK.value, *(c.value for c in CommandIntent)}
+)
 
 
 @dataclass(frozen=True)

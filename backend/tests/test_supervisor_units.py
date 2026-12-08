@@ -96,7 +96,8 @@ def test_no_combination_of_intents_breaks_the_plan_invariants():
             assert len(set(agents)) == len(agents), "an agent is called at most once"
             if AgentName.DEVICE_ACTION in agents:
                 assert agents == [AgentName.DEVICE_ACTION], "the exclusive agent never shares a plan"
-            assert bool(built.calls) != bool(built.refusal)
+            assert bool(built.calls) != bool(built.refusal or built.direct), "agents run, or a fixed reply is given"
+            assert not (built.refusal and built.direct)
 
 
 # --- follow-ups -----------------------------------------------------------------------------------

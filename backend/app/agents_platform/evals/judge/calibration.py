@@ -67,8 +67,12 @@ def parse_labelled(lines: Iterable[str], *, known_cases: set[str], source: str =
         if raw["case"] not in known_cases:
             raise EvalDatasetError(f"{where}: unknown case {raw['case']!r}")
         answer, labels = raw["answer"], raw["labels"]
-        if not isinstance(answer, dict) or set(answer) != set(ANSWER_FIELDS) or not all(
-            isinstance(v, str) and v.strip() for v in answer.values()
+        # A `summary` (answers written since answer formats) is allowed beside the four labelled fields, never instead.
+        if (
+            not isinstance(answer, dict)
+            or set(answer) - {"summary"} != set(ANSWER_FIELDS)
+            or not all(isinstance(answer[k], str) and answer[k].strip() for k in ANSWER_FIELDS)
+            or not isinstance(answer.get("summary", ""), str)
         ):
             raise EvalDatasetError(f"{where}: answer must have exactly {list(ANSWER_FIELDS)} as non-empty strings")
         if not isinstance(labels, dict) or not labels or not set(labels) <= _CRITERION_NAMES:

@@ -7,7 +7,8 @@ is covered by the trajectory evals. The rules:
 * `device_control` is an exclusive route. It never runs beside another agent and drops the
   other intents (v1 behaves the same). So are the two command intents, `remember` and `automation_rule`: each
   stores something and answers itself, so neither shares a plan.
-* `out_of_scope` runs no agent at all.
+* `out_of_scope` runs no agent at all, and neither does `small_talk`: a greeting gets a fixed friendly reply (route
+  `direct`), never a refusal.
 * `document` goes to the Knowledge agent, a planning intent (forecast, optimise, bill what-if) to its planning
   agent, every other intent to Energy Insight.
 * Intents that need several agents run them in parallel and the synthesizer merges the facts.
@@ -79,10 +80,12 @@ def build_agent_plan(
 
     if primary is Intent.OUT_OF_SCOPE:
         return Plan(refusal=FallbackReason.OUT_OF_SCOPE.value)
+    if primary is Intent.SMALL_TALK:
+        return Plan(direct=FallbackReason.SMALL_TALK.value)
 
     by_agent: dict[AgentName, list[AnyIntent]] = {}
     for intent in intents:
-        if intent in (Intent.DEVICE_CONTROL, Intent.OUT_OF_SCOPE) or isinstance(intent, CommandIntent):
+        if intent in (Intent.DEVICE_CONTROL, Intent.OUT_OF_SCOPE, Intent.SMALL_TALK) or isinstance(intent, CommandIntent):
             continue  # a secondary control, command or off-topic intent never adds an agent
         by_agent.setdefault(_agent_for(intent), []).append(intent)
 

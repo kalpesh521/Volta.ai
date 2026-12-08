@@ -73,7 +73,7 @@ class SupervisorMeta(AssistantMeta):
 
 class SupervisorResponse(AssistantResponse):
     conversation_id: str
-    route: str = Field(description="single, multi, exclusive or refusal")
+    route: str = Field(description="single, multi, exclusive, refusal or direct (small talk: a fixed reply, no agent)")
     agents: list[AgentRunOut]
     guard: GuardOut | None = None
     budget: BudgetOut | None = None

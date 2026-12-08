@@ -1,92 +1,103 @@
+import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
-import { assistantApi } from '@/api/endpoints/assistant'
+import { useNavigate } from 'react-router'
+import { authApi, type AccountDeletion } from '@/api/endpoints/auth'
 import { errorMessage } from '@/api/errors'
 import { useAppSelector } from '@/app/hooks'
-import { Badge, SampleBadge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
-import { Input } from '@/components/app/Field'
-import { Modal } from '@/components/app/Modal'
-import { Skeleton } from '@/components/app/States'
+import { ConfirmDialog } from '@/components/app/ConfirmDialog'
+import { Field, Input, PasswordInput } from '@/components/app/Field'
+import { Skeleton, Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
-import { CheckIcon, CloseIcon, DownloadIcon, TrashIcon } from '@/components/ui/icons'
+import { DownloadIcon, TrashIcon } from '@/components/ui/icons'
 import { selectUser } from '@/features/auth/authSlice'
+import { useSession } from '@/features/auth/sessionContext'
+import { deletionPayload } from '@/features/settings/account'
 import { useMemory, useMemoryMutations } from '@/features/settings/queries'
 import { saveBlob } from '@/lib/download'
-import { SAMPLE } from '@/mocks'
 
-const CAN_SEE = ['System health', 'Inverter details and faults', 'Warnings and sensor status']
-const CANNOT_SEE = ['Chats with Suryaa', 'Your preferences', 'Bills and documents']
+type Pending = 'forget' | 'history' | null
 
-export default function AccessSettings() {
+function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const user = useAppSelector(selectUser)
-  const { data: memory, isPending } = useMemory()
-  const { remove, clear, clearHistory } = useMemoryMutations()
-  const [deleteOpen, setDeleteOpen] = useState(false)
+  const { signOut } = useSession()
+  const navigate = useNavigate()
   const [typed, setTyped] = useState('')
-
-  const exportData = async () => {
-    const [items, conversations] = await Promise.allSettled([
-      assistantApi.memory(),
-      assistantApi.conversations(),
-    ])
-    const payload = {
-      exported_at: new Date().toISOString(),
-      user,
-      memory: items.status === 'fulfilled' ? items.value.items : [],
-      conversations: conversations.status === 'fulfilled' ? conversations.value.conversations : [],
-    }
-    saveBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), 'volta-my-data.json')
+  const payload = user ? deletionPayload(user, typed) : null
+  const remove = useMutation({
+    mutationFn: (body: AccountDeletion) => authApi.deleteAccount(body),
+    onSuccess: async () => {
+      await signOut()
+      navigate('/', { replace: true })
+    },
+  })
+  const close = () => {
+    if (remove.isPending) return
+    setTyped('')
+    remove.reset()
+    onClose()
   }
 
   return (
-    <div className="flex flex-col gap-[14px]">
-      <div className="grid gap-[14px] xl:grid-cols-2">
-        <Card title="People with access" action={<SampleBadge />}>
-          <ul className="divide-y divide-line">
-            {SAMPLE.members.map((member) => (
-              <li key={member.name} className="flex items-center justify-between gap-3 py-3 text-[12px]">
-                <div>
-                  <p className="text-[13px] text-ink">{member.name}</p>
-                  <p className="text-mute">{member.scope}</p>
-                </div>
-                <Badge tone={member.role === 'Owner' ? 'orange' : 'neutral'}>{member.role}</Badge>
-              </li>
-            ))}
-          </ul>
-          <Button size="xs" variant="subtle" className="mt-3" disabled>
-            Invite member · soon
-          </Button>
-        </Card>
-        <Card title="Installer access">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <p className="mb-2 text-[12px] font-semibold text-ink">Can see</p>
-              <ul className="flex flex-col gap-2 text-[12px] text-ink-2">
-                {CAN_SEE.map((item) => (
-                  <li key={item} className="flex items-center gap-2">
-                    <CheckIcon size={13} className="text-success" /> {item}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <p className="mb-2 text-[12px] font-semibold text-ink">Can’t see</p>
-              <ul className="flex flex-col gap-2 text-[12px] text-ink-2">
-                {CANNOT_SEE.map((item) => (
-                  <li key={item} className="flex items-center gap-2">
-                    <CloseIcon size={13} className="text-danger" /> {item}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </Card>
+    <ConfirmDialog
+      open={open}
+      title="Delete your account"
+      confirmLabel="Delete my account"
+      danger
+      pending={remove.isPending}
+      confirmDisabled={!payload}
+      error={remove.isError ? errorMessage(remove.error, 'We couldn’t delete your account. Please try again.') : null}
+      onConfirm={() => payload && remove.mutate(payload)}
+      onCancel={close}
+    >
+      <div className="flex flex-col gap-4">
+        <p>
+          This permanently deletes your account, your homes and their setup, Suryaa’s memory, your conversations,
+          documents, automations and recommendations, and signs you out everywhere. It can’t be undone.
+        </p>
+        {user?.has_password ? (
+          <Field label="Your password">
+            {(id) => (
+              <PasswordInput id={id} autoComplete="current-password" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            )}
+          </Field>
+        ) : (
+          <Field label={`Type ${user?.email ?? 'your email'} to confirm`}>
+            {(id) => <Input id={id} autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />}
+          </Field>
+        )}
       </div>
+    </ConfirmDialog>
+  )
+}
+
+export default function AccessSettings() {
+  const { data: memory, isPending } = useMemory()
+  const { remove, clear, clearHistory } = useMemoryMutations()
+  const [confirming, setConfirming] = useState<Pending>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const exportData = useMutation({
+    mutationFn: authApi.exportMyData,
+    onSuccess: (blob) => saveBlob(blob, `volta-my-data-${new Date().toISOString().slice(0, 10)}.json`),
+  })
+
+  const confirmAction = confirming === 'forget' ? clear : clearHistory
+  const runConfirmed = () =>
+    confirmAction.mutate(undefined, { onSuccess: () => setConfirming(null) })
+
+  return (
+    <div className="flex flex-col gap-[14px]">
+      <Card title="Who can see your data">
+        <p className="text-[12px] text-ink-2">
+          Your Volta account is just for you: only you can see your homes, readings, documents and conversations
+          with Suryaa. Sharing access with family members or your installer isn’t available yet.
+        </p>
+      </Card>
       <Card
         title="What Suryaa remembers"
         action={
           memory?.items.length ? (
-            <Button size="xs" variant="ghost" onClick={() => clear.mutate()} disabled={clear.isPending}>
+            <Button size="xs" variant="ghost" onClick={() => setConfirming('forget')} disabled={clear.isPending}>
               Forget everything
             </Button>
           ) : undefined
@@ -107,6 +118,7 @@ export default function AccessSettings() {
                   size="xs"
                   variant="ghost"
                   aria-label="Forget this"
+                  disabled={remove.isPending && remove.variables === item.id}
                   onClick={() => remove.mutate(item.id)}
                 >
                   <TrashIcon size={14} />
@@ -115,40 +127,47 @@ export default function AccessSettings() {
             ))}
           </ul>
         )}
+        <p className="mt-3 text-[11px] text-mute">Memory is kept per home. This list is for the home you’re viewing.</p>
       </Card>
       <Card title="Data controls">
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[12px] text-ink-2">
-              Download a copy of your profile, memory and conversations.
+              Download everything Volta stores about you: profile, homes and system setup, tariff, notification
+              settings, Suryaa’s memory for all homes, conversations, documents, automations and recommendations.
             </p>
             <Button
               size="xs"
               variant="subtle"
-              icon={<DownloadIcon size={14} />}
-              onClick={() => void exportData()}
+              className="shrink-0"
+              icon={exportData.isPending ? <Spinner className="size-3" /> : <DownloadIcon size={14} />}
+              disabled={exportData.isPending}
+              onClick={() => exportData.mutate()}
             >
               Download my data
             </Button>
           </div>
+          {exportData.isError && (
+            <p role="alert" className="text-[12px] text-danger">
+              {errorMessage(exportData.error, 'We couldn’t prepare your download. Please try again.')}
+            </p>
+          )}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[12px] text-ink-2">Delete all Suryaa conversations.</p>
             <Button
               size="xs"
               variant="subtle"
-              onClick={() => clearHistory.mutate()}
+              className="shrink-0"
+              onClick={() => setConfirming('history')}
               disabled={clearHistory.isPending}
             >
               Clear chat history
             </Button>
           </div>
-          {clearHistory.isError && (
-            <p className="text-[12px] text-danger">{errorMessage(clearHistory.error)}</p>
-          )}
           <div className="rounded-[12px] border border-danger/40 p-4">
             <p className="text-[13px] font-semibold text-danger">Danger zone</p>
             <p className="mt-1 text-[12px] text-ink-2">
-              Delete your account and every reading, document and conversation. This can’t be undone.
+              Delete your account and everything stored with it. This can’t be undone.
             </p>
             <Button size="xs" variant="danger" className="mt-3" onClick={() => setDeleteOpen(true)}>
               Delete account
@@ -156,22 +175,24 @@ export default function AccessSettings() {
           </div>
         </div>
       </Card>
-      <Modal open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete your account">
-        <div className="flex flex-col gap-4 p-5">
-          <p className="text-[13px] text-ink-2">
-            Type <strong className="text-ink">DELETE</strong> to confirm. Account deletion is being finalised
-            on our side, so this request is sent to support for now.
-          </p>
-          <Input
-            aria-label="Type DELETE to confirm"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-          <Button variant="danger" disabled={typed !== 'DELETE'} onClick={() => setDeleteOpen(false)}>
-            Request deletion
-          </Button>
-        </div>
-      </Modal>
+      <ConfirmDialog
+        open={confirming !== null}
+        title={confirming === 'forget' ? 'Forget everything?' : 'Clear chat history?'}
+        confirmLabel={confirming === 'forget' ? 'Forget everything' : 'Clear history'}
+        danger
+        pending={confirmAction.isPending}
+        error={confirmAction.isError ? errorMessage(confirmAction.error) : null}
+        onConfirm={runConfirmed}
+        onCancel={() => {
+          confirmAction.reset()
+          setConfirming(null)
+        }}
+      >
+        {confirming === 'forget'
+          ? 'Suryaa will forget every preference it remembers for this home. This can’t be undone.'
+          : 'All your Suryaa conversations will be deleted. This can’t be undone.'}
+      </ConfirmDialog>
+      <DeleteAccountDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} />
     </div>
   )
 }

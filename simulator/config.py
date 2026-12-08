@@ -77,7 +77,7 @@ DEFAULT_DEVICE_CATALOG: list[dict[str, Any]] = [
         "controllable": True,
         "schedule": {
             "mode": "windows",
-            "windows": [{"start": "07:00", "end": "08:00"}],
+            "windows": [{"start": "09:30", "end": "10:30"}],
         },
     },
     {
@@ -156,6 +156,8 @@ class SimulatorConfig(BaseSettings):
     system_type: str = "Hybrid"
     solar_capacity_kwp: float = 5.0
     inverter_capacity_kw: float = 5.0
+    # Hybrid inverter idle draw (fans, control board) when PV is not producing.
+    inverter_standby_kw: float = 0.04
     # DC-side derate only (wiring, mismatch, LID, nameplate tolerance).
     # Temperature, soiling, reflection and inverter losses are modelled separately.
     solar_efficiency: float = 0.92
@@ -176,14 +178,25 @@ class SimulatorConfig(BaseSettings):
 
     household_occupants: int = 4
     work_from_home: bool = False
+    # First-order indoor temperature lag. A brick/RCC Indian home lags the
+    # outdoor swing by ~4–8 h, so rooms stay 28–30 °C on April nights.
+    building_thermal_time_constant_hours: float = 6.0
 
     battery_present: bool = True
     battery_capacity_kwh: float = 10.0
-    battery_usable_capacity_kwh: float = 8.0
+    # SOC % is measured over this window (95 % of nameplate, as the backend
+    # profile sends); `battery_minimum_soc_percent` is the only reserve inside
+    # it: 9.5 kWh × (100 − 20) % = 7.6 kWh usable by default.
+    battery_usable_capacity_kwh: float = 9.5
     initial_battery_soc_percent: float = 60.0
     battery_minimum_soc_percent: float = 20.0
     battery_max_charge_power_kw: float = 5.0
     battery_max_discharge_power_kw: float = 5.0
+    # Continuous C-rate of the pack (LFP home packs: 0.5–1 C). Charge and
+    # discharge are limited to min(max_*_power_kw, inverter rating, c_rate × kWh).
+    # 1 C matches the backend onboarding profile (min(inverter kW, capacity × 1 C)).
+    battery_c_rate: float = 1.0
+    battery_self_discharge_percent_per_month: float = 2.0
     battery_charge_efficiency: float = 0.95
     battery_discharge_efficiency: float = 0.95
     battery_can_charge_from_grid: bool = False
@@ -298,6 +311,17 @@ class SimulatorConfig(BaseSettings):
                 self.battery_usable_capacity_kwh, self.battery_capacity_kwh
             )
         return self
+
+    @property
+    def export_blocked(self) -> bool:
+        """Zero-export mode, or a meter that cannot register export at all."""
+        return self.zero_export_mode or (self.meter_type or "").strip().lower() == "no export"
+
+    @property
+    def has_ev_charger(self) -> bool:
+        return any(
+            str(item.get("device_type", "")).lower() in ("ev_charger", "ev") for item in self.device_catalog()
+        )
 
     @property
     def interval_hours(self) -> float:

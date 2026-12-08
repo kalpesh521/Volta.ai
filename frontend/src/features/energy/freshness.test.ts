@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LIVE_MAX_AGE_MS, OFFLINE_AFTER_MS, ageInWords, freshness } from './freshness'
+import { LIVE_MAX_AGE_MS, OFFLINE_AFTER_MS, ageInWords, freshness, readingTime } from './freshness'
 
 const TZ = 'Asia/Kolkata'
 // 2026-11-29 09:14:00 IST
@@ -66,5 +66,30 @@ describe('freshness', () => {
     expect(ageInWords(59_999)).toBe('59 seconds')
     expect(ageInWords(60_000)).toBe('1 minute')
     expect(ageInWords(3 * 3_600_000)).toBe('3 hours')
+  })
+})
+
+describe('readingTime', () => {
+  const received = Date.parse('2026-11-29T10:00:00Z')
+
+  it('uses the reading timestamp, not when it arrived: a replayed 3 h old tick is 3 h old', () => {
+    const at = readingTime('2026-11-29T07:00:00Z', received)
+    expect(at).toBe(Date.parse('2026-11-29T07:00:00Z'))
+    expect(freshness({ lastDataAt: at, now: received, socketStatus: 'live', timeZone: TZ }).state).toBe('offline')
+  })
+
+  it('caps a timestamp from the future at its receipt time, so it ages instead of staying live forever', () => {
+    expect(readingTime('2026-11-29T18:00:00Z', received)).toBe(received)
+    const later = received + 5 * 60_000
+    expect(
+      freshness({ lastDataAt: readingTime('2026-11-29T18:00:00Z', received), now: later, socketStatus: 'live', timeZone: TZ })
+        .label,
+    ).toBe('Data 5 min old')
+  })
+
+  it('is null without a usable timestamp and ignores an unknown receipt time', () => {
+    expect(readingTime(undefined, received)).toBeNull()
+    expect(readingTime('garbage', received)).toBeNull()
+    expect(readingTime('2026-11-29T07:00:00Z', 0)).toBe(Date.parse('2026-11-29T07:00:00Z'))
   })
 })

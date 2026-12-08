@@ -1,7 +1,9 @@
 """
 Operator endpoints for the agent platform. Suryaa admins only.
 
-  GET    /v2/assistant/admin/platform        what is on: flags, prompt versions, models, guard and budget settings
+  GET    /v2/assistant/admin/platform        what is on: flags (and where each value comes from), prompt versions, models,
+                                             guard and budget settings
+  GET    /v2/assistant/admin/stats           real counts from the database: users, homes, AI questions today
   PUT    /v2/assistant/admin/flags/{flag}    switch a flag on or off for every API pod (a kill switch), no deploy
   DELETE /v2/assistant/admin/flags/{flag}    remove the override and fall back to the environment baseline
   GET    /v2/assistant/admin/users/{id}/tier   a user's plan tier, limits and usage today and this month
@@ -13,16 +15,21 @@ silently demote (or promote) a customer. Every change is logged with the admin's
 """
 import logging
 import uuid
-from typing import Annotated
+from datetime import datetime, time, timezone
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends
 from pydantic import BaseModel
+from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.api.deps import get_platform
 from app.agents_platform.budgets.tiers import Tier, daily_token_limit, monthly_token_limit
+from app.agents_platform.history.models import AssistantMessage
 from app.agents_platform.model_routing import describe_routing
 from app.agents_platform.platform import Platform
+from app.agents_platform.registry.flags import FlagSnapshot, parse_disabled
 from app.agents_platform.registry.models import describe_models
 from app.ai.llm.gateway import StructuredLLM
 from app.core.database import get_db
@@ -32,6 +39,7 @@ from app.core.metrics import ADMIN_TIER_CHANGES
 from app.models.user import User
 from app.modules.assistant.deps import get_structured_llm
 from app.modules.knowledge.access import require_suryaa_admin
+from app.modules.onboarding.models import SolarSystem
 
 logger = logging.getLogger("volta.agents.admin")
 
@@ -68,8 +76,14 @@ class PromptRow(BaseModel):
     registered: list[str]
 
 
+FlagSource = Literal["environment", "override"]
+
+
 class PlatformStatus(BaseModel):
     flags: dict[str, bool]
+    # "override": a runtime override (PUT /flags/{flag}) currently changes the value from the environment baseline, so
+    # DELETE /flags/{flag} would change it back. "environment": the value is the baseline (AI_FLAGS_DISABLED).
+    flag_sources: dict[str, FlagSource] = {}
     prompts: dict[str, PromptRow]
     models: list[ModelRow]
     guard: dict[str, object]
@@ -84,6 +98,15 @@ def _admin(user: User = Depends(get_current_user)) -> User:
     return require_suryaa_admin(user)
 
 
+def flag_sources(snapshot: FlagSnapshot, baseline_disabled: frozenset[str]) -> dict[str, FlagSource]:
+    """Where each flag's current value comes from. An override equal to the baseline changes nothing, so it reads as the baseline."""
+    baseline = FlagSnapshot(baseline_disabled)
+    return {
+        flag: "override" if enabled != baseline.enabled(flag) else "environment"
+        for flag, enabled in snapshot.as_dict().items()
+    }
+
+
 @router.get("/platform", response_model=PlatformStatus, summary="Flags, prompt versions, models and guardrail settings")
 async def platform_status(
     _: User = Depends(_admin),
@@ -94,6 +117,7 @@ async def platform_status(
     snapshot = await platform.flags.snapshot()
     return PlatformStatus(
         flags=snapshot.as_dict(),
+        flag_sources=flag_sources(snapshot, parse_disabled(s.AI_FLAGS_DISABLED)),
         prompts={name: PromptRow(active=row["active"], registered=list(row["registered"]))  # type: ignore[arg-type]
                  for name, row in platform.prompts.as_dict().items()},
         models=[ModelRow(**m.__dict__) for m in describe_models(s, llm)],
@@ -118,6 +142,46 @@ async def platform_status(
         },
         stores={"platform": s.AI_PLATFORM_STORE, "pii_vault": s.AI_PII_VAULT_BACKEND},
         routing=describe_routing(platform.router),
+    )
+
+
+class PlatformStats(BaseModel):
+    users: int
+    homes: int
+    homes_set_up: int
+    ai_questions_today: int
+    ai_users_today: int
+    day_start: datetime  # midnight IST of the current day, in UTC; "today" counts from here
+
+
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def ist_day_start(now: datetime) -> datetime:
+    """Midnight of the current India day, as an aware UTC datetime."""
+    local = now.astimezone(_IST)
+    return datetime.combine(local.date(), time.min, tzinfo=_IST).astimezone(timezone.utc)
+
+
+@router.get("/stats", response_model=PlatformStats, summary="Real platform counts: users, homes, AI questions today")
+async def platform_stats(_: User = Depends(_admin), db: AsyncSession = Depends(get_db)) -> PlatformStats:
+    """Counted by SQL on the application database. Telemetry readings live in TimescaleDB and are not counted here."""
+    since = ist_day_start(datetime.now(timezone.utc))
+
+    async def scalar(stmt) -> int:
+        return int((await db.execute(stmt)).scalar_one() or 0)
+
+    return PlatformStats(
+        users=await scalar(select(func.count()).select_from(User)),
+        homes=await scalar(select(func.count()).select_from(SolarSystem)),
+        homes_set_up=await scalar(select(func.count()).select_from(SolarSystem).where(SolarSystem.is_complete.is_(True))),
+        ai_questions_today=await scalar(
+            select(func.count()).select_from(AssistantMessage).where(AssistantMessage.created_at >= since)
+        ),
+        ai_users_today=await scalar(
+            select(func.count(distinct(AssistantMessage.user_id))).where(AssistantMessage.created_at >= since)
+        ),
+        day_start=since,
     )
 
 

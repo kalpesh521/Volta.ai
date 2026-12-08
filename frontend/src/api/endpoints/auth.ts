@@ -1,4 +1,4 @@
-import { buildUrl, request } from '../http'
+import { buildUrl, request, requestBlob } from '../http'
 
 export type User = {
   id: string
@@ -8,10 +8,18 @@ export type User = {
   email_verified: boolean
   email_reports_enabled: boolean
   created_at: string
+  /** False for a Google-only account (no password sign-in). */
+  has_password: boolean
 }
 
 export type AccessToken = { access_token: string; token_type: string }
 export type EmailPreferences = { reports: boolean; email_verified: boolean }
+
+/**
+ * Re-authentication for deleting the account: the current password, or for a
+ * Google-only account (no password) the account email typed out.
+ */
+export type AccountDeletion = { password: string } | { confirm_email: string }
 
 const COOKIE_TRANSPORT = { 'X-Auth-Transport': 'cookie' }
 
@@ -45,4 +53,13 @@ export const authApi = {
       auth: false,
     }),
   googleLoginUrl: () => buildUrl('/auth/google/login'),
+  updateProfile: (body: { name: string }) => request<User>('/auth/me', { method: 'PATCH', body }),
+  /** Signs out every other session; this device gets a fresh access token (and refresh cookie). */
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    request<AccessToken>('/auth/me/password', { method: 'POST', body, headers: COOKIE_TRANSPORT }),
+  /** The complete server-side export (profile, homes, tariff, memory, conversations, documents, automations...). */
+  exportMyData: () => requestBlob('/auth/me/export'),
+  /** Permanently deletes the account and all its data; the session cookie is cleared by the server. */
+  deleteAccount: (body: AccountDeletion) =>
+    request<void>('/auth/me', { method: 'DELETE', body, headers: COOKIE_TRANSPORT }),
 }

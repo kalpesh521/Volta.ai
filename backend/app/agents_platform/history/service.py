@@ -34,7 +34,7 @@ from app.agents_platform.conversations import (
 )
 from app.agents_platform.guardrails.input_guard import Decision
 from app.agents_platform.guardrails.pii.masker import redact_leaks, restore
-from app.agents_platform.history.models import AssistantMessage
+from app.agents_platform.history.models import AssistantFeedback, AssistantMessage
 from app.agents_platform.history.schemas import (
     AnswerFieldsOut,
     ConversationSummaryOut,
@@ -44,11 +44,13 @@ from app.agents_platform.history.schemas import (
 )
 from app.ai.config import AISettings
 from app.core.exceptions import AppError
+from app.modules.assistant.domain.answer_format import ANSWER_FORMATS, LEGACY_FORMAT
+from app.modules.assistant.domain.answers import ANSWER_TEXT_FIELDS
 
 logger = logging.getLogger("volta.agents.history")
 
-ANSWER_FIELDS = ("observation", "explanation", "recommendation", "estimated_impact", "data_time")
-_TEXT_FIELDS = ANSWER_FIELDS[:4]
+_TEXT_FIELDS = ANSWER_TEXT_FIELDS
+ANSWER_FIELDS = (*_TEXT_FIELDS, "data_time")
 MAX_TEXT_CHARS = 4000
 TITLE_CHARS = 80
 
@@ -72,6 +74,8 @@ def sanitize(text: str) -> str:
 def sanitize_answer(answer: Mapping[str, str]) -> dict[str, str]:
     stored = {name: sanitize(str(answer.get(name, ""))) for name in _TEXT_FIELDS}
     stored["data_time"] = str(answer.get("data_time", "unavailable"))[:64]
+    answer_format = answer.get("format")
+    stored["format"] = answer_format if answer_format in ANSWER_FORMATS else LEGACY_FORMAT
     return stored
 
 
@@ -80,20 +84,28 @@ def _title(question: str) -> str:
     return flat if len(flat) <= TITLE_CHARS else flat[: TITLE_CHARS - 1].rstrip() + "…"
 
 
-def _turn_messages(row: AssistantMessage) -> list[MessageOut]:
+def _turn_messages(row: AssistantMessage, feedback: Mapping[str, str] | None = None) -> list[MessageOut]:
     answer = json.loads(row.answer_json)
-    fields = AnswerFieldsOut.model_validate({name: answer.get(name, "") for name in ANSWER_FIELDS})
+    stored = {name: answer[name] for name in ("format", *ANSWER_FIELDS) if name in answer}
+    fields = AnswerFieldsOut.model_validate(
+        {"observation": "", "explanation": "", "recommendation": "", "estimated_impact": "", "data_time": "", **stored}
+    )
+    # The plain-text form reads as the answer: its summary when it has one (it already answers the question), else the
+    # older fields joined, as rows stored before summaries existed were shown.
+    content = fields.summary or " ".join(getattr(fields, name) for name in _TEXT_FIELDS if getattr(fields, name))
     return [
         MessageOut(id=f"{row.id}:q", role="user", content=row.question, created_at=row.created_at),
         MessageOut(
             id=f"{row.id}:a",
             role="assistant",
-            content=" ".join(getattr(fields, name) for name in _TEXT_FIELDS if getattr(fields, name)),
+            content=content,
             created_at=row.created_at,
             answer=fields,
             route=row.route,
             confidence=row.confidence,
             fallback_reason=row.fallback_reason,
+            request_id=row.request_id,
+            feedback=(feedback or {}).get(row.request_id or ""),  # type: ignore[arg-type]
         ),
     ]
 
@@ -173,15 +185,21 @@ class HistoryStore:
         return row
 
     async def list_conversations(
-        self, user_id: uuid.UUID, *, limit: int = 50, offset: int = 0
+        self, user_id: uuid.UUID, *, limit: int = 50, offset: int = 0, household_id: str | None = None
     ) -> list[ConversationSummaryOut]:
-        """The user's conversations that have stored turns, most recent first."""
+        """
+        The user's conversations that have stored turns, most recent first; only one home's when `household_id` is
+        given. The user filter always applies, so naming someone else's home returns nothing.
+        """
         self._require_enabled()
+        mine = [AssistantConversation.user_id == user_id, AssistantMessage.user_id == user_id]
+        if household_id is not None:
+            mine.append(AssistantConversation.household_id == household_id)
         counted = (
             await self._db.execute(
                 select(AssistantConversation, func.count(AssistantMessage.id))
                 .join(AssistantMessage, AssistantMessage.conversation_id == AssistantConversation.id)
-                .where(AssistantConversation.user_id == user_id, AssistantMessage.user_id == user_id)
+                .where(*mine)
                 .group_by(AssistantConversation.id)
                 .order_by(AssistantConversation.last_active_at.desc(), AssistantConversation.id)
                 .limit(limit)
@@ -251,10 +269,20 @@ class HistoryStore:
                 )
             )
         ).scalar_one()
+        ratings = dict(
+            (
+                await self._db.execute(
+                    select(AssistantFeedback.message_id, AssistantFeedback.rating).where(
+                        AssistantFeedback.conversation_id == conversation.id,
+                        AssistantFeedback.user_id == conversation.user_id,
+                    )
+                )
+            ).all()
+        )
         return MessagesOut(
             conversation_id=conversation.id,
             household_id=conversation.household_id,
-            messages=[m for row in rows for m in _turn_messages(row)],
+            messages=[m for row in rows for m in _turn_messages(row, ratings)],
             turns=total,
             retention_days=self.retention_days,
         )
@@ -303,6 +331,11 @@ class HistoryStore:
             .where(AssistantMessage.conversation_id.in_(ids), AssistantMessage.user_id.in_(owners))
             .execution_options(synchronize_session=False)
         )
+        await self._db.execute(
+            delete(AssistantFeedback)
+            .where(AssistantFeedback.conversation_id.in_(ids), AssistantFeedback.user_id.in_(owners))
+            .execution_options(synchronize_session=False)
+        )
         if self._delete_threads is not None:
             await self._delete_threads([thread_id_for(c) for c in conversations])
         for conversation in conversations:
@@ -338,5 +371,15 @@ async def purge_history(db: AsyncSession, settings: AISettings, *, now: datetime
         .execution_options(synchronize_session=False)
     )
     removed += orphans.rowcount or 0
+    # Feedback follows the same clock and the same orphan rule; it is not counted as a removed message.
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=settings.AI_HISTORY_RETENTION_DAYS)
+    await db.execute(
+        delete(AssistantFeedback)
+        .where(
+            (AssistantFeedback.updated_at < cutoff)
+            | AssistantFeedback.conversation_id.not_in(select(AssistantConversation.id))
+        )
+        .execution_options(synchronize_session=False)
+    )
     logger.info("history purge removed_messages=%d enabled=%s", removed, settings.AI_HISTORY_STORE_ANSWERS)
     return removed

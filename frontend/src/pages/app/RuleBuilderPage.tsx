@@ -12,20 +12,34 @@ import { Bars } from '@/components/charts/Bars'
 import { Button } from '@/components/ui/Button'
 import { CheckIcon, LockIcon } from '@/components/ui/icons'
 import { Toggle } from '@/components/ui/Toggle'
+import { DURATION_RANGE, MAX_PER_DAY_RANGE, parseSentence } from '@/features/automation/parseSentence'
 import { useAutomationMutations, useAutomations } from '@/features/automation/queries'
 import {
+  availableTriggers,
   buildRule,
   DEFAULT_DRAFT,
   describeDraft,
-  parseSentence,
+  draftName,
+  hasBattery,
+  surplusKw,
+  systemKind,
+  type BuilderDevice,
+  type HomeSystem,
   type RuleDraft,
+  type TriggerKind,
 } from '@/features/automation/ruleBuilder'
-import { useEnergyProfile } from '@/features/energy/queries'
+import { historySpan, SERVER_CHECKS, serverProblems } from '@/features/automation/ruleStatus'
+import { useEnergyProfile, useHomeTimeZone } from '@/features/energy/queries'
 import { weekdayInitial } from '@/lib/dates'
 import { cn } from '@/lib/cn'
 
 const STEPS = ['Describe', 'Build rule', 'Safety check', 'Dry run', 'Approve'] as const
-const EXAMPLE = 'When the battery is above 80% and it’s sunny, run the geyser for 30 minutes.'
+const EXAMPLE = 'When there is spare solar between 10 and 2, run the geyser for 30 minutes.'
+const TRIGGER_LABEL: Record<TriggerKind, string> = {
+  surplus: 'Spare solar covers the device',
+  battery_above: 'Battery at or above',
+  battery_below: 'Battery at or below',
+}
 
 function Block({ tag, tone, children }: { tag: string; tone: string; children: React.ReactNode }) {
   return (
@@ -36,58 +50,114 @@ function Block({ tag, tone, children }: { tag: string; tone: string; children: R
   )
 }
 
+function ChecksList({ proposal, problems }: { proposal: Automation | null; problems: string[] }) {
+  if (problems.length)
+    return (
+      <ul className="flex flex-col gap-2 text-[12px]">
+        {problems.map((problem) => (
+          <li key={problem} className="flex items-start gap-2 text-danger">
+            <LockIcon size={13} className="mt-0.5 shrink-0" />
+            {problem}
+          </li>
+        ))}
+      </ul>
+    )
+  if (!proposal)
+    return (
+      <p className="text-[12px] leading-relaxed text-ink-2">
+        Not checked yet. Volta’s server checks the rule against your home when you run the safety check.
+      </p>
+    )
+  return (
+    <ul className="flex flex-col gap-2 text-[12px]">
+      {SERVER_CHECKS.map((check) => (
+        <li key={check} className="flex items-start gap-2 text-ink-2">
+          <CheckIcon size={13} className="mt-0.5 shrink-0 text-success" />
+          {check}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export default function RuleBuilderPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const { data: profile } = useEnergyProfile()
+  const timeZone = useHomeTimeZone()
   const { data: automations } = useAutomations()
   const { create, approve, remove } = useAutomationMutations()
-  const devices = useMemo(
+  const devices = useMemo<BuilderDevice[]>(
     () =>
       (profile?.devices ?? [])
         .filter((d) => d.controllable)
-        .map((d) => ({ id: d.device_id, name: d.device_name, critical: d.critical })),
+        .map((d) => ({
+          id: d.device_id,
+          name: d.device_name,
+          type: d.device_type,
+          ratedKw: d.rated_power_kw,
+          critical: d.critical,
+        })),
     [profile],
   )
-  const reviewing = automations?.find((a) => a.id === params.get('review'))
+  const system = useMemo<HomeSystem>(
+    () => ({
+      kind: systemKind(profile?.system_type, profile?.battery_present ?? false),
+      batteryReserve: profile?.battery_minimum_soc_percent ?? 20,
+    }),
+    [profile],
+  )
+  const reviewing = automations?.find((a) => a.id === params.get('review')) ?? null
 
   const [chosenStep, setStep] = useState(0)
   const step = reviewing && chosenStep < 3 ? 3 : chosenStep
   const [sentence, setSentence] = useState(EXAMPLE)
   const [draft, setDraft] = useState<RuleDraft>(DEFAULT_DRAFT)
+  const [understood, setUnderstood] = useState<(keyof RuleDraft)[]>([])
   const [created, setCreated] = useState<Automation | null>(null)
-  const proposal = created ?? reviewing ?? null
+  const proposal = created ?? reviewing
   const device = devices.find((d) => d.id === draft.device)
+  const battery = hasBattery(system.kind)
+  const problems = serverProblems(create.error)
   const set = <K extends keyof RuleDraft>(key: K, value: RuleDraft[K]) =>
     setDraft((prev) => ({ ...prev, [key]: value }))
-
-  const checks = [
-    { label: 'Device exists in your home', ok: !!device },
-    { label: 'Not a critical appliance', ok: !(device?.critical && draft.action === 'turn_off') },
-    { label: 'Battery reserve respected', ok: draft.socAbove >= 20 },
-    {
-      label: 'No conflicting rules',
-      ok: !automations?.some(
-        (a) =>
-          a.status === 'active' &&
-          a.rule.actions.some((x) => 'device' in x && x.device === draft.device && x.action !== draft.action),
-      ),
-    },
-  ]
-  const safe = checks.every((c) => c.ok)
   const perDay = Object.entries(proposal?.dry_run.per_day ?? {})
 
-  const runDry = async () => {
-    const result = await create.mutateAsync(buildRule(draft))
-    setCreated(result)
-    setStep(3)
+  const build = () => {
+    const base = { ...draft, socFloor: Math.max(draft.socFloor, system.batteryReserve) }
+    const result = parseSentence(sentence, base, devices, { batteryTriggers: battery })
+    setDraft(result.draft)
+    setUnderstood(result.understood)
+    setStep(1)
+  }
+
+  const runChecks = async () => {
+    try {
+      const result = await create.mutateAsync(buildRule(draft, system, device, undefined, timeZone))
+      setCreated(result)
+      setStep(3)
+    } catch {
+      // the error (validator problems or otherwise) is shown from `create.error`
+    }
+  }
+
+  /** Delete the test rule before leaving, so it does not wait for approval. Stays on the page if the delete fails. */
+  const discard = async (then: () => void) => {
+    if (!proposal) return then()
+    try {
+      await remove.mutateAsync(proposal.id)
+      setCreated(null)
+      then()
+    } catch {
+      // shown from `remove.error`
+    }
   }
 
   return (
     <>
       <PageHeader
         title="New automation rule"
-        subtitle="Describe it in plain words. Volta builds it, checks it, tests it on last week and waits for your approval."
+        subtitle="Describe it in plain words. Volta builds it, checks it, tests it on recent readings and waits for your approval."
       />
       <ol className="mb-[14px] flex gap-2 overflow-x-auto scrollbar-none">
         {STEPS.map((label, i) => (
@@ -122,15 +192,12 @@ export default function RuleBuilderPage() {
                   />
                 )}
               </Field>
+              <p className="text-[12px] text-mute">
+                Mention a device, when it should run (spare solar, battery level, a time window) and for how long.
+                You can check and change everything on the next step.
+              </p>
               <div className="flex justify-end">
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setDraft(parseSentence(sentence, draft, devices))
-                    setStep(1)
-                  }}
-                  disabled={sentence.trim().length < 8}
-                >
+                <Button size="sm" onClick={build} disabled={sentence.trim().length < 8}>
                   Build rule →
                 </Button>
               </div>
@@ -138,45 +205,104 @@ export default function RuleBuilderPage() {
           )}
           {step === 1 && (
             <div className="flex flex-col gap-4">
+              {understood.length === 0 && (
+                <p className="rounded-[10px] bg-field/70 px-3.5 py-2.5 text-[12px] text-ink-2">
+                  Volta could not read details from your sentence. Set the rule up below.
+                </p>
+              )}
               <Field label="Rule name">
                 {(id) => (
                   <Input
                     id={id}
-                    value={draft.name}
+                    value={draftName(draft, device?.name)}
                     maxLength={80}
-                    onChange={(e) => set('name', e.target.value)}
+                    onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value, nameEdited: true }))}
                   />
                 )}
               </Field>
               <div className="grid gap-[14px] md:grid-cols-2">
                 <Block tag="When" tone="border-silver/40 bg-silver/5 text-silver">
-                  <span>Battery above {draft.socAbove}%</span>
+                  <Select
+                    aria-label="Trigger"
+                    value={battery ? draft.trigger : 'surplus'}
+                    onChange={(e) => set('trigger', e.target.value as TriggerKind)}
+                  >
+                    {availableTriggers(system.kind).map((kind) => (
+                      <option key={kind} value={kind}>
+                        {TRIGGER_LABEL[kind]}
+                      </option>
+                    ))}
+                  </Select>
+                  {draft.trigger !== 'surplus' && battery ? (
+                    <Slider
+                      label="Battery threshold"
+                      value={draft.socThreshold}
+                      min={10}
+                      max={100}
+                      step={5}
+                      onChange={(v) => set('socThreshold', v)}
+                      format={(v) => `${v}%`}
+                    />
+                  ) : (
+                    <>
+                      <span className="text-[12px] text-ink-2">
+                        {system.kind === 'on_grid'
+                          ? `Exporting at least ${surplusKw(device)} kW to the grid`
+                          : system.kind === 'hybrid'
+                            ? `Export plus battery charging of at least ${surplusKw(device)} kW`
+                            : `Solar exceeding home use by at least ${surplusKw(device)} kW`}
+                        {device ? ` (the ${device.name.toLowerCase()}’s rated power)` : ' (pick a device)'}
+                      </span>
+                      {battery && (
+                        <Slider
+                          label="Keep battery at or above"
+                          value={draft.socFloor}
+                          min={Math.min(system.batteryReserve, 100)}
+                          max={100}
+                          step={5}
+                          onChange={(v) => set('socFloor', v)}
+                          format={(v) => `${v}%`}
+                        />
+                      )}
+                    </>
+                  )}
                   <Slider
-                    label="Battery threshold"
-                    value={draft.socAbove}
-                    min={20}
-                    max={100}
-                    step={5}
-                    onChange={(v) => set('socAbove', v)}
-                    format={(v) => `${v}%`}
+                    label="Must hold for"
+                    value={draft.forMinutes}
+                    min={0}
+                    max={30}
+                    onChange={(v) => set('forMinutes', v)}
+                    format={(v) => (v ? `${v} min` : 'at once')}
                   />
                 </Block>
                 <Block tag="If" tone="border-solar/40 bg-solar/5 text-accent-ink">
                   <label className="flex items-center justify-between gap-3">
-                    Only when sunny (solar ≥ {draft.sunKw} kW)
+                    Only during a time window
                     <Toggle
-                      checked={draft.requireSun}
-                      onChange={(v) => set('requireSun', v)}
-                      label="Require sun"
+                      checked={draft.window !== null}
+                      onChange={(on) => set('window', on ? { start: '10:00', end: '15:00' } : null)}
+                      label="Only during a time window"
                     />
                   </label>
+                  {draft.window && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <Input
+                        type="time"
+                        aria-label="From"
+                        value={draft.window.start}
+                        onChange={(e) => e.target.value && set('window', { ...draft.window!, start: e.target.value })}
+                      />
+                      <Input
+                        type="time"
+                        aria-label="Until"
+                        value={draft.window.end}
+                        onChange={(e) => e.target.value && set('window', { ...draft.window!, end: e.target.value })}
+                      />
+                    </div>
+                  )}
                 </Block>
                 <Block tag="Then" tone="border-volta/40 bg-volta/5 text-accent-ink">
-                  <Select
-                    aria-label="Device"
-                    value={draft.device}
-                    onChange={(e) => set('device', e.target.value)}
-                  >
+                  <Select aria-label="Device" value={draft.device} onChange={(e) => set('device', e.target.value)}>
                     <option value="">Choose a device…</option>
                     {devices.map((d) => (
                       <option key={d.id} value={d.id}>
@@ -190,16 +316,16 @@ export default function RuleBuilderPage() {
                     value={draft.action}
                     onChange={(e) => set('action', e.target.value as RuleDraft['action'])}
                   >
-                    <option value="turn_on">Turn on</option>
-                    <option value="turn_off">Turn off</option>
+                    <option value="turn_on">Suggest turning it on</option>
+                    <option value="turn_off">Suggest turning it off</option>
                   </Select>
                   {draft.action === 'turn_on' && (
                     <Slider
                       label="Duration"
                       value={draft.durationMinutes}
-                      min={10}
-                      max={180}
-                      step={10}
+                      min={DURATION_RANGE.min}
+                      max={DURATION_RANGE.max}
+                      step={5}
                       onChange={(v) => set('durationMinutes', v)}
                       format={(v) => `${v} min`}
                     />
@@ -207,18 +333,27 @@ export default function RuleBuilderPage() {
                 </Block>
                 <Block tag="Limits" tone="border-steel/60 text-ink-2">
                   <Slider
-                    label="Maximum runs per day"
+                    label="Maximum per day"
                     value={draft.maxPerDay}
-                    min={1}
-                    max={6}
+                    min={MAX_PER_DAY_RANGE.min}
+                    max={MAX_PER_DAY_RANGE.max}
                     onChange={(v) => set('maxPerDay', v)}
                     format={(v) => `${v}× / day`}
+                  />
+                  <Slider
+                    label="Wait before suggesting again"
+                    value={draft.cooldownMinutes}
+                    min={10}
+                    max={240}
+                    step={10}
+                    onChange={(v) => set('cooldownMinutes', v)}
+                    format={(v) => `${v} min`}
                   />
                 </Block>
               </div>
               {device && (
                 <p className="rounded-[10px] bg-field/70 px-3.5 py-2.5 text-[12px] text-ink-2">
-                  “{describeDraft(draft, device.name)}”
+                  “{describeDraft(draft, system, device)}”
                 </p>
               )}
               {!devices.length && (
@@ -232,43 +367,40 @@ export default function RuleBuilderPage() {
                   ← Back
                 </Button>
                 <Button size="sm" onClick={() => setStep(2)} disabled={!device}>
-                  Continue to safety checks →
+                  Continue to safety check →
                 </Button>
               </div>
             </div>
           )}
           {step === 2 && (
             <div className="flex flex-col gap-4">
-              <ul className="flex flex-col gap-2.5">
-                {checks.map((check) => (
-                  <li
-                    key={check.label}
-                    className={cn(
-                      'flex items-center gap-3 rounded-[12px] border px-4 py-3 text-[13px]',
-                      check.ok ? 'border-success/30 text-ink' : 'border-danger/40 text-danger',
-                    )}
-                  >
-                    {check.ok ? <CheckIcon size={16} className="text-success" /> : <LockIcon size={16} />}
-                    {check.label}
-                  </li>
-                ))}
-              </ul>
-              {create.isError && (
+              <p className="text-[13px] text-ink-2">
+                Volta’s server checks the rule against your home (devices, readings your system reports, limits) and
+                replays it over your recent readings. It is saved as waiting for your approval and does nothing until
+                you approve it.
+              </p>
+              {problems.length > 0 && (
+                <div role="alert" className="rounded-[12px] border border-danger/40 p-4">
+                  <p className="mb-2 text-[13px] font-semibold text-danger">The rule needs changes</p>
+                  <ChecksList proposal={null} problems={problems} />
+                </div>
+              )}
+              {create.isError && !problems.length && (
                 <p role="alert" className="text-[12px] text-danger">
                   {errorMessage(create.error)}
                 </p>
               )}
               <div className="flex justify-between">
                 <Button size="sm" variant="ghost" onClick={() => setStep(1)}>
-                  ← Back
+                  ← Edit rule
                 </Button>
                 <Button
                   size="sm"
-                  onClick={() => void runDry()}
-                  disabled={!safe || create.isPending}
+                  onClick={() => void runChecks()}
+                  disabled={create.isPending}
                   icon={create.isPending ? <Spinner /> : undefined}
                 >
-                  Run dry test
+                  Run safety check and dry test
                 </Button>
               </div>
             </div>
@@ -277,10 +409,15 @@ export default function RuleBuilderPage() {
             <div className="flex flex-col gap-4">
               <p className="text-[13px] text-ink-2">{proposal.summary}</p>
               <div className="rounded-[12px] border border-line p-4">
-                <p className="text-[13px] text-ink">
-                  Over the last {Math.round(proposal.dry_run.history_days ?? 7)} days this would have run{' '}
-                  <strong className="text-accent-ink">{proposal.dry_run.fired_count ?? 0}×</strong>.
-                </p>
+                {(proposal.dry_run.readings_used ?? 0) > 0 ? (
+                  <p className="text-[13px] text-ink">
+                    Over the last {historySpan(proposal.dry_run.history_days)} of readings this would have fired <strong className="text-accent-ink">{proposal.dry_run.fired_count ?? 0}×</strong>.
+                  </p>
+                ) : (
+                  <p className="text-[13px] text-ink-2">
+                    There are no recent readings to test it on yet, so the dry run could not show how often it fires.
+                  </p>
+                )}
                 {perDay.length > 0 && (
                   <Bars
                     ariaLabel="Dry run fires per day"
@@ -291,29 +428,39 @@ export default function RuleBuilderPage() {
                 )}
                 {proposal.dry_run.noisy && (
                   <p className="mt-2 text-[12px] text-accent-ink">
-                    This rule would fire often. Consider a higher threshold.
+                    This rule would fire often. Consider a longer hold time or wait.
                   </p>
                 )}
               </div>
-              {approve.isError && (
+              {(approve.isError || remove.isError) && (
                 <p role="alert" className="text-[12px] text-danger">
-                  {errorMessage(approve.error)}
+                  {errorMessage(approve.error ?? remove.error)}
                 </p>
               )}
               <div className="flex flex-wrap justify-between gap-2">
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={remove.isPending}
+                    onClick={() => void discard(() => navigate('/app/automation'))}
+                  >
+                    Discard
+                  </Button>
+                  {created && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={remove.isPending}
+                      onClick={() => void discard(() => setStep(1))}
+                    >
+                      Edit rule
+                    </Button>
+                  )}
+                </div>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    remove.mutate(proposal.id)
-                    navigate('/app/automation')
-                  }}
-                >
-                  Discard
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={approve.isPending}
+                  disabled={approve.isPending || remove.isPending}
                   icon={approve.isPending ? <Spinner /> : undefined}
                   onClick={() =>
                     approve.mutate(
@@ -330,23 +477,13 @@ export default function RuleBuilderPage() {
         </Card>
         <div className="flex flex-col gap-[14px]">
           <Card title="Safety checks">
-            <ul className="flex flex-col gap-2 text-[12px]">
-              {checks.map((check) => (
-                <li key={check.label} className="flex items-center gap-2 text-ink-2">
-                  {check.ok ? (
-                    <CheckIcon size={13} className="text-success" />
-                  ) : (
-                    <LockIcon size={13} className="text-danger" />
-                  )}
-                  {check.label}
-                </li>
-              ))}
-            </ul>
+            <ChecksList proposal={proposal} problems={proposal ? [] : problems} />
           </Card>
           <Card title="How approval works">
             <p className="text-[12px] leading-relaxed text-ink-2">
-              The rule is saved as <Badge tone="yellow">pending approval</Badge> and only runs after you
-              approve exactly the version you tested. Pause or delete it any time from{' '}
+              The rule is saved as <Badge tone="yellow">waiting for approval</Badge> and only runs after you approve
+              exactly the version you tested. When it fires it notifies you with a ready action; nothing switches
+              until you confirm. Unapproved rules expire after 24 hours. Pause or delete rules any time from{' '}
               <Link to="/app/automation" className="text-accent-ink">
                 Automation
               </Link>

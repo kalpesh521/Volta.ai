@@ -62,6 +62,15 @@ class BillOut(_Frozen):
     energy_charge_inr: float
     fixed_charge_inr: float
     export_credit_inr: float
+    # Net metering with banking: units brought in from the previous monthly report and carried on to the next one.
+    # Zero on a weekly report (a week is not a billing period) and on a tariff that does not bank.
+    banked_units_in_kwh: float = 0.0
+    banked_units_out_kwh: float = 0.0
+
+
+def bill_title(kind: str) -> str:
+    """A week is not a billing period, so its figure is the grid cost of those days, not a bill."""
+    return "Estimated grid cost" if kind == "weekly" else "Estimated bill"
 
 
 class InsightOut(_Frozen):

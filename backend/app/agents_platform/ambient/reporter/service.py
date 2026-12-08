@@ -51,6 +51,14 @@ class ReportService:
     async def exists(self, household_id: str, period: Period) -> bool:
         return await self._repo.exists(household_id, period.kind.value, period.start)
 
+    async def banked_units_after(self, household_id: str, period: Period) -> float:
+        """The banked units the stored report for `period` carried out (0 when there is none or it banked nothing)."""
+        row = await self._repo.find(household_id, period.kind.value, period.start)
+        if row is None:
+            return 0.0
+        bill = ReportBody.model_validate_json(row.body_json).bill
+        return bill.banked_units_out_kwh if bill is not None else 0.0
+
     async def store(self, target: HouseholdTarget, period: Period, body: ReportBody, *, html: str, text: str) -> ReportRow:
         row = ReportRow(
             user_id=target.user_id,

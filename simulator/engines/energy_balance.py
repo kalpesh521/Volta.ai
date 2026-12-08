@@ -10,9 +10,11 @@ Priority:
     6. Grid → battery (only when allowed and the battery is not discharging)
     7. Unserved load if grid is down and the battery cannot cover the rest
 
-During an outage the backup port is limited to `backup_output_limit_kw`
-(inverter rating). The caller zeroes `solar_kw` for grid-tied homes without
-a battery (anti-islanding).
+The inverter's AC output (solar → home/grid plus battery → home) is limited to
+`inverter_ac_limit_kw` at all times, grid up or down: a 5 kW hybrid cannot
+push 5 kW of PV and another 5 kW from the battery. The rest of the home load
+comes from the grid (or is unserved in an outage). The caller zeroes
+`solar_kw` for grid-tied homes without a battery (anti-islanding).
 
 Validation never stops the generator; it only sets status / warning fields.
 """
@@ -34,15 +36,15 @@ def dispatch_energy(
     battery_can_charge_from_grid: bool,
     grid_charge_kw: float = 0.0,
     export_limit_kw: float | None = None,
-    backup_output_limit_kw: float | None = None,
+    inverter_ac_limit_kw: float | None = None,
 ) -> EnergyFlows:
     remaining_solar = max(0.0, solar_kw)
     remaining_load = max(0.0, load_kw)
-    backup_limit = None if grid_available or backup_output_limit_kw is None else max(0.0, backup_output_limit_kw)
+    ac_limit = None if inverter_ac_limit_kw is None else max(0.0, inverter_ac_limit_kw)
 
     solar_to_home = min(remaining_solar, remaining_load)
-    if backup_limit is not None:
-        solar_to_home = min(solar_to_home, backup_limit)
+    if ac_limit is not None:
+        solar_to_home = min(solar_to_home, ac_limit)
     remaining_solar -= solar_to_home
     remaining_load -= solar_to_home
 
@@ -54,12 +56,14 @@ def dispatch_energy(
         export_cap = min(export_cap, max(0.0, zero_export_limit_kw))
     if export_limit_kw is not None:
         export_cap = min(export_cap, max(0.0, export_limit_kw))
+    if ac_limit is not None:
+        export_cap = min(export_cap, max(0.0, ac_limit - solar_to_home))
     solar_to_grid = export_cap if grid_available else 0.0
     curtailed = remaining_solar - solar_to_grid
 
     battery_to_home = min(remaining_load, max(0.0, max_discharge_kw))
-    if backup_limit is not None:
-        battery_to_home = min(battery_to_home, max(0.0, backup_limit - solar_to_home))
+    if ac_limit is not None:
+        battery_to_home = min(battery_to_home, max(0.0, ac_limit - solar_to_home - solar_to_grid))
     remaining_load -= battery_to_home
 
     grid_to_home = remaining_load if grid_available else 0.0
@@ -97,8 +101,6 @@ def validate_energy_balance(
     home_consumption_kw: float,
     grid_export_kw: float,
     battery_charge_kw: float,
-    charge_efficiency: float,
-    discharge_efficiency: float,
     tolerance_kw: float,
 ) -> EnergyBalanceResult:
     """
@@ -108,18 +110,12 @@ def validate_energy_balance(
             ≈ home + grid_export + battery_charge
 
     Every operand is power for the same tick. kWh is derived later as
-    power_kw * interval_seconds / 3600. Conversion losses are estimated
-    separately and absorbed by `tolerance_kw`.
+    power_kw * interval_seconds / 3600. Battery conversion losses sit behind
+    the AC bus (inside the SOC update) and are not part of this check.
     """
     inputs = solar_kw + grid_import_kw + battery_discharge_kw
     outputs = home_consumption_kw + grid_export_kw + battery_charge_kw
     error = inputs - outputs
-
-    charge_loss = battery_charge_kw * (1.0 - charge_efficiency)
-    discharge_loss = battery_discharge_kw * (
-        (1.0 / max(discharge_efficiency, 1e-6)) - 1.0
-    )
-    system_losses = charge_loss + discharge_loss
 
     warnings: list[str] = []
     valid = abs(error) <= tolerance_kw
@@ -132,6 +128,5 @@ def validate_energy_balance(
         energy_balance_status="valid" if valid else "warning",
         energy_balance_error_kw=round(error, 6),
         energy_balance_valid=valid,
-        system_losses_kw=round(system_losses, 6),
         warnings=warnings,
     )

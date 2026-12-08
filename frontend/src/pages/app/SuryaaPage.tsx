@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { qk } from '@/api/queryKeys'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
@@ -19,7 +19,7 @@ import { PreferencesCard } from '@/features/suryaa/components/PreferencesCard'
 import { Thread } from '@/features/suryaa/components/Thread'
 import { useSystemKind } from '@/features/suryaa/hooks'
 import { useIsDesktop, useMediaQuery } from '@/hooks/useMediaQuery'
-import { askSuryaa, newConversation, selectTurns } from '@/features/suryaa/suryaaSlice'
+import { newConversation, selectTurns } from '@/features/suryaa/suryaaSlice'
 import { cn } from '@/lib/cn'
 
 function SidePanel({ householdId }: { householdId: string | null }) {
@@ -102,23 +102,22 @@ export default function SuryaaPage() {
   const { data: profile } = useEnergyProfile()
   const householdId = activeHousehold ?? profile?.household_id ?? null
   const [params, setParams] = useSearchParams()
-  const asked = useRef(false)
+  // A `?q=` link pre-fills the composer; the question is only sent when the user sends it.
+  const [prefill] = useState(() => params.get('q')?.slice(0, 500) ?? '')
   const composer = useRef<HTMLInputElement>(null)
   const desktop = useIsDesktop()
   const wide = useMediaQuery('(min-width: 1536px)', true)
   const answered = turns.filter((t) => t.role === 'assistant' && t.status === 'done').length
 
   useEffect(() => {
-    const q = params.get('q')
-    if (!q || asked.current) return
-    asked.current = true
-    void dispatch(askSuryaa(q))
+    if (!params.has('q')) return
     setParams({}, { replace: true })
-  }, [params, setParams, dispatch])
+    composer.current?.focus()
+  }, [params, setParams])
 
   // A new answer may have created or moved a stored conversation.
   useEffect(() => {
-    if (answered > 0) void queryClient.invalidateQueries({ queryKey: qk.conversations, exact: true })
+    if (answered > 0) void queryClient.invalidateQueries({ queryKey: qk.conversations })
   }, [answered, queryClient])
 
   const startNew = () => {
@@ -172,7 +171,7 @@ export default function SuryaaPage() {
             )}
           </div>
           <div className="mt-5 border-t border-line pt-4">
-            <Composer inputRef={composer} />
+            <Composer inputRef={composer} initialText={prefill} />
           </div>
         </section>
         {wide ? (

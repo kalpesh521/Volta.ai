@@ -7,7 +7,7 @@ import type {
 } from '@/api/endpoints/energy'
 import type { Notification } from '@/api/endpoints/notifications'
 import { calendarDayLabel, isoDateInZone } from '@/lib/dates'
-import { formatInr } from '@/lib/format'
+import type { Freshness } from './freshness'
 import {
   backupHoursAboveReserve,
   batteryFlow,
@@ -17,6 +17,7 @@ import {
   hasBattery,
   hasGrid,
   hoursToFull,
+  isGridDown,
   type SystemKind,
 } from './systemView'
 import { buildWeekSeries, type DayInput, type WeekBar } from './weekSeries'
@@ -44,25 +45,22 @@ export type GridToday = {
   /** |import − export|; direction says which way. */
   netKwh: number
   netDirection: 'import' | 'export' | 'balanced'
-  /** Export kWh × the home's export credit rate; null when the rate is not set. */
-  exportCreditInr: number | null
 }
 
-export function gridToday(
-  daily: DailySummary | null | undefined,
-  profile: Pick<EnergyProfile, 'export_credit_inr_per_kwh'> | null | undefined,
-): GridToday | null {
+/**
+ * Today's grid exchange. The rupee value of exports is part of the savings figure (one tile, from the backend), so
+ * it is deliberately not repeated here.
+ */
+export function gridToday(daily: DailySummary | null | undefined): GridToday | null {
   if (!hasReadings(daily)) return null
   const importKwh = Math.max(0, daily.grid_import_kwh)
   const exportKwh = Math.max(0, daily.grid_export_kwh)
   const net = importKwh - exportKwh
-  const rate = profile?.export_credit_inr_per_kwh
   return {
     importKwh,
     exportKwh,
     netKwh: Math.abs(net),
     netDirection: Math.abs(net) < ENERGY_EPSILON_KWH ? 'balanced' : net > 0 ? 'import' : 'export',
-    exportCreditInr: rate != null && rate > 0 ? exportKwh * rate : null,
   }
 }
 
@@ -83,30 +81,21 @@ export function batteryToday(daily: DailySummary | null | undefined): BatteryTod
   }
 }
 
-/**
- * Share of today's home use that did NOT come from the grid (solar directly or via the battery).
- * Only meaningful for grid-connected homes — an off-grid home is always 100% and gets no such tile.
- */
-export function selfPoweredShare(
-  daily: DailySummary | null | undefined,
-  kind: SystemKind | null,
-): number | null {
-  if (!hasGrid(kind) || !hasReadings(daily) || daily.home_consumption_kwh < ENERGY_EPSILON_KWH) return null
-  const share = 1 - Math.max(0, daily.grid_import_kwh) / daily.home_consumption_kwh
-  return Math.max(0, Math.min(100, share * 100))
-}
-
 export type BatteryOutlook =
   | { kind: 'unknown' }
   | { kind: 'at_reserve'; reservePct: number }
   /** `until` is null when the answer is more than a day away (a clock time would be ambiguous). */
   | { kind: 'lasts'; hours: number; until: string | null; reservePct: number }
+  /** Not carrying the home (idle, grid present): how much stored energy sits above the reserve. */
+  | { kind: 'holding'; aboveReserveKwh: number; reservePct: number }
   | { kind: 'charging'; hours: number; until: string | null }
   | { kind: 'full' }
 
 /**
- * How long the battery carries the home at the current load before reaching its reserve, or when it will be full
- * while charging. Uses the shared systemView rules (stored energy is total; reserve subtracted).
+ * When it will be full while charging; how long it carries the home before reaching its reserve, but only while it
+ * actually is (discharging, or a grid outage) — "lasts until 05:40" for an idle battery on a grid-powered home is a
+ * hypothetical that reads like a forecast. Otherwise how much energy it holds above the reserve.
+ * Uses the shared systemView rules (stored energy is total; reserve subtracted).
  */
 export function batteryOutlook(
   live: LiveEnergy | undefined,
@@ -129,6 +118,10 @@ export function batteryOutlook(
   if (hours === null) return { kind: 'unknown' }
   const reservePct = profile.battery_minimum_soc_percent
   if (hours * 60 < 1) return { kind: 'at_reserve', reservePct }
+  if (flow.state !== 'discharging' && !isGridDown(live)) {
+    const reserveKwh = (profile.battery_capacity_kwh * reservePct) / 100
+    return { kind: 'holding', aboveReserveKwh: Math.max(0, live.battery.energy_available_kwh - reserveKwh), reservePct }
+  }
   return { kind: 'lasts', hours, until: hours <= 24 ? clockAfter(hours, now, timeZone) : null, reservePct }
 }
 
@@ -148,13 +141,70 @@ export function batteryOutlookText(outlook: BatteryOutlook): string | null {
       return outlook.until
         ? `Lasts until ~${outlook.until} at current use`
         : `Over 24 h above reserve at current use`
+    case 'holding':
+      return `Holding ${formatKwh(outlook.aboveReserveKwh)} above the ${Math.round(outlook.reservePct)}% reserve`
   }
 }
 
-/** Plain-language savings / credit line for grid homes, or null when there is nothing honest to say. */
-export function exportCreditText(grid: GridToday | null): string | null {
-  if (!grid || grid.exportCreditInr === null || grid.exportKwh < ENERGY_EPSILON_KWH) return null
-  return `${formatInr(grid.exportCreditInr)} export credit`
+// ---------------------------------------------------------------------------------------------------------------
+// Header: health and greeting
+
+/** The slice of the live reading the health badge needs (select exactly this to avoid re-rendering on every tick). */
+export type HealthInput = {
+  grid: Pick<LiveEnergy['grid'], 'status' | 'available'>
+  battery: Pick<LiveEnergy['battery'], 'fault_code'>
+  energy_balance_valid: boolean
+}
+
+export const selectHealthInput = (live: LiveEnergy): HealthInput => ({
+  grid: { status: live.grid.status, available: live.grid.available },
+  battery: { fault_code: live.battery.fault_code },
+  energy_balance_valid: live.energy_balance_valid,
+})
+
+export type SystemHealth = {
+  tone: 'green' | 'orange' | 'red'
+  label: string
+  /** Pulse the dot only when the data is live and nothing is wrong. */
+  pulse: boolean
+}
+
+/**
+ * One honest status for the page header. Old data is never "healthy" (we cannot know), so freshness comes first;
+ * then a grid outage, then a battery fault or readings that do not add up.
+ */
+export function systemHealth({
+  freshness,
+  live,
+  kind,
+}: {
+  freshness: Pick<Freshness, 'state' | 'label'>
+  live: HealthInput | null | undefined
+  kind: SystemKind | null
+}): SystemHealth | null {
+  if (!live || freshness.state === 'waiting') return null
+  if (freshness.state === 'offline') return { tone: 'red', label: freshness.label, pulse: false }
+  if (freshness.state === 'stale') return { tone: 'orange', label: freshness.label, pulse: false }
+  if (kind !== 'off_grid' && isGridDown(live)) return { tone: 'red', label: 'Grid outage', pulse: false }
+  // A missing balance flag means "not checked", not a failure.
+  if (live.battery.fault_code) return { tone: 'orange', label: 'Battery needs attention', pulse: false }
+  if (live.energy_balance_valid === false) return { tone: 'orange', label: 'Readings need a check', pulse: false }
+  return { tone: 'green', label: 'System healthy', pulse: true }
+}
+
+/** "Good evening, Asha." on the home's clock; just "Good evening." when no usable name is on the account. */
+export function homeGreeting(name: string | null | undefined, now: Date, timeZone: string): string {
+  let hour: number
+  try {
+    hour = Number(
+      new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone }).format(now),
+    )
+  } catch {
+    hour = now.getHours()
+  }
+  const part = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
+  const first = (name ?? '').trim().split(/\s+/)[0]
+  return first ? `${part}, ${first}.` : `${part}.`
 }
 
 // ---------------------------------------------------------------------------------------------------------------

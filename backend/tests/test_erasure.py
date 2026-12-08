@@ -15,12 +15,12 @@ from app.agents_platform.agents.device_action.models import ActionAuditEvent, Ac
 from app.agents_platform.ambient.recommender.engine import recommend
 from app.agents_platform.ambient.recommender.tables import RecommendationRow, RecommenderRun
 from app.agents_platform.ambient.reporter.tables import ReportRow
-from app.agents_platform.automation.models import AutomationRuleDef
+from app.agents_platform.automation.models import AutomationHomeSettings, AutomationRuleDef
 from app.agents_platform.automation.context import device_names
 from app.agents_platform.automation.service import AutomationService
 from app.agents_platform.conversations import AssistantConversation, ConversationRepository
 from app.agents_platform.erasure import ERASED, KEPT, NOT_PERSONAL, UserDataEraser
-from app.agents_platform.history.models import AssistantMessage
+from app.agents_platform.history.models import AssistantFeedback, AssistantMessage
 from app.agents_platform.memory_store.models import UserMemoryItem
 from app.agents_platform.memory_store.service import MemoryService
 from app.core.database import Base
@@ -29,7 +29,7 @@ from app.models.email_verification_token import EmailVerificationToken
 from app.models.password_reset_token import PasswordResetToken
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
-from app.modules.assistant.notifications.models import HomeNotification
+from app.modules.assistant.notifications.models import HomeAlertState, HomeNotification, NotificationPreference
 from app.modules.assistant.ops.models import AutomationRule
 from app.modules.auth.repositories.password_reset_repository import PasswordResetRepository
 from app.modules.auth.repositories.refresh_token_repository import RefreshTokenRepository
@@ -115,6 +115,10 @@ async def populate(db, p: Person, storage: DocumentStorage) -> None:
             conversation_id=ref.id, user_id=uid, household_id=home, question="how much solar today?", answer_json="{}", route="v2", confidence="high"
         )
     )
+    db.add(AssistantFeedback(conversation_id=ref.id, user_id=uid, message_id=f"msg-{p.key}", rating="down", reason="too_long"))
+    db.add(HomeAlertState(household_id=home, state={"low_battery": {"armed": False}}))
+    db.add(NotificationPreference(user_id=uid, categories={"updates": {"in_app": True, "email": False}}, quiet_start="22:00", quiet_end="07:00"))
+    db.add(AutomationHomeSettings(household_id=home, paused=True, paused_at=NOW))
     db.add(DeviceCommandOutbox(command_id=f"cmd-{p.key}", household_id=home, user_id=uid, payload_json="{}"))
     db.add(DeviceOverride(household_id=home, device="water_heater", command="on", command_id=f"cmd-{p.key}", proposal_id=p.proposal_id))
     db.add(ActionProposal(id=p.proposal_id, user_id=uid, household_id=home, question="Run the water heater now.", status="queued"))
@@ -153,6 +157,10 @@ def owned(p: Person) -> dict[str, tuple]:
         "automation_rule_defs": (AutomationRuleDef, AutomationRuleDef.user_id == uid),
         "automation_rules": (AutomationRule, AutomationRule.user_id == uid),
         "home_notifications": (HomeNotification, HomeNotification.user_id == uid),
+        "home_alert_states": (HomeAlertState, HomeAlertState.household_id.in_(home)),
+        "notification_preferences": (NotificationPreference, NotificationPreference.user_id == uid),
+        "assistant_feedback": (AssistantFeedback, AssistantFeedback.user_id == uid),
+        "automation_home_settings": (AutomationHomeSettings, AutomationHomeSettings.household_id.in_(home)),
         "assistant_conversations": (AssistantConversation, AssistantConversation.user_id == uid),
         "assistant_messages": (AssistantMessage, AssistantMessage.user_id == uid),
         "device_command_outbox": (DeviceCommandOutbox, DeviceCommandOutbox.user_id == uid),

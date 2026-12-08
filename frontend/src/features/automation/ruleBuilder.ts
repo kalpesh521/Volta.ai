@@ -1,27 +1,103 @@
 import type { Condition, Rule } from '@/api/endpoints/automations'
 
+/**
+ * The guided rule builder: a small draft the form edits, turned into the server's rule DSL.
+ *
+ * The trigger depends on the home's system, because the server refuses a metric the home cannot report
+ * (an on-grid home has no battery, so `battery.soc_percent` is rejected as `metric_unavailable`):
+ *   on-grid  → power exported to the grid ≥ the device's rated power
+ *   hybrid   → export + battery charging ≥ rated power, and battery ≥ the floor
+ *   off-grid → solar − home load ≥ rated power, and battery ≥ the floor
+ * "For N minutes" (for_seconds) keeps a passing cloud from triggering it; the cooldown stops repeat suggestions.
+ */
+
+export type SystemKind = 'on_grid' | 'hybrid' | 'off_grid'
+export type TriggerKind = 'surplus' | 'battery_above' | 'battery_below'
+export type TimeWindow = { start: string; end: string }
+
 export type RuleDraft = {
   name: string
-  socAbove: number
-  requireSun: boolean
-  sunKw: number
+  /** True once the user typed a name; generated names follow the draft until then. */
+  nameEdited: boolean
+  trigger: TriggerKind
+  /** Battery % for battery_above / battery_below. */
+  socThreshold: number
+  /** Battery must stay at or above this for a surplus rule on a battery home. */
+  socFloor: number
   device: string
   action: 'turn_on' | 'turn_off'
   durationMinutes: number
   maxPerDay: number
-  window: { start: string; end: string } | null
+  forMinutes: number
+  cooldownMinutes: number
+  window: TimeWindow | null
 }
 
+export type HomeSystem = { kind: SystemKind; batteryReserve: number }
+
+export type BuilderDevice = {
+  id: string
+  name: string
+  type: string
+  ratedKw: number
+  critical: boolean
+}
+
+export const DEFAULT_FOR_MINUTES = 5
+export const DEFAULT_COOLDOWN_MINUTES = 60
+export const MIN_SURPLUS_KW = 0.1
+
 export const DEFAULT_DRAFT: RuleDraft = {
-  name: 'Solar surplus geyser',
-  socAbove: 80,
-  requireSun: true,
-  sunKw: 2,
+  name: '',
+  nameEdited: false,
+  trigger: 'surplus',
+  socThreshold: 80,
+  socFloor: 30,
   device: '',
   action: 'turn_on',
   durationMinutes: 30,
   maxPerDay: 1,
+  forMinutes: DEFAULT_FOR_MINUTES,
+  cooldownMinutes: DEFAULT_COOLDOWN_MINUTES,
   window: null,
+}
+
+// --- system -------------------------------------------------------------------------------------------
+
+/** Read the onboarding system type ("On-grid", "Hybrid", "Off-grid"). A home without a battery is on-grid for rules. */
+export function systemKind(systemType: string | null | undefined, batteryPresent: boolean): SystemKind {
+  if (!batteryPresent) return 'on_grid'
+  const value = (systemType ?? '').toLowerCase().replace(/[\s_-]/g, '')
+  if (value.startsWith('offgrid')) return 'off_grid'
+  if (value.startsWith('ongrid')) return 'on_grid'
+  return 'hybrid'
+}
+
+export const hasBattery = (kind: SystemKind) => kind !== 'on_grid'
+
+/** Triggers a home can use: battery triggers need a battery. */
+export const availableTriggers = (kind: SystemKind): TriggerKind[] =>
+  hasBattery(kind) ? ['surplus', 'battery_above', 'battery_below'] : ['surplus']
+
+/** A device's rated power as a usable threshold: at least 0.1 kW (a 0 kW threshold is always true), 2 decimals. */
+export const surplusKw = (device: BuilderDevice | undefined) =>
+  Math.max(MIN_SURPLUS_KW, Math.round((device?.ratedKw ?? 0) * 100) / 100)
+
+// --- trigger and rule ---------------------------------------------------------------------------------
+
+const compare = (metric: string, op: '>=' | '<=', value: number): Condition => ({ kind: 'compare', metric, op, value })
+
+export function buildTrigger(draft: RuleDraft, system: HomeSystem, device: BuilderDevice | undefined): Condition {
+  const trigger = hasBattery(system.kind) ? draft.trigger : 'surplus'
+  if (trigger === 'battery_above') return compare('battery.soc_percent', '>=', draft.socThreshold)
+  if (trigger === 'battery_below') return compare('battery.soc_percent', '<=', draft.socThreshold)
+  const kw = surplusKw(device)
+  if (system.kind === 'on_grid') return compare('grid.export_kw', '>=', kw)
+  const spare =
+    system.kind === 'hybrid'
+      ? compare('surplus.export_and_charge_kw', '>=', kw)
+      : compare('surplus.solar_minus_load_kw', '>=', kw)
+  return { kind: 'all', conditions: [spare, compare('battery.soc_percent', '>=', draft.socFloor)] }
 }
 
 const slug = (value: string) =>
@@ -31,21 +107,46 @@ const slug = (value: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 40) || 'rule'
 
-export function buildRule(draft: RuleDraft, suffix = Date.now().toString(36)): Rule {
-  const conditions: Condition[] = [
-    { kind: 'compare', metric: 'battery.soc_percent', op: '>', value: draft.socAbove },
-  ]
-  if (draft.requireSun)
-    conditions.push({ kind: 'compare', metric: 'solar.power_kw', op: '>=', value: draft.sunKw })
+/** Characters the server accepts in a rule name. */
+const cleanName = (value: string) =>
+  value
+    .replace(/[^\p{L}\p{M}\p{N} \-_.,:;()'/&%+!?]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+
+export function generatedName(draft: RuleDraft, deviceName: string | undefined): string {
+  const device = deviceName?.trim() || 'Appliance'
+  const verb = draft.action === 'turn_on' ? 'on' : 'off'
+  const when =
+    draft.trigger === 'battery_above'
+      ? `above ${draft.socThreshold}% battery`
+      : draft.trigger === 'battery_below'
+        ? `below ${draft.socThreshold}% battery`
+        : 'spare solar'
+  return cleanName(`${device} ${verb} ${draft.trigger === 'surplus' ? 'with' : 'when'} ${when}`)
+}
+
+export const draftName = (draft: RuleDraft, deviceName: string | undefined) =>
+  (draft.nameEdited && cleanName(draft.name)) || generatedName(draft, deviceName)
+
+export function buildRule(
+  draft: RuleDraft,
+  system: HomeSystem,
+  device: BuilderDevice | undefined,
+  suffix = Date.now().toString(36),
+  timezone = 'Asia/Kolkata',
+): Rule {
+  const name = draftName(draft, device?.name)
   return {
     dsl_version: '1.0',
-    id: `${slug(draft.name)}-${suffix}`.slice(0, 64),
-    name: draft.name.trim().slice(0, 80) || 'My rule',
+    id: `${slug(name)}-${suffix}`.slice(0, 64),
+    name,
     enabled: true,
-    timezone: 'Asia/Kolkata',
-    trigger: conditions.length === 1 ? conditions[0]! : { kind: 'all', conditions },
-    for_seconds: 300,
-    cooldown_seconds: 3600,
+    timezone,
+    trigger: buildTrigger(draft, system, device),
+    for_seconds: Math.round(draft.forMinutes * 60),
+    cooldown_seconds: Math.round(draft.cooldownMinutes * 60),
     max_fires_per_day: draft.maxPerDay,
     ...(draft.window ? { schedule: { windows: [draft.window] } } : {}),
     actions: [
@@ -59,41 +160,37 @@ export function buildRule(draft: RuleDraft, suffix = Date.now().toString(36)): R
   }
 }
 
-export function describeDraft(draft: RuleDraft, deviceName: string) {
-  const when = `When the battery is above ${draft.socAbove}%`
-  const sun = draft.requireSun ? ` and solar is at least ${draft.sunKw} kW` : ''
-  const then =
-    draft.action === 'turn_on'
-      ? `, turn on the ${deviceName.toLowerCase()} for ${draft.durationMinutes} minutes`
-      : `, turn off the ${deviceName.toLowerCase()}`
-  return `${when}${sun}${then}. At most ${draft.maxPerDay} time${draft.maxPerDay === 1 ? '' : 's'} a day.`
+// --- plain words ----------------------------------------------------------------------------------------
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+export function describeTrigger(draft: RuleDraft, system: HomeSystem, device: BuilderDevice | undefined): string {
+  const trigger = hasBattery(system.kind) ? draft.trigger : 'surplus'
+  if (trigger === 'battery_above') return `the battery is at ${draft.socThreshold}% or more`
+  if (trigger === 'battery_below') return `the battery is at ${draft.socThreshold}% or less`
+  const kw = `${surplusKw(device)} kW`
+  if (system.kind === 'on_grid') return `you are exporting at least ${kw} to the grid`
+  const spare =
+    system.kind === 'hybrid'
+      ? `spare solar (export plus battery charging) is at least ${kw}`
+      : `solar exceeds your home's use by at least ${kw}`
+  return `${spare} and the battery is at ${draft.socFloor}% or more`
 }
 
-const SENTENCE = /battery\s+(?:is\s+)?(?:above|over|>)\s*(\d{1,3})\s*%/i
-const DURATION = /(\d{1,3})\s*(?:min|minutes)/i
+export function describeWindow(window: TimeWindow | null) {
+  return window ? `between ${window.start} and ${window.end}` : 'at any time of day'
+}
 
-export function parseSentence(
-  sentence: string,
-  draft: RuleDraft,
-  devices: readonly { id: string; name: string }[],
-): RuleDraft {
-  const next = { ...draft }
-  const soc = sentence.match(SENTENCE)
-  if (soc) next.socAbove = Math.min(100, Number(soc[1]))
-  const duration = sentence.match(DURATION)
-  if (duration) next.durationMinutes = Number(duration[1])
-  next.requireSun = /sunny|sun\b|solar/i.test(sentence)
-  next.action = /turn\s+off|switch\s+off|stop/i.test(sentence) ? 'turn_off' : 'turn_on'
-  const lower = sentence.toLowerCase()
-  const match =
-    devices.find((d) => lower.includes(d.name.toLowerCase()) || lower.includes(d.id.replaceAll('_', ' '))) ??
-    devices.find(
-      (d) =>
-        (/geyser|heater/.test(lower) && /heater|geyser/i.test(d.name + d.id)) ||
-        (/\bev\b|car/.test(lower) && /ev|car/i.test(d.name + d.id)) ||
-        (/wash/.test(lower) && /wash/i.test(d.name + d.id)) ||
-        (/pump/.test(lower) && /pump/i.test(d.name + d.id)),
-    )
-  if (match) next.device = match.id
-  return next
+export function describeDraft(draft: RuleDraft, system: HomeSystem, device: BuilderDevice | undefined) {
+  const name = (device?.name ?? 'device').toLowerCase()
+  const hold = draft.forMinutes > 0 ? ` for ${plural(draft.forMinutes, 'minute')}` : ''
+  const then =
+    draft.action === 'turn_on'
+      ? `suggest turning on the ${name} for ${plural(draft.durationMinutes, 'minute')}`
+      : `suggest turning off the ${name}`
+  return (
+    `When ${describeTrigger(draft, system, device)}${hold}, ${describeWindow(draft.window)}, Volta will ${then}. ` +
+    `Nothing switches until you confirm. At most ${plural(draft.maxPerDay, 'time')} a day, ` +
+    `and not again within ${plural(draft.cooldownMinutes, 'minute')}.`
+  )
 }

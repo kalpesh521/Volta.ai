@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -12,9 +12,10 @@ from app.core.exceptions import EnergyNotFoundError
 from app.modules.assistant.notifications.models import HomeNotification
 from app.modules.assistant.ops.models import AutomationRule
 from app.agents_platform.agents.device_action.service import ActionService
-from app.modules.assistant.domain.alerts import alerts_from_home
+from app.modules.assistant.domain.alerts import UPDATE_KINDS, recommendation_draft
 from app.modules.assistant.notifications.cache import notification_cache
 from app.modules.assistant.notifications.deliver import save_notification
+from app.modules.assistant.ops.alerting import AlertEvaluator
 from app.modules.assistant.notifications.serialize import notification_out
 from app.modules.assistant.domain.recommendations import (
     DeviceOption,
@@ -30,8 +31,10 @@ from app.modules.assistant.ops.schemas import (
     AutomationOut,
     AutomationResult,
     NotificationOut,
+    NotificationSummaryOut,
     RecommendationOut,
 )
+from app.modules.energy.profile import build_simulator_profile
 from app.modules.energy.service import EnergyService
 from app.modules.onboarding.models import SolarSystem
 
@@ -49,11 +52,11 @@ class HomeOpsService:
         hourly = await self._hours(system.household_id)
         daily_savings = await self._savings(system.household_id)
         surplus = round(live.solar.power_kw - live.load.power_kw, 3)
-        reserve = _reserve(system)
+        profile = build_simulator_profile(system)
+        reserve = profile.battery_minimum_soc_percent
         usable = None
-        battery = system.__dict__.get("battery_config")
-        if battery is not None and live.battery is not None:
-            usable = float(battery.battery_capacity_kwh) * max(0.0, live.battery.soc_percent - reserve) / 100.0
+        if profile.battery_present and live.battery is not None:
+            usable = profile.battery_capacity_kwh * max(0.0, live.battery.soc_percent - reserve) / 100.0
         devices = [
             DeviceOption(
                 device=item.device_type,
@@ -64,7 +67,7 @@ class HomeOpsService:
             )
             for item in live.devices
         ]
-        soc = float(live.battery.soc_percent) if live.battery is not None else None
+        soc = float(live.battery.soc_percent) if profile.battery_present and live.battery is not None else None
         return RecommendationOut(
             surplus_kw=surplus,
             backup_hours=estimate_backup_hours(usable_kwh=usable, load_kw=live.load.power_kw),
@@ -78,57 +81,62 @@ class HomeOpsService:
         )
 
     async def scan_alerts(self, system: SolarSystem, user_id: uuid.UUID) -> list[NotificationOut]:
-        live = await self._live(system)
-        if live is None:
-            return []
-        weather = live.weather
+        """
+        "Check now": one evaluation step of the same rules the alert worker runs every minute (shared state, so never a
+        duplicate), plus today's energy insight as an update.
+        """
         advice = await self.recommendations(system)
-        previous_outage = await self._last_grid_kind(system.household_id) == "grid_outage"
-        drafts = alerts_from_home(
-            soc_percent=float(live.battery.soc_percent) if live.battery is not None else None,
-            reserve_percent=_reserve(system),
-            grid_status=live.grid.status,
-            import_kw=live.grid.import_power_kw,
-            solar_kw=live.solar.power_kw,
-            radiation_wm2=getattr(weather, "shortwave_radiation_wm2", None) if weather is not None else None,
-            data_quality=live.data_quality,
-            fault_code=getattr(live.battery, "fault_code", None) if live.battery is not None else None,
-            previous_outage=previous_outage,
-            daily_ready=advice.estimated_savings_inr is not None,
-            insight=_insight_text(advice),
-        )
-        created: list[HomeNotification] = []
-        for draft in drafts:
-            row = await save_notification(
-                self._db,
-                user_id=user_id,
-                household_id=system.household_id,
-                kind=draft.kind,
-                title=draft.title,
-                body=draft.body,
-                dedupe="today" if draft.kind == "daily_energy_summary_ready" else "unread",
-            )
-            if row is not None:
-                created.append(row)
-        return [notification_out(row) for row in created]
+        insight = recommendation_draft(_insight_text(advice))
+        rows = await AlertEvaluator(self._db, self._energy).run(system, user_id, extra=[insight] if insight else None)
+        return [notification_out(row) for row in rows]
 
-    async def list_notifications(self, system: SolarSystem, user_id: uuid.UUID) -> list[NotificationOut]:
-        cached = await notification_cache.get_list(str(user_id), system.household_id)
-        if cached is not None:
-            return [NotificationOut.model_validate(item) for item in cached]
-        result = await self._db.execute(
-            select(HomeNotification)
-            .where(HomeNotification.user_id == user_id, HomeNotification.household_id == system.household_id)
-            .order_by(HomeNotification.created_at.desc())
-            .limit(50)
+    async def list_notifications(
+        self,
+        system: SolarSystem,
+        user_id: uuid.UUID,
+        *,
+        limit: int = 50,
+        before: datetime | None = None,
+        category: str | None = None,
+    ) -> list[NotificationOut]:
+        """Newest first. `before` (a created_at from the previous page) pages back; `category` is "alert" or "update"."""
+        default_page = limit == 50 and before is None and category is None
+        if default_page:
+            cached = await notification_cache.get_list(str(user_id), system.household_id)
+            if cached is not None:
+                return [NotificationOut.model_validate(item) for item in cached]
+        query = select(HomeNotification).where(
+            HomeNotification.user_id == user_id, HomeNotification.household_id == system.household_id
         )
+        if before is not None:
+            query = query.where(HomeNotification.created_at < before)
+        if category == "update":
+            query = query.where(HomeNotification.kind.in_(sorted(UPDATE_KINDS)))
+        elif category == "alert":
+            query = query.where(HomeNotification.kind.not_in(sorted(UPDATE_KINDS)))
+        result = await self._db.execute(query.order_by(HomeNotification.created_at.desc()).limit(limit))
         rows = [notification_out(row) for row in result.scalars()]
-        await notification_cache.set_list(
-            str(user_id),
-            system.household_id,
-            [row.model_dump(mode="json") for row in rows],
-        )
+        if default_page:
+            await notification_cache.set_list(
+                str(user_id),
+                system.household_id,
+                [row.model_dump(mode="json") for row in rows],
+            )
         return rows
+
+    async def notification_summary(self, system: SolarSystem, user_id: uuid.UUID) -> NotificationSummaryOut:
+        is_update = HomeNotification.kind.in_(sorted(UPDATE_KINDS))
+        result = await self._db.execute(
+            select(is_update, func.count())
+            .where(
+                HomeNotification.user_id == user_id,
+                HomeNotification.household_id == system.household_id,
+                HomeNotification.read_at.is_(None),
+            )
+            .group_by(is_update)
+        )
+        counts = {bool(flag): int(total) for flag, total in result.all()}
+        return NotificationSummaryOut(unread_alerts=counts.get(False, 0), unread_updates=counts.get(True, 0))
 
     async def mark_read(self, system: SolarSystem, user_id: uuid.UUID, notification_id: uuid.UUID) -> NotificationOut | None:
         result = await self._db.execute(
@@ -145,6 +153,23 @@ class HomeOpsService:
         await self._db.flush()
         await notification_cache.invalidate(str(user_id), system.household_id)
         return notification_out(row)
+
+    async def mark_all_read(self, system: SolarSystem, user_id: uuid.UUID, *, category: str | None = None) -> int:
+        statement = update(HomeNotification).where(
+            HomeNotification.user_id == user_id,
+            HomeNotification.household_id == system.household_id,
+            HomeNotification.read_at.is_(None),
+        )
+        if category == "update":
+            statement = statement.where(HomeNotification.kind.in_(sorted(UPDATE_KINDS)))
+        elif category == "alert":
+            statement = statement.where(HomeNotification.kind.not_in(sorted(UPDATE_KINDS)))
+        result = await self._db.execute(
+            statement.values(read_at=datetime.now(timezone.utc)).execution_options(synchronize_session=False)
+        )
+        await self._db.flush()
+        await notification_cache.invalidate(str(user_id), system.household_id)
+        return int(result.rowcount or 0)
 
     async def create_rule(self, system: SolarSystem, user_id: uuid.UUID, payload: AutomationIn) -> AutomationOut:
         row = AutomationRule(
@@ -221,16 +246,6 @@ class HomeOpsService:
             ref_id=str(rule.id),
         )
 
-    async def _last_grid_kind(self, household_id: str) -> str | None:
-        result = await self._db.execute(
-            select(HomeNotification.kind).where(
-                HomeNotification.household_id == household_id,
-                HomeNotification.kind.in_(("grid_outage", "grid_restored")),
-            ).order_by(HomeNotification.created_at.desc()).limit(1)
-        )
-        row = result.first()
-        return None if row is None else row[0]
-
     async def _live(self, system: SolarSystem):
         try:
             return await self._energy.get_live(system.household_id, system.location)
@@ -259,13 +274,6 @@ class HomeOpsService:
             return None
         amount = getattr(daily, "estimated_savings", None)
         return None if amount is None else float(amount)
-
-
-def _reserve(system: SolarSystem) -> float:
-    battery = system.__dict__.get("battery_config")
-    if battery is None:
-        return 20.0
-    return float(battery.reserve_pct)
 
 
 def _matches(rule: AutomationRule, surplus: float | None, soc: float | None) -> bool:

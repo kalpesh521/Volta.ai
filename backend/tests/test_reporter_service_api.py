@@ -321,7 +321,7 @@ async def test_list_get_html_and_text_serve_the_stored_report(client, db_session
     assert "no-store" in page.headers["cache-control"] and "<h1>" in page.text
 
     text = await client.get(f"{BASE}/{row.id}/text", headers=headers)
-    assert text.status_code == 200 and text.headers["content-type"].startswith("text/plain") and "Estimated bill" in text.text
+    assert text.status_code == 200 and text.headers["content-type"].startswith("text/plain") and "Estimated grid cost" in text.text
 
 
 async def test_a_stored_report_with_hostile_text_is_served_escaped(client, db_session):

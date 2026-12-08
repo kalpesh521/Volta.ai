@@ -1,24 +1,29 @@
 """
-Monthly bill calculator: usage + tariff table -> an itemised `BillBreakdown`.
+Bill calculator: usage + tariff table -> an itemised `BillBreakdown`. This is the ONE rupee engine: the bill
+estimate, the daily solar savings (Overview and chat), the bill check and the what-if all price through it.
 
 POLICIES (each one is pinned by a test; change them deliberately):
 
 Rounding   Arithmetic is exact `Decimal`. Each emitted line is rounded ONCE, half-up to the paisa, and
            every total is the sum of the ROUNDED lines, so the lines on screen always add up to the total
-           exactly. Duty is computed on the rounded energy-charge line (what a reader can verify by hand).
+           exactly. Duty is computed on the rounded lines it is levied on (what a reader can verify by hand).
 Proration  Tables are quoted per 30-day month. With `days` != 30 both the fixed/sanctioned-load charges
            and the slab limits are scaled by days/30 (a 15-day bill gets half the monthly slab widths and
-           half the fixed charge). At days == 30 the factor is exactly 1.
+           half the fixed charge; a 60-day bimonthly bill gets double). At days == 30 the factor is exactly 1.
 Slabs      Marginal ("telescopic"): units up to a limit are priced at that slab's rate, units above it at
            the next. Usage exactly AT a limit is entirely in the lower slab.
 ToD        If the table has bands and usage is split by band: the slab energy charge is computed on total
-           billed units, then each band's units are re-priced by (multiplier - 1) at the bill's average
-           slab rate (the `tod_adjustment` line). Equivalent to applying the multiplier to each band's
-           pro-rata share of every slab. No split given -> multipliers are NOT applied (warned).
+           billed units, then each band's billed units are adjusted by `avg slab rate x (multiplier - 1)` plus
+           `adjust_inr_per_kwh` (the `tod_adjustment` line; a solar-hours rebate is negative). No split given ->
+           the bands are NOT applied (warned).
 Fuel adj.  `fuel_adjustment_per_kwh` x billed (post-netting) units.
-Duty       `duty_percent` of the energy charge only (slabs + ToD adjustment); NOT of fixed charge or FAC.
-Export     See `ExportRules`. Under net metering the offset is spread over ToD bands pro rata.
-Total      Never below zero; unused export credit is carried (net billing + bank_units) or lapses.
+Duty       `duty_percent` of the energy charge (slabs + ToD), or of energy + fixed + sanctioned-load + FAC when
+           the table says `duty_on: energy_fixed_fac`.
+Export     See `ExportRules`. Under net metering the offset is spread over ToD bands pro rata. Gross metering
+           sells every exported unit as a separate payout. Net-metering units still banked on the settlement
+           bill (`settle_surplus`) are paid out at `surplus_settlement_per_kwh`.
+Floor      Export credit never takes the bill below its minimum charge: fixed + sanctioned-load charge and the
+           duty on them. Unused credit is carried (net billing + bank_units) or lapses (warned).
 Eff. rate  total / GROSS import kWh (None when import is zero). Net-metered homes can therefore see a
            very low rate: it is cost per kWh imported, not per kWh consumed.
 """
@@ -36,10 +41,19 @@ from app.agents_platform.agents.bill_tariff.models import (
 
 PRORATION_BASIS_DAYS = 30
 ZERO = Decimal("0")
+HUNDRED = Decimal(100)
 UNVERIFIED_WARNING = (
     "UNVERIFIED TARIFF: the rates in this bill come from an illustrative or profile-derived table, "
     "not an official tariff order. Present amounts as estimates only, never as official rates."
 )
+
+
+def bill_for_period(usage: MonthlyUsage, table: TariffTable) -> BillBreakdown:
+    """
+    Price one billing period (import/export kWh, optionally split by ToD band, plus the banked units brought in).
+    The public name the rest of the app uses; `calculate_bill` is the same function.
+    """
+    return calculate_bill(usage, table)
 
 
 def calculate_bill(usage: MonthlyUsage, table: TariffTable) -> BillBreakdown:
@@ -73,9 +87,9 @@ def calculate_bill(usage: MonthlyUsage, table: TariffTable) -> BillBreakdown:
             break
 
     # --- time-of-day adjustment
-    tod_exact = _tod_adjustment(usage, table, billed, imp, slab_total_exact, warnings)
-    if tod_exact != 0:
-        lines.append(BillLine(code="tod_adjustment", label="Time-of-day adjustment", amount_inr=round_money(tod_exact)))
+    tod = round_money(_tod_adjustment(usage, table, billed, imp, slab_total_exact, warnings))
+    if tod != 0:
+        lines.append(BillLine(code="tod_adjustment", label="Time-of-day adjustment", amount_inr=tod))
     energy = sum((ln.amount_inr for ln in lines), ZERO)
 
     # --- fixed / demand charges (prorated)
@@ -90,7 +104,7 @@ def calculate_bill(usage: MonthlyUsage, table: TariffTable) -> BillBreakdown:
         else:
             load_charge = round_money(table.sanctioned_load_charge_per_kw * usage.sanctioned_load_kw * factor)
             if load_charge != 0:
-                lines.append(BillLine(code="sanctioned_load_charge", label="Sanctioned-load charge",
+                lines.append(BillLine(code="sanctioned_load_charge", label="Fixed charge per kW of sanctioned load",
                                       units_kwh=usage.sanctioned_load_kw, rate=table.sanctioned_load_charge_per_kw,
                                       amount_inr=load_charge))
 
@@ -99,22 +113,37 @@ def calculate_bill(usage: MonthlyUsage, table: TariffTable) -> BillBreakdown:
     if fac != 0:
         lines.append(BillLine(code="fuel_adjustment", label="Fuel adjustment charge", units_kwh=billed,
                               rate=table.fuel_adjustment_per_kwh, amount_inr=fac))
-    duty = round_money(energy * table.duty_percent / Decimal(100))
+    on_fixed = table.duty_on == "energy_fixed_fac"
+    duty_base = energy + (fixed + load_charge + fac if on_fixed else ZERO)
+    duty = round_money(duty_base * table.duty_percent / HUNDRED)
     if duty != 0:
-        lines.append(BillLine(code="electricity_duty", label=f"Electricity duty ({table.duty_percent.normalize():f}% of energy charge)",
+        what = "energy, fixed and fuel charges" if on_fixed else "energy charge"
+        lines.append(BillLine(code="electricity_duty", label=f"Electricity duty ({table.duty_percent.normalize():f}% of {what})",
                               rate=table.duty_percent, amount_inr=duty))
 
-    # --- export credit (never drives the total below zero)
+    # --- export credit (never below the minimum charge)
     subtotal = energy + fixed + load_charge + fac + duty
+    minimum = fixed + load_charge + (round_money((fixed + load_charge) * table.duty_percent / HUNDRED) if on_fixed else ZERO)
+    minimum = min(minimum, subtotal)
     credit_available = round_money(paid_credit) + carry_in_inr
-    credit_applied = min(credit_available, subtotal)
+    credit_applied = max(ZERO, min(credit_available, subtotal - minimum))
     leftover = credit_available - credit_applied
     carried_out = leftover if (table.export.mode == "net_billing" and table.export.bank_units) else ZERO
     lapsed = leftover - carried_out
     if credit_applied != 0:
-        lines.append(BillLine(code="export_credit", label="Export credit / net-metering offset", amount_inr=-credit_applied))
+        label = "Net-metering surplus credit" if table.export.mode == "net_metering" else "Export credit"
+        lines.append(BillLine(code="export_credit", label=label, amount_inr=-credit_applied))
     if lapsed != 0:
         warnings.append("Part of the export credit exceeded the bill and is not carried forward by this tariff.")
+
+    # --- payouts outside the bill
+    payout, settled = ZERO, ZERO
+    if table.export.mode == "gross_metering":
+        payout = round_money(exp * table.export.credit_per_kwh)
+    elif table.export.mode == "net_metering" and usage.settle_surplus and banked_out > 0:
+        settled = banked_out
+        payout = round_money(settled * table.export.surplus_settlement_per_kwh)
+        banked_out = ZERO
 
     total = sum((ln.amount_inr for ln in lines), ZERO)
     return BillBreakdown(
@@ -126,7 +155,8 @@ def calculate_bill(usage: MonthlyUsage, table: TariffTable) -> BillBreakdown:
         fuel_adjustment_inr=fac, duty_inr=duty, export_credit_inr=credit_applied, total_inr=total,
         effective_rate_inr_per_kwh=None if imp == 0 else round_money(total / imp),
         banked_units_out_kwh=banked_out, carried_credit_out_inr=carried_out, credit_lapsed_inr=lapsed,
-        warnings=warnings,
+        warnings=warnings, tod_adjustment_inr=tod, minimum_charge_inr=minimum,
+        export_payout_inr=payout, surplus_settled_kwh=settled,
     )
 
 
@@ -162,7 +192,7 @@ def _tod_adjustment(usage: MonthlyUsage, table: TariffTable, billed: Decimal, im
             warnings.append("Per-band usage ignored: this tariff has no time-of-day bands.")
         return ZERO
     if usage.import_by_band is None:
-        warnings.append("Time-of-day multipliers not applied: usage was not split by band.")
+        warnings.append("Time-of-day rates not applied: usage was not split by band.")
         return ZERO
     unknown = set(usage.import_by_band) - set(table.band_names)
     if unknown:
@@ -172,6 +202,7 @@ def _tod_adjustment(usage: MonthlyUsage, table: TariffTable, billed: Decimal, im
     average_rate = slab_total / billed
     share = billed / imp  # net-metering offset is spread over bands pro rata
     return sum(
-        (usage.import_by_band.get(b.name, ZERO) * share * average_rate * (b.multiplier - 1) for b in table.tod_bands),
+        (usage.import_by_band.get(b.name, ZERO) * share * (average_rate * (b.multiplier - 1) + b.adjust_inr_per_kwh)
+         for b in table.tod_bands),
         ZERO,
     )

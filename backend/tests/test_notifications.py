@@ -3,7 +3,8 @@ import uuid
 
 from starlette.testclient import TestClient
 
-from app.modules.assistant.domain.alerts import alerts_from_home, channels_for, priority_for
+from app.modules.assistant.domain.alerts import priority_for
+from app.modules.assistant.notifications.preferences import channels_for
 from app.modules.assistant.notifications.bus import local_hub, publish
 from app.modules.assistant.notifications.email import email_configured, resolved_provider
 from app.modules.assistant.notifications.redis_client import notification_list_key
@@ -12,49 +13,17 @@ from main import app
 
 
 def test_alert_priority_and_channels():
-    drafts = alerts_from_home(
-        soc_percent=10,
-        reserve_percent=20,
-        grid_status="outage",
-        import_kw=2.2,
-        solar_kw=0.0,
-        radiation_wm2=640,
-        data_quality="disconnected",
-        fault_code="E1",
-        daily_ready=True,
-        insight="Run the water heater now.",
-    )
-    by_kind = {item.kind: item.priority for item in drafts}
-    assert by_kind["low_battery"] == "critical"
-    assert by_kind["grid_outage"] == "critical"
-    assert by_kind["inverter_fault"] == "critical"
-    assert by_kind["high_grid_import"] == "warning"
-    assert by_kind["solar_generation_low"] == "warning"
-    assert by_kind["sensor_offline"] == "warning"
-    assert by_kind["daily_energy_summary_ready"] == "info"
-    assert by_kind["recommendation_ready"] == "info"
-    assert "grid_restored" not in by_kind
+    """Priorities of the built-in kinds and the default channels (the rules themselves: tests/test_alert_rules_engine.py)."""
+    for kind in ("low_battery", "grid_outage", "inverter_fault"):
+        assert priority_for(kind) == "critical"
+    for kind in ("high_grid_import", "solar_generation_low", "sensor_offline", "inverter_offline", "underperformance",
+                 "grid_voltage_out_of_band", "grid_frequency_out_of_band", "device_command_failed"):
+        assert priority_for(kind) == "warning"
+    for kind in ("grid_restored", "battery_below_reserve", "daily_energy_summary_ready", "recommendation_ready"):
+        assert priority_for(kind) == "info"
     assert channels_for("critical") == ("in_app", "email")
     assert channels_for("warning") == ("in_app",)
     assert channels_for("info") == ("in_app",)
-    assert priority_for("device_command_failed") == "warning"
-
-
-def test_grid_restored_is_info_after_an_outage():
-    drafts = alerts_from_home(
-        soc_percent=80,
-        reserve_percent=20,
-        grid_status="available",
-        import_kw=0.2,
-        solar_kw=1.5,
-        radiation_wm2=100,
-        data_quality="good",
-        fault_code=None,
-        previous_outage=True,
-    )
-    restored = next(item for item in drafts if item.kind == "grid_restored")
-    assert restored.priority == "info"
-    assert channels_for(restored.priority) == ("in_app",)
 
 
 def test_email_stays_off_without_a_provider(monkeypatch):

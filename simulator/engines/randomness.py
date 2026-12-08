@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import hashlib
 import math
-import random
 from datetime import date
+from functools import lru_cache
 
 _MASK64 = (1 << 64) - 1
 
@@ -24,6 +24,7 @@ def _splitmix64(value: int) -> int:
     return value ^ (value >> 31)
 
 
+@lru_cache(maxsize=8192)
 def stable_hash(text: str) -> int:
     """Process-independent 63-bit hash (Python's hash() is salted for str)."""
     digest = hashlib.blake2b(text.encode("utf-8"), digest_size=8).digest()
@@ -67,10 +68,6 @@ def normal(*parts: object) -> float:
 
 def chance(probability: float, *parts: object) -> bool:
     return uniform(*parts) < probability
-
-
-def rng_for(*parts: object) -> random.Random:
-    return random.Random(hash_u64(*parts))
 
 
 def smooth_noise(t_seconds: float, period_seconds: float, *parts: object) -> float:

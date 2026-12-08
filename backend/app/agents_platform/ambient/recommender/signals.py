@@ -22,9 +22,11 @@ from app.agents_platform.agents.planning_data import AuthorizedData, PlanningDat
 from app.agents_platform.ambient.common import local_day
 from app.agents_platform.ambient.history import DailySource, load_days
 from app.agents_platform.ambient.recommender.engine import summarise_history
-from app.agents_platform.ambient.recommender.models import HistorySummary
+from app.agents_platform.ambient.recommender.models import ExportSettlement, HistorySummary, HomeTraits
 from app.agents_platform.contracts import AgentCall, AgentName, AgentResult, AgentStatus
 from app.ai.config import AISettings
+from app.modules.energy.schemas import SimulatorProfileOut
+from app.modules.onboarding.enums import MeterType, TariffType
 
 logger = logging.getLogger("volta.ambient.recommender")
 
@@ -42,12 +44,34 @@ def weather_factory(settings: AISettings) -> WeatherFactory:
     return lambda: _open_meteo(settings.AI_FORECAST_WEATHER_TIMEOUT_SECONDS)
 
 
+_METER_SETTLEMENT = {
+    MeterType.NET_METERING.value: ExportSettlement.NET_METERING,
+    MeterType.GROSS_METERING.value: ExportSettlement.GROSS,
+    MeterType.NO_EXPORT.value: ExportSettlement.NO_EXPORT,
+}
+
+
+def home_traits(profile: SimulatorProfileOut) -> HomeTraits:
+    """The home's battery, tariff shape and export settlement, from what onboarding recorded."""
+    export = (
+        ExportSettlement.NO_EXPORT
+        if profile.zero_export_mode
+        else _METER_SETTLEMENT.get(profile.meter_type or "", ExportSettlement.UNKNOWN)
+    )
+    return HomeTraits(
+        battery_present=profile.battery_present,
+        tod_tariff=profile.tariff_type == TariffType.TIME_OF_USE.value,
+        export=export,
+    )
+
+
 @dataclass(frozen=True)
 class Signals:
     forecast: dict[str, Any] | None
     optimizer: dict[str, Any] | None
     history: HistorySummary | None
     notes: tuple[str, ...] = field(default_factory=tuple)
+    home: HomeTraits | None = None
 
     @property
     def has_data(self) -> bool:
@@ -98,4 +122,4 @@ async def collect_signals(
     else:
         forecast, history_days = await asyncio.gather(forecast_task, history_task)
         optimizer = None
-    return Signals(forecast, optimizer, summarise_history(history_days), tuple(notes))
+    return Signals(forecast, optimizer, summarise_history(history_days), tuple(notes), home_traits(data.profile()))

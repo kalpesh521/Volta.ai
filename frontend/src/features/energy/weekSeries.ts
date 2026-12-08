@@ -111,30 +111,6 @@ export function buildWeekSeries(days: readonly DayInput[], today: string): WeekS
   }
 }
 
-export type TodayGeneration =
-  | { kind: 'loading' }
-  | { kind: 'error'; reason: string }
-  | { kind: 'collecting'; reason: string }
-  | { kind: 'value'; kwh: number; note: string | null }
-
-export function todayGeneration(
-  summary: DailySummary | null | undefined,
-  status: QueryStatus,
-  errorReason = 'Could not load today’s data',
-): TodayGeneration {
-  if (!summary) {
-    if (status === 'pending') return { kind: 'loading' }
-    if (status === 'error') return { kind: 'error', reason: errorReason }
-    return { kind: 'collecting', reason: 'No readings stored yet today' }
-  }
-  if (summary.reading_count <= 0) return { kind: 'collecting', reason: 'No readings stored yet today' }
-  return {
-    kind: 'value',
-    kwh: summary.solar_generation_kwh,
-    note: summary.is_partial ? (coverageNote(summary) ?? 'Partial day') : null,
-  }
-}
-
 export type SavingsState =
   | { kind: 'loading' }
   | { kind: 'value'; inr: number; text: string }

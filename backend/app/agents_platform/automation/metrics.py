@@ -53,6 +53,20 @@ def _grid_available(reading: Reading, _local_now: datetime) -> float | None:
     return 1.0 if reading.grid_available else 0.0
 
 
+def _export_and_charge(reading: Reading, _local_now: datetime) -> float | None:
+    """Solar a hybrid home is not using itself: what it exports plus what goes into the battery. Unknown if either is."""
+    if reading.grid_export_kw is None or reading.battery_charge_kw is None:
+        return None
+    return reading.grid_export_kw + reading.battery_charge_kw
+
+
+def _solar_minus_load(reading: Reading, _local_now: datetime) -> float | None:
+    """Solar generation left after the home's load (negative when the home uses more than the panels make)."""
+    if reading.solar_kw is None or reading.load_kw is None:
+        return None
+    return reading.solar_kw - reading.load_kw
+
+
 def _hour_local(_reading: Reading, local_now: datetime) -> float | None:
     return float(local_now.hour)
 
@@ -76,6 +90,12 @@ _STATIC: tuple[MetricSpec, ...] = (
     _spec("grid.available", "bool", 0, 1, "1 when the grid supply is available, 0 during an outage",
           _grid_available, discrete=True),
     _spec("time.hour_local", "hour", 0, 23, "Hour of day (0-23) in the home's timezone", _hour_local),
+    # Derived "spare solar" metrics, so a rule can say "there is enough surplus to run a 2 kW appliance" on every system type:
+    # on-grid homes use grid.export_kw, hybrid homes export plus battery charging, off-grid homes solar minus load.
+    _spec("surplus.export_and_charge_kw", "kW", 0, 100, "Spare solar (power sent to the grid plus power charging the battery)",
+          _export_and_charge, min_band=0.05, needs="battery"),
+    _spec("surplus.solar_minus_load_kw", "kW", -50, 50, "Spare solar (solar generation minus home consumption)",
+          _solar_minus_load, min_band=0.05),
     _spec("price.import_inr_per_kwh", "INR/kWh", 0, 100, "Current grid import tariff", _attr("price_import_inr_per_kwh"),
           min_band=0.25, needs="price"),
 )

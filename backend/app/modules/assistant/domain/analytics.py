@@ -24,7 +24,7 @@ from app.modules.assistant.domain.context import (
     WeatherFacts,
 )
 from app.modules.assistant.domain.intents import ApplianceType
-from app.modules.energy.insights import HouseholdTariff, estimated_savings_inr
+from app.modules.energy.insights import SAVINGS_METHOD, estimated_savings_inr, flat_tariff
 from app.modules.energy.profile import APPLIANCE_DEVICE_SPECS
 
 BALANCE_TOLERANCE_KW = 0.05
@@ -218,24 +218,35 @@ def calculate_backup_duration(
 def calculate_estimated_savings(
     daily: DailyFacts, household: HouseholdFacts | None
 ) -> SavingsEstimate:
+    """
+    The day's solar savings as Overview shows them. The daily summary already priced them on the home's full
+    tariff with the shared engine (`energy.insights.estimated_savings_inr`), so chat quotes that figure and the two
+    can never disagree. Only when the summary carries no figure but a rate is known (older context packs) is it
+    recomputed here, with the same function on the headline flat rate.
+    """
     rate = daily.tariff_rate if daily.tariff_rate is not None else (household.tariff_rate if household else None)
     credit = (
         daily.export_credit_inr_per_kwh
         if daily.export_credit_inr_per_kwh is not None
         else (household.export_credit_inr_per_kwh if household else None)
     )
-    tariff = HouseholdTariff(
-        tariff_type=household.tariff_type if household else None,
-        tariff_rate=rate,
-        export_credit_inr_per_kwh=credit,
-        meter_type=household.meter_type if household else None,
-        applicable=rate is not None and credit is not None,
-    )
-    amount = estimated_savings_inr(
-        solar_generation_kwh=daily.solar_generation_kwh,
-        grid_export_kwh=daily.grid_export_kwh,
-        tariff=tariff,
-    )
+    amount = daily.estimated_savings_inr
+    method = daily.savings_method
+    if amount is None and daily.reading_count > 0:
+        tariff = flat_tariff(
+            rate=rate,
+            export_credit=credit,
+            meter_type=household.meter_type if household else None,
+            tariff_type=household.tariff_type if household else None,
+        )
+        amount = estimated_savings_inr(
+            solar_generation_kwh=daily.solar_generation_kwh,
+            grid_export_kwh=daily.grid_export_kwh,
+            grid_import_kwh=daily.grid_import_kwh,
+            home_consumption_kwh=daily.home_consumption_kwh,
+            tariff=tariff,
+        )
+        method = tariff.savings_method
     if amount is None:
         return SavingsEstimate(
             available=False,
@@ -249,8 +260,8 @@ def calculate_estimated_savings(
         export_kwh=round(export, 3),
         tariff_rate_inr_per_kwh=rate,
         export_credit_inr_per_kwh=credit,
-        method=tariff.savings_method,
-        note="Value of solar versus buying the same energy from the grid; not a utility bill.",
+        method=method or SAVINGS_METHOD,
+        note="Your bill without solar minus your bill with solar, priced on your tariff; an estimate, not a utility bill.",
     )
 
 

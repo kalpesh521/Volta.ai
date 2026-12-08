@@ -203,8 +203,6 @@ def test_energy_balance_within_tolerance():
         home_consumption_kw=1.68,
         grid_export_kw=0.24,
         battery_charge_kw=2.20,
-        charge_efficiency=0.95,
-        discharge_efficiency=0.95,
         tolerance_kw=0.05,
     )
     assert result.energy_balance_valid
@@ -234,7 +232,7 @@ def test_device_power_affects_home_load():
     weather = fallback_weather(ts, config)
     demand, devices = load.generate(ts, weather)
     fridge = next(item for item in devices if item.device_type == "refrigerator")
-    base = load.base_load_kw(ts, weather, devices=devices)
+    base = sum(load.breakdown(ts, weather, devices=devices).values())
     assert fridge.current_power_kw > 0
     assert demand == pytest.approx(
         round(base + sum(d.current_power_kw for d in devices), 4)

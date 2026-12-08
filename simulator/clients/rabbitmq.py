@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import timezone
 
 import aio_pika
 from aio_pika import DeliveryMode, ExchangeType, Message

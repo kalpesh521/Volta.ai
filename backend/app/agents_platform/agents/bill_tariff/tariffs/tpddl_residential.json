@@ -1,0 +1,27 @@
+{
+  "id": "tpddl-residential",
+  "version": "illustrative-2025",
+  "discom": "TPDDL",
+  "category": "residential",
+  "effective_from": "2025-04-01",
+  "effective_to": null,
+  "currency": "INR",
+  "preset_label": "Tata Power-DDL (Delhi) domestic",
+  "slabs": [
+    {"up_to_units": 200, "rate": 3.0},
+    {"up_to_units": 400, "rate": 4.5},
+    {"up_to_units": 800, "rate": 6.5},
+    {"up_to_units": 1200, "rate": 7.0},
+    {"up_to_units": null, "rate": 8.0}
+  ],
+  "fixed_charge_per_month": 0,
+  "sanctioned_load_charge_per_kw": 50,
+  "tod_bands": [],
+  "fuel_adjustment_per_kwh": 0.9,
+  "duty_percent": 5,
+  "duty_on": "energy",
+  "billing_cycle": "monthly",
+  "export": {"mode": "net_metering", "credit_per_kwh": 0, "bank_units": true, "surplus_settlement_per_kwh": 3.2},
+  "source": "Illustrative values close to the DERC domestic order; the power purchase surcharge is approximated as a per-unit fuel adjustment and the state subsidy is not applied. Replace with the official tariff order: check your latest tariff order and your bill before relying on them.",
+  "verified": false
+}

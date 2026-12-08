@@ -1,7 +1,4 @@
-import { useEffect, useState } from 'react'
-import { freshness } from '@/features/energy/freshness'
-import { useLiveSocketStatus } from '@/features/energy/liveSocketContext'
-import { useHomeTimeZone, useLiveEnergy } from '@/features/energy/queries'
+import { useLiveFreshness } from '@/features/energy/useLiveFreshness'
 import { cn } from '@/lib/cn'
 
 const TONE = {
@@ -12,28 +9,14 @@ const TONE = {
 } as const
 
 /**
- * "● Live" while readings are fresh, "Data 2 min old" (amber) when late, "Offline · last data 09:14" (red).
+ * "● Live" while readings are fresh, "Data 2 min old" (amber) when late, "Offline · last data 09:14" (red). The age is
+ * the reading's own timestamp (shared `useLiveFreshness`), never the time the socket last spoke.
  * The text only re-renders when the wording changes (no per-second tick); the exact age is in the tooltip and the
  * screen-reader text, refreshed on hover/focus. Deliberately not an aria-live region.
  */
 export function FreshnessBadge({ className }: { className?: string }) {
-  const { data: live } = useLiveEnergy()
-  const socket = useLiveSocketStatus()
-  const timeZone = useHomeTimeZone()
-  const [now, setNow] = useState(() => Date.now())
-
-  const readingAt = live ? Date.parse(live.timestamp) : NaN
-  const lastDataAt = socket.lastMessageAt ?? (Number.isNaN(readingAt) ? null : readingAt)
-  const info = freshness({ lastDataAt, now, socketStatus: socket.status, timeZone })
-  const delay = info.nextChangeInMs
-
-  useEffect(() => {
-    if (delay === null) return
-    const id = setTimeout(() => setNow(Date.now()), delay)
-    return () => clearTimeout(id)
-  }, [delay])
-
-  const refresh = () => setNow(Date.now())
+  const info = useLiveFreshness()
+  const refresh = info.refresh
 
   return (
     <span

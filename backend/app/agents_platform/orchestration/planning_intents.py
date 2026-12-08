@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from enum import StrEnum
 
 from app.agents_platform.orchestration.command_intents import CommandIntent
-from app.modules.assistant.domain.intents import MAX_INTENTS, Intent, IntentMatch
+from app.modules.assistant.domain.intents import MAX_INTENTS, Intent, IntentMatch, is_priority_question
 
 
 class PlanningIntent(StrEnum):
@@ -107,7 +107,13 @@ def parse_intent(value: str) -> AnyIntent:
 
 def detect_planning_intents(question: str, legacy: IntentMatch) -> tuple[PlanningIntent, ...]:
     """Planning intents in the question, in priority order. Empty when none apply or a protected path owns it."""
-    if legacy.primary in _PROTECTED or (legacy.primary is Intent.APPLIANCE_TIMING and legacy.appliance is not None):
+    if legacy.primary in _PROTECTED:
+        return ()
+    if is_priority_question(question):
+        # "Which device first?" is a ranking across devices, even when it names one: the optimiser places each
+        # controllable appliance in the hours solar can carry it, which a single "run it now?" verdict cannot.
+        return (PlanningIntent.OPTIMIZE,)
+    if legacy.primary is Intent.APPLIANCE_TIMING and legacy.appliance is not None:
         return ()
     text = " ".join(question.lower().split())
     matched = {intent for intent, patterns in _RULES.items() if any(p.search(text) for p in patterns)}

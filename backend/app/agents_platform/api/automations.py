@@ -12,6 +12,11 @@ Automation rules over HTTP (tracker 4.1, 4.2).
   DELETE /v2/assistant/automations/{id}
 
 A rule written by the assistant arrives here as `pending_approval` too: there is no other way to turn one on.
+
+The home's automation kill switch (see `automation/home_settings.py`):
+
+  GET    /v2/assistant/automation-settings?household_id=   is automation paused for this home
+  PUT    /v2/assistant/automation-settings?household_id=   body {"paused": bool}; pausing cancels waiting confirmations
 """
 import uuid
 
@@ -25,7 +30,14 @@ from app.agents_platform.agents.planning_data import GatewayPlanningData
 from app.agents_platform.ambient.recommender.service import RecommendationService
 from app.agents_platform.automation.context import DRY_RUN_RECORDS, device_names, device_types, readings_from, validation_context
 from app.agents_platform.automation.mapping import proposal_question, proposed_command
-from app.agents_platform.automation.schemas import ApproveAutomationRequest, AutomationOut, ProposeAutomationRequest
+from app.agents_platform.automation.home_settings import AutomationSettingsService
+from app.agents_platform.automation.schemas import (
+    ApproveAutomationRequest,
+    AutomationOut,
+    AutomationSettingsOut,
+    AutomationSettingsUpdate,
+    ProposeAutomationRequest,
+)
 from app.agents_platform.automation.service import AutomationService, AutomationStateError
 from app.ai.config import ai_settings
 from app.core.database import get_db
@@ -39,6 +51,7 @@ from app.modules.energy.service import EnergyService
 from app.modules.onboarding.models import SolarSystem
 
 router = APIRouter(prefix="/v2/assistant/automations", tags=["automations"])
+settings_router = APIRouter(prefix="/v2/assistant/automation-settings", tags=["automations"])
 
 
 def get_automation_service(db: AsyncSession = Depends(get_db)) -> AutomationService:
@@ -185,3 +198,29 @@ async def delete_automation(
 ) -> Response:
     await service.delete(user_id=user.id, household_id=system.household_id, automation_id=automation_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def get_settings_service(db: AsyncSession = Depends(get_db)) -> AutomationSettingsService:
+    return AutomationSettingsService(db)
+
+
+@settings_router.get("", response_model=AutomationSettingsOut, summary="Is automation paused for this home")
+async def get_automation_settings(
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: AutomationSettingsService = Depends(get_settings_service),
+) -> AutomationSettingsOut:
+    return await service.get(system.household_id)
+
+
+@settings_router.put("", response_model=AutomationSettingsOut, summary="Pause or resume all automation for this home")
+async def put_automation_settings(
+    payload: AutomationSettingsUpdate,
+    user: User = Depends(get_current_user),
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: AutomationSettingsService = Depends(get_settings_service),
+) -> AutomationSettingsOut:
+    """
+    Pausing stops every rule of the home, refuses new device actions and their confirmations, cancels the confirmations
+    already waiting and blocks commands still queued. Resuming lets rules run again; cancelled confirmations stay cancelled.
+    """
+    return await service.set_paused(household_id=system.household_id, user_id=user.id, paused=payload.paused)

@@ -1,19 +1,20 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import type { Automation } from '@/api/endpoints/automations'
 import { errorMessage } from '@/api/errors'
-import { useAppDispatch, useAppSelector } from '@/app/hooks'
-import { Badge, SampleBadge } from '@/components/app/Badge'
+import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
+import { ConfirmDialog } from '@/components/app/ConfirmDialog'
 import { PageHeader } from '@/components/app/PageHeader'
 import { EmptyState, ErrorState, Skeleton } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
 import { Toggle } from '@/components/ui/Toggle'
 import { GearIcon, PlusIcon, ShieldIcon, TrashIcon } from '@/components/ui/icons'
 import { useAutomationMutations, useAutomations } from '@/features/automation/queries'
-import { killSwitchChanged, selectKillSwitchStopped } from '@/features/ui/uiSlice'
-import { formatDay } from '@/lib/dates'
+import { fireTiming, timingWords } from '@/features/automation/ruleStatus'
+import { useAutomationSettings, useSetAutomationPaused } from '@/features/automation/settingsQueries'
+import { formatDay, formatTime } from '@/lib/dates'
 import { cn } from '@/lib/cn'
-import { SAMPLE } from '@/mocks'
 
 const STATUS_TONE = {
   active: 'green',
@@ -22,13 +23,110 @@ const STATUS_TONE = {
   rejected: 'red',
 } as const
 
+const STATUS_LABEL = {
+  active: 'active',
+  paused: 'paused',
+  pending_approval: 'waiting for approval',
+  rejected: 'rejected',
+} as const
+
+const when = (date: Date | string) => `${formatDay(date)}, ${formatTime(date)}`
+
+function KillSwitch() {
+  const settings = useAutomationSettings()
+  const setPaused = useSetAutomationPaused()
+  const [confirming, setConfirming] = useState(false)
+  const paused = settings.data?.paused ?? false
+  const cancelled = setPaused.data?.paused ? setPaused.data.cancelled_confirmations : 0
+
+  if (settings.isPending) return <Skeleton className="h-24 w-full" />
+  if (settings.isError)
+    return <ErrorState message={errorMessage(settings.error)} onRetry={() => void settings.refetch()} />
+
+  return (
+    <>
+      {paused && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 rounded-[14px] border border-danger/50 bg-danger/10 px-4 py-3 text-[13px] text-ink"
+        >
+          <ShieldIcon size={18} className="shrink-0 text-danger" />
+          <span>
+            Automation is paused for this home
+            {settings.data?.paused_at ? ` since ${when(settings.data.paused_at)}` : ''}. Rules are not running and
+            devices cannot be switched from Volta until you resume.
+            {cancelled > 0 &&
+              ` ${cancelled} waiting confirmation${cancelled === 1 ? ' was' : 's were'} cancelled.`}
+          </span>
+        </div>
+      )}
+      <Card>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-[15px] font-semibold text-ink">
+              {paused ? 'Automation paused' : 'Automation is running'}
+            </p>
+            <p className="mt-1 text-[12px] text-mute">
+              Rules watch your system and notify you with a ready action. Nothing switches until you confirm.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className={cn('text-[12px] font-semibold', paused ? 'text-danger' : 'text-success')}>
+              {paused ? 'PAUSED' : 'ON'}
+            </span>
+            <Toggle
+              checked={!paused}
+              onChange={(on) => (on ? setPaused.mutate(false) : setConfirming(true))}
+              label="Automation for this home"
+              size="lg"
+              danger
+            />
+          </div>
+        </div>
+        {setPaused.isError && (
+          <p role="alert" className="mt-3 text-[12px] text-danger">
+            {errorMessage(setPaused.error)}
+          </p>
+        )}
+      </Card>
+      <ConfirmDialog
+        open={confirming}
+        title="Pause all automation?"
+        confirmLabel="Pause automation"
+        danger
+        pending={setPaused.isPending}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false)
+          setPaused.mutate(true)
+        }}
+      >
+        Every rule for this home stops, device actions cannot be proposed or confirmed, and any confirmation
+        waiting for you is cancelled. Turn it back on any time.
+      </ConfirmDialog>
+    </>
+  )
+}
+
+function RuleTiming({ rule }: { rule: Automation }) {
+  const { lastFiredAt, cooldownUntil } = fireTiming(rule)
+  return (
+    <p className="mt-1 font-mono text-[10px] text-mute">
+      {lastFiredAt ? `Last fired ${when(lastFiredAt)}` : 'Not fired yet'}
+      {rule.fire_count > 0 && ` · ${rule.fire_count}× in total`}
+      {rule.status === 'active' &&
+        (cooldownUntil ? ` · can fire again after ${when(cooldownUntil)}` : ' · ready to fire')}
+    </p>
+  )
+}
+
 export default function AutomationPage() {
-  const dispatch = useAppDispatch()
-  const stopped = useAppSelector(selectKillSwitchStopped)
-  const [mode, setMode] = useState<string>('assisted')
   const { data, isPending, isError, error, refetch } = useAutomations()
   const { transition, remove } = useAutomationMutations()
-  const paused = data?.filter((a) => a.status === 'paused').length ?? 0
+  const [deleting, setDeleting] = useState<Automation | null>(null)
+  const settings = useAutomationSettings()
+  const homePaused = settings.data?.paused ?? false
+  const pausedCount = data?.filter((a) => a.status === 'paused').length ?? 0
 
   return (
     <>
@@ -36,88 +134,19 @@ export default function AutomationPage() {
         title="Automation"
         subtitle="Smart, but on your terms. Nothing runs without a rule you approved."
         actions={
-          <>
-            <Badge tone="green" dot>
-              Safety layer active
-            </Badge>
-            <Link
-              to="/app/automation/new"
-              className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-sunrise px-3.5 text-[12px] font-semibold text-obsidian"
-            >
-              <PlusIcon size={14} /> New rule
-            </Link>
-          </>
+          <Link
+            to="/app/automation/new"
+            className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-sunrise px-3.5 text-[12px] font-semibold text-obsidian"
+          >
+            <PlusIcon size={14} /> New rule
+          </Link>
         }
       />
-      {stopped && (
-        <div
-          role="alert"
-          className="mb-[14px] flex items-center gap-3 rounded-[14px] border border-danger/50 bg-danger/10 px-4 py-3 text-[13px] text-ink"
-        >
-          <ShieldIcon size={18} className="text-danger" />
-          All automation stopped. Turn the kill switch off to resume.
-        </div>
-      )}
       <div className="flex flex-col gap-[14px]">
-        <Card>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-[15px] font-semibold text-ink">
-                {stopped ? 'All automation stopped' : 'Automation is active'}
-              </p>
-              <p className="mt-1 text-[12px] text-mute">
-                Deterministic safety checks apply before any device command. Critical appliances are never
-                switched off.
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <span className={cn('text-[12px] font-semibold', stopped ? 'text-danger' : 'text-success')}>
-                {stopped ? 'STOPPED' : 'ON'}
-              </span>
-              <Toggle
-                checked={!stopped}
-                onChange={(on) => dispatch(killSwitchChanged(!on))}
-                label="Automation kill switch"
-                size="lg"
-                danger
-              />
-            </div>
-          </div>
-        </Card>
-        <div className="flex items-center justify-between">
-          <h2 className="text-[13px] font-semibold text-ink">Automation mode</h2>
-          <SampleBadge />
-        </div>
-        <section
-          aria-label="Automation mode"
-          className={cn(
-            'grid grid-cols-1 gap-[14px] sm:grid-cols-2 xl:grid-cols-4',
-            stopped && 'pointer-events-none opacity-50',
-          )}
-        >
-          {SAMPLE.automationModes.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              aria-pressed={mode === item.key}
-              onClick={() => setMode(item.key)}
-              className={cn(
-                'app-card flex min-h-[110px] flex-col items-start p-4 text-left transition-colors',
-                mode === item.key && 'border-volta/60 bg-volta/[0.06]',
-              )}
-            >
-              <span className="flex w-full items-center justify-between">
-                <span className="text-[14px] font-semibold text-ink">{item.title}</span>
-                {mode === item.key && <Badge tone="orange">Current</Badge>}
-              </span>
-              <span className="mt-2 text-[12px] text-mute">{item.body}</span>
-            </button>
-          ))}
-        </section>
+        <KillSwitch />
         <Card
-          title={data ? `${data.length} rules · ${paused} paused` : 'Rules'}
-
-          className={cn(stopped && 'opacity-50')}
+          title={data ? `${data.length} rules · ${pausedCount} paused` : 'Rules'}
+          className={cn(homePaused && 'opacity-60')}
         >
           {isPending ? (
             <Skeleton className="h-32 w-full" />
@@ -127,7 +156,7 @@ export default function AutomationPage() {
             <EmptyState
               icon={<GearIcon />}
               title="No rules yet"
-              body="Describe one in plain words and Suryaa will build it."
+              body="Describe one in plain words and Volta will build it for you to check."
               action={
                 <Link to="/app/automation/new" className="text-[12px] text-accent-ink">
                   Create your first rule →
@@ -139,15 +168,16 @@ export default function AutomationPage() {
               {data.map((rule) => (
                 <li key={rule.id} className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1">
-                    <p className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                    <p className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink">
                       {rule.name}
-                      <Badge tone={STATUS_TONE[rule.status]}>{rule.status.replace('_', ' ')}</Badge>
+                      <Badge tone={STATUS_TONE[rule.status]}>{STATUS_LABEL[rule.status]}</Badge>
                     </p>
                     <p className="mt-1 text-[12px] text-ink-2">{rule.summary}</p>
-                    <p className="mt-1 font-mono text-[10px] text-mute">
-                      {rule.last_fired_at ? `Last run ${formatDay(rule.last_fired_at)}` : 'Not run yet'} ·
-                      fired {rule.fire_count}×
-                    </p>
+                    <p className="mt-1 text-[11px] text-mute">{timingWords(rule)}</p>
+                    {rule.pause_reason && rule.status !== 'active' && (
+                      <p className="mt-1 text-[11px] text-accent-ink">{rule.pause_reason}</p>
+                    )}
+                    <RuleTiming rule={rule} />
                   </div>
                   <div className="flex items-center gap-2">
                     {rule.status === 'active' || rule.status === 'paused' ? (
@@ -157,10 +187,7 @@ export default function AutomationPage() {
                         onChange={(on) => transition.mutate({ id: rule.id, action: on ? 'resume' : 'pause' })}
                       />
                     ) : rule.status === 'pending_approval' ? (
-                      <Link
-                        to={`/app/automation/new?review=${rule.id}`}
-                        className="text-[12px] text-accent-ink"
-                      >
+                      <Link to={`/app/automation/new?review=${rule.id}`} className="text-[12px] text-accent-ink">
                         Review
                       </Link>
                     ) : null}
@@ -168,8 +195,10 @@ export default function AutomationPage() {
                       size="xs"
                       variant="ghost"
                       aria-label={`Delete ${rule.name}`}
-                      onClick={() => remove.mutate(rule.id)}
-                      disabled={remove.isPending}
+                      onClick={() => {
+                        remove.reset()
+                        setDeleting(rule)
+                      }}
                     >
                       <TrashIcon size={15} />
                     </Button>
@@ -178,11 +207,22 @@ export default function AutomationPage() {
               ))}
             </ul>
           )}
-          {(transition.isError || remove.isError) && (
-            <p className="mt-3 text-[12px] text-danger">{errorMessage(transition.error ?? remove.error)}</p>
-          )}
+          {transition.isError && <p className="mt-3 text-[12px] text-danger">{errorMessage(transition.error)}</p>}
         </Card>
       </div>
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Delete rule"
+        confirmLabel="Delete"
+        danger
+        pending={remove.isPending}
+        error={remove.isError ? errorMessage(remove.error) : null}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => deleting && remove.mutate(deleting.id, { onSuccess: () => setDeleting(null) })}
+      >
+        Delete “<span className="text-ink">{deleting?.name}</span>”? It stops watching your system and is removed for
+        good.
+      </ConfirmDialog>
     </>
   )
 }

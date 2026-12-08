@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -51,6 +51,25 @@ class AutomationRuleDef(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), default=_utcnow, nullable=False
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+
+class AutomationHomeSettings(Base):
+    """
+    The per-home automation kill switch. No row means "running": a home only gets a row once its owner pauses it.
+
+    While `paused` is true the executor evaluates no rule of the home, new device-action proposals and confirmations for it
+    are refused, and commands already queued for it are blocked at delivery. Resuming clears the flag and nothing else.
+    """
+
+    __tablename__ = "automation_home_settings"
+
+    household_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    paused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_by: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), default=_utcnow, onupdate=_utcnow, nullable=False
     )

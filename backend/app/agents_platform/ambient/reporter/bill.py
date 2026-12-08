@@ -20,6 +20,7 @@ def estimate_bill(
     flat_rate: float | None,
     export_credit: float | None,
     sanctioned_load_kw: float | None,
+    banked_units_in: float = 0.0,
 ) -> BillOut | None:
     """
     Price the metered import and export of the days that have data, on the tariff in force on the period's last day.
@@ -27,6 +28,9 @@ def estimate_bill(
     `days` is the number of days with data, so fixed charges and slab limits are prorated to the energy that was
     actually measured: a week with five days of readings is billed as five days, not as seven days with two empty ones.
     The tables are illustrative (`verified: false`), and the flag is carried to the report.
+
+    `banked_units_in` is the net-metering balance the previous monthly report carried out (0 for a weekly report). The
+    tariff engine applies it only when the tariff banks units, and says so in its warnings otherwise.
     """
     if totals.days_with_data <= 0:
         return None
@@ -38,6 +42,7 @@ def estimate_bill(
         export_kwh=Decimal(str(round(totals.export_kwh, 3))),
         days=min(totals.days_with_data, MAX_BILL_DAYS),
         sanctioned_load_kw=None if sanctioned_load_kw is None else Decimal(str(sanctioned_load_kw)),
+        banked_units_in=Decimal(str(round(max(0.0, banked_units_in), 3))),
     )
     bill = calculate_bill(usage, selection.table)
     return BillOut(
@@ -52,4 +57,6 @@ def estimate_bill(
         energy_charge_inr=float(bill.energy_charge_inr),
         fixed_charge_inr=float(bill.fixed_charge_inr),
         export_credit_inr=float(bill.export_credit_inr),
+        banked_units_in_kwh=round(float(usage.banked_units_in), 1),
+        banked_units_out_kwh=round(float(bill.banked_units_out_kwh), 1),
     )

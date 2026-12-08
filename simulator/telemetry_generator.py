@@ -70,6 +70,7 @@ class TelemetryGenerator:
         self._output_path: Path | None = None
         self._prev: dict[str, Any] | None = None
         self._daily: dict[str, Any] = self._empty_daily(None)
+        self._has_ev = self.config.has_ev_charger
 
     # ---- wiring ------------------------------------------------------------------
 
@@ -83,6 +84,8 @@ class TelemetryGenerator:
         self.load.config = config
         self.battery.config = config
         self.grid.config = config
+        self.load.building.config = config
+        self._has_ev = config.has_ev_charger
 
     async def apply_location(self, location: LocationRecord, ts: datetime) -> None:
         """Switch home coordinates/timezone and refresh weather for that place."""
@@ -212,6 +215,7 @@ class TelemetryGenerator:
             latitude=cfg.latitude,
             seed=cfg.household_seed,
             synthetic_weather=cfg.synthetic_weather,
+            has_ev_charger=self._has_ev,
         )
 
     def _battery_policy(self, period: str, grid_up: bool) -> tuple[float, float]:
@@ -327,7 +331,11 @@ class TelemetryGenerator:
 
         weather: WeatherRecord = await self.weather_client.get_weather(local, scenario)
         snap = self.solar.compute(local, weather, scenario)
-        demand_kw, device_readings = self.load.generate(local, weather, scenario)
+        # A hybrid inverter idles on battery/grid power while PV is off.
+        standby_kw = cfg.inverter_standby_kw if cfg.battery_present and snap.ac_kw <= 0.0 else 0.0
+        demand_kw, device_readings = self.load.generate(
+            local, weather, scenario, inverter_standby_kw=standby_kw
+        )
 
         outage_cause = grid_outage_cause(cfg, local, scenario)
         grid_up = outage_cause is None
@@ -353,12 +361,12 @@ class TelemetryGenerator:
             max_charge_kw=self.battery.max_charge_kw(),
             max_discharge_kw=max_discharge,
             grid_available=grid_up,
-            zero_export_mode=cfg.zero_export_mode,
+            zero_export_mode=cfg.export_blocked,
             zero_export_limit_kw=cfg.zero_export_limit_kw,
             battery_can_charge_from_grid=cfg.battery_can_charge_from_grid,
             grid_charge_kw=grid_charge_kw,
             export_limit_kw=volt_watt_cap,
-            backup_output_limit_kw=cfg.inverter_capacity_kw,
+            inverter_ac_limit_kw=cfg.inverter_capacity_kw,
         )
 
         actual_solar = flows.solar_to_home_kw + flows.solar_to_battery_kw + flows.solar_to_grid_kw
@@ -391,8 +399,6 @@ class TelemetryGenerator:
             home_consumption_kw=served_kw,
             grid_export_kw=float(grid_fields["grid_export_power_kw"]),
             battery_charge_kw=float(battery_fields["battery_charge_power_kw"]),
-            charge_efficiency=cfg.battery_charge_efficiency,
-            discharge_efficiency=cfg.battery_discharge_efficiency,
             tolerance_kw=cfg.energy_balance_tolerance_kw,
         )
 
@@ -405,7 +411,7 @@ class TelemetryGenerator:
         # Inverter status reflects what dispatch actually did.
         inverter_status = snap.inverter_status
         volt_watt_active = bool(
-            volt_watt_cap is not None and flows.solar_curtailed_kw > 0.01 and not cfg.zero_export_mode
+            volt_watt_cap is not None and flows.solar_curtailed_kw > 0.01 and not cfg.export_blocked
         )
         if anti_islanding and snap.ac_kw > 0:
             inverter_status = "anti_islanding_shutdown"
@@ -516,6 +522,9 @@ class TelemetryGenerator:
             "home_load_peak_today_kw": round(self.load.peak_today_kw, 4),
             "load_breakdown_kw": dict(self.load.last_breakdown),
             "occupancy_level": self.load.last_occupancy,
+            "indoor_temperature_c": (
+                round(self.load.last_indoor.indoor_c, 2) if self.load.last_indoor is not None else None
+            ),
             "shed_device_ids": shed_ids,
             # Battery
             "battery_power_kw": battery_fields["battery_power_kw"],
@@ -567,9 +576,8 @@ class TelemetryGenerator:
                 "panel_tilt_deg": round(cfg.tilt_deg, 1),
                 "panel_azimuth_deg": round(cfg.azimuth_deg, 1),
                 "grid_connected": cfg.grid_available,
-                "zero_export_mode": cfg.zero_export_mode,
+                "zero_export_mode": cfg.export_blocked,
             },
-            "system_losses_kw": balance.system_losses_kw,
             "warnings": list(balance.warnings),
             "location": self.home_location.model_dump(mode="json"),
         }

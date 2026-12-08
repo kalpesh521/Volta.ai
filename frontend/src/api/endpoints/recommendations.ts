@@ -14,11 +14,17 @@ export type Recommendation = {
   created_at: string
 }
 
+export type RecommendationAction = 'seen' | 'dismiss' | 'acted'
+
+/** Recommendations belong to one home: `householdId` picks it, null/omitted = the caller's primary home. */
 export const recommendationsApi = {
-  list: (status?: Recommendation['status']) =>
+  list: (householdId?: string | null, status?: Recommendation['status']) =>
     request<{ items: Recommendation[]; count: number }>('/v2/assistant/recommendations', {
-      query: { status, limit: 20 },
+      query: { household_id: householdId, status, limit: 20 },
     }),
-  mark: (id: string, action: 'seen' | 'dismiss' | 'acted') =>
-    request<Recommendation>(`/v2/assistant/recommendations/${id}/${action}`, { method: 'POST' }),
+  mark: (id: string, action: RecommendationAction, householdId?: string | null) =>
+    request<Recommendation>(`/v2/assistant/recommendations/${id}/${action}`, {
+      method: 'POST',
+      query: { household_id: householdId },
+    }),
 }

@@ -1,7 +1,9 @@
 """
   GET  /assistant/me/recommendations
-  GET  /assistant/notifications
+  GET  /assistant/notifications             (?limit, ?before, ?category=alert|update)
+  GET  /assistant/notifications/summary     unread alerts and updates
   POST /assistant/notifications/scan
+  POST /assistant/notifications/read-all    (?category=alert|update)
   POST /assistant/notifications/{notification_id}/read
   GET  /assistant/automations
   POST /assistant/automations
@@ -10,8 +12,10 @@
 Do not add `from __future__ import annotations` in this file.
 """
 import uuid
+from datetime import datetime
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from app.ai.config import ai_settings
 from app.core.deps import get_current_user
@@ -25,6 +29,8 @@ from app.modules.assistant.ops.schemas import (
     AutomationOut,
     AutomationResult,
     NotificationOut,
+    NotificationSummaryOut,
+    ReadAllOut,
     RecommendationOut,
 )
 from app.modules.assistant.ops.service import HomeOpsService
@@ -65,11 +71,33 @@ async def recommendations(
 
 @router.get("/notifications", response_model=list[NotificationOut], summary="List in-app alerts")
 async def list_notifications(
+    limit: int = Query(default=50, ge=1, le=100),
+    before: Optional[datetime] = Query(default=None, description="created_at of the last item of the previous page"),
+    category: Optional[Literal["alert", "update"]] = Query(default=None),
     current_user: User = Depends(get_current_user),
     system: SolarSystem = Depends(require_my_completed_system),
     service: HomeOpsService = Depends(get_home_ops),
 ) -> list[NotificationOut]:
-    return await service.list_notifications(system, current_user.id)
+    return await service.list_notifications(system, current_user.id, limit=limit, before=before, category=category)
+
+
+@router.get("/notifications/summary", response_model=NotificationSummaryOut, summary="Unread alert and update counts")
+async def notification_summary(
+    current_user: User = Depends(get_current_user),
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: HomeOpsService = Depends(get_home_ops),
+) -> NotificationSummaryOut:
+    return await service.notification_summary(system, current_user.id)
+
+
+@router.post("/notifications/read-all", response_model=ReadAllOut, summary="Mark every unread notification of the home read")
+async def read_all_notifications(
+    category: Optional[Literal["alert", "update"]] = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: HomeOpsService = Depends(get_home_ops),
+) -> ReadAllOut:
+    return ReadAllOut(updated=await service.mark_all_read(system, current_user.id, category=category))
 
 
 @router.post("/notifications/scan", response_model=list[NotificationOut], summary="Create alerts from live energy")

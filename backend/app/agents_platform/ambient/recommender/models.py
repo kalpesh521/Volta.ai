@@ -94,6 +94,42 @@ class HistorySummary:
         return min(100.0, self.avg_export_kwh / self.avg_solar_kwh * 100.0)
 
 
+class ExportSettlement(StrEnum):
+    """How the DISCOM settles exported units, which decides what a kWh kept at home is worth."""
+
+    NET_METERING = "net_metering"  # export offsets import 1:1 at retail: keeping a unit at home earns nothing extra
+    NET_BILLING = "net_billing"  # export paid at a feed-in rate below retail
+    GROSS = "gross"  # all generation sold at a feed-in rate; the home buys everything it uses
+    NO_EXPORT = "no_export"  # zero export: surplus is curtailed
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class HomeTraits:
+    """
+    What the home is, as far as advice goes. Rules whose value depends on it are gated here, so a home is never told
+    to do something that cannot save it anything. Unknown traits (`None` in the inputs) switch those rules off.
+    """
+
+    battery_present: bool = False
+    tod_tariff: bool = False  # the tariff prices hours differently (time-of-day bands)
+    export: ExportSettlement = ExportSettlement.UNKNOWN
+
+    @property
+    def evening_use_matters(self) -> bool:
+        """Evening grid use only costs more than daytime use with a battery to bridge it or a ToD tariff to price it."""
+        return self.battery_present or self.tod_tariff
+
+    @property
+    def self_consumption_pays(self) -> bool:
+        """
+        A unit used at home is worth more than a unit exported only when export earns less than retail: net billing,
+        zero export, or a ToD tariff (export credited off-peak, import bought on-peak). Under plain net metering export
+        offsets import one for one, and under gross metering every unit is sold anyway, so moving load cannot save money.
+        """
+        return self.tod_tariff or self.export in (ExportSettlement.NET_BILLING, ExportSettlement.NO_EXPORT)
+
+
 @dataclass(frozen=True)
 class RecommenderInputs:
     now: datetime  # timezone-aware
@@ -103,6 +139,7 @@ class RecommenderInputs:
     optimizer_allowed: bool  # the plan-tier verdict for the optimizer agent
     recent_keys: frozenset[str] = frozenset()  # dedupe keys issued within the dedupe window
     max_items: int = MAX_RECOMMENDATIONS
+    home: HomeTraits | None = None  # None: unknown, so the rules gated on it do not fire
 
 
 @dataclass(frozen=True)

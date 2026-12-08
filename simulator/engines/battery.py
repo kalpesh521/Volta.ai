@@ -7,6 +7,7 @@ ambiguous signed-power convention.
 
 Real-world behaviour modelled:
 - Usable capacity shrinks with state of health (SOH).
+- Power limits: min(configured max, hybrid inverter rating, C-rate × nameplate).
 - CC/CV taper: charge power falls off above `battery_taper_start_soc`.
 - Discharge derates in the last few % above the reserve.
 - Thermal mass: temperature moves toward (enclosure ambient + I²R heating)
@@ -14,6 +15,7 @@ Real-world behaviour modelled:
 - BMS temperature derate and an over-temperature fault (code 2) that clears
   after cooling; low-temperature charge block (code 0, derate only).
 - SOH falls with equivalent full cycles (cycle_life cycles → 80 %).
+- Small self-discharge (LFP ≈ 2 %/month) while the pack sits idle.
 - A home without a battery reports SOC 0, status "unavailable", no temperature.
 """
 
@@ -80,6 +82,16 @@ class BatteryEngine:
             return 0.2 if temp > 0.0 else 0.0
         return 1.0
 
+    def rated_power_kw(self, configured_kw: float) -> float:
+        """Continuous power the pack and the hybrid inverter allow."""
+        cfg = self.config
+        limits = [max(0.0, configured_kw)]
+        if cfg.inverter_capacity_kw > 0:
+            limits.append(cfg.inverter_capacity_kw)
+        if cfg.battery_c_rate > 0:
+            limits.append(cfg.battery_c_rate * cfg.battery_capacity_kwh)
+        return min(limits)
+
     def max_charge_kw(self) -> float:
         if not self.available:
             return 0.0
@@ -88,7 +100,7 @@ class BatteryEngine:
             return 0.0
         energy_cap = self.energy_headroom_kwh() / max(self.config.battery_charge_efficiency, 1e-6)
         power_cap = energy_cap / dt_h
-        limit = self.config.battery_max_charge_power_kw
+        limit = self.rated_power_kw(self.config.battery_max_charge_power_kw)
         taper_start = min(99.0, self.config.battery_taper_start_soc)
         if self.soc_percent > taper_start:
             limit *= max(0.05, (100.0 - self.soc_percent) / (100.0 - taper_start))
@@ -104,7 +116,7 @@ class BatteryEngine:
         floor = self.config.battery_minimum_soc_percent if floor_soc is None else floor_soc
         energy_ac = self.energy_available_kwh(floor) * self.config.battery_discharge_efficiency
         power_cap = energy_ac / dt_h
-        limit = self.config.battery_max_discharge_power_kw
+        limit = self.rated_power_kw(self.config.battery_max_discharge_power_kw)
         band = self.soc_percent - floor
         if band < 5.0:
             limit *= max(0.2, band / 5.0)
@@ -133,7 +145,11 @@ class BatteryEngine:
             heating_gain = 18.0
         if self.soh_percent < 80.0:
             heating_gain *= 1.5
-        rated = max(cfg.battery_max_charge_power_kw, cfg.battery_max_discharge_power_kw, 1e-6)
+        rated = max(
+            self.rated_power_kw(cfg.battery_max_charge_power_kw),
+            self.rated_power_kw(cfg.battery_max_discharge_power_kw),
+            1e-6,
+        )
         load = (charge_kw + discharge_kw) / rated
         target = enclosure + heating_gain * load * load + 1.0
         if self.temperature_c is None:
@@ -192,11 +208,19 @@ class BatteryEngine:
             fade_per_cycle = 20.0 / max(1, cfg.battery_cycle_life)
             self.soh_percent = max(50.0, self.soh_percent - fade_per_cycle * removed_kwh / nameplate)
 
+        if self.available and cfg.battery_self_discharge_percent_per_month > 0:
+            # The BMS sleeps at the floor, so the leak never drags SOC below it.
+            leak = cfg.battery_self_discharge_percent_per_month * dt_h / (30.0 * 24.0)
+            floor = min(self.soc_percent, cfg.battery_minimum_soc_percent)
+            self.soc_percent = max(floor, self.soc_percent - leak)
+
         self.charge_today_kwh += charge_kwh
         self.discharge_today_kwh += discharge_kwh
         self._update_temperature(weather, charge_kw, discharge_kw, scenario)
 
-        derate = self._thermal_derate(charging=True)
+        # Report the derate for the direction the pack is working in; an idle
+        # pack reports its charge acceptance (cold blocks charging only).
+        derate = self._thermal_derate(charging=discharge_kw <= 0.0)
         if self.fault_code:
             self.derate_reason = "over_temperature_fault"
         elif derate < 1.0 and self.temperature_c is not None and self.temperature_c > 30:

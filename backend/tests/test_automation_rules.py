@@ -42,7 +42,6 @@ from app.agents_platform.automation.dsl import AllOf, AnyOf, Compare, NotOf, Sch
 from app.agents_platform.automation.evaluator import eval_condition
 from app.agents_platform.automation.metrics import METRICS, read_metric, resolve_metric
 from app.agents_platform.automation.templates import TEMPLATES, render_notification
-from app.modules.assistant.domain.alerts import alerts_from_home
 
 UTC = timezone.utc
 T0 = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
@@ -201,7 +200,8 @@ class TestMetrics:
     def test_every_required_metric_exists_with_range_and_unit(self):
         required = {"battery.soc_percent", "battery.temperature_c", "solar.power_kw", "load.power_kw", "grid.import_kw",
                     "grid.export_kw", "grid.available", "battery.discharge_kw", "battery.charge_kw",
-                    "time.hour_local", "price.import_inr_per_kwh"}
+                    "time.hour_local", "price.import_inr_per_kwh",
+                    "surplus.export_and_charge_kw", "surplus.solar_minus_load_kw"}
         assert required == set(METRICS)
         for spec in METRICS.values():
             assert spec.min_value < spec.max_value and spec.unit and spec.description
@@ -1187,84 +1187,56 @@ class TestTemplatesAndMapping:
 
 
 class TestBuiltinAlertsParity:
-    """The engine's built-in rules must agree with `alerts_from_home` on the same readings."""
+    """The DSL view of the built-in alerts must agree with `domain/alerts.evaluate_home` on the same readings."""
+
+    PROFILE = dict(battery_present=True, reserve_percent=20.0, grid_connected=True, solar_kwp=4.0, sanctioned_load_kw=5.0)
 
     def test_builtin_rules_validate(self):
-        for rule in builtin_alert_rules():
+        for rule in builtin_alert_rules(sanctioned_load_kw=5.0):
             validate_rule(rule.model_dump(mode="json"), ValidationContext())
 
-    @pytest.mark.parametrize("soc", [None, 0.0, 5.0, 15.0, 15.1, 40.0])
-    @pytest.mark.parametrize("grid", [None, "connected", "outage", "off", "islanded", "Disconnected"])
-    @pytest.mark.parametrize("import_kw", [None, 0.0, 1.0, 1.01, 3.0])
-    def test_same_decisions_as_alerts_module(self, soc, grid, import_kw):
-        record = {"timestamp": T0, "battery_soc_percent": soc, "grid_status": grid, "grid_import_power_kw": import_kw}
-        reading = reading_from_record(record)
-        expected = {a.kind for a in alerts_from_home(
-            soc_percent=soc, reserve_percent=15.0, grid_status=grid, import_kw=import_kw, solar_kw=None,
-            radiation_wm2=None, data_quality=None, fault_code=None)}
-        rules = builtin_alert_rules(sustained_import_seconds=0)
-        _, firings = evaluate_all(rules, {}, reading, T0)
-        got = {{"builtin.low_battery": "low_battery", "builtin.grid_outage": "grid_outage",
-                "builtin.high_grid_import": "high_grid_import"}[f.rule_id] for f in firings}
-        assert got == expected & {"low_battery", "grid_outage", "high_grid_import"}
+    def test_the_import_rule_exists_only_with_a_sanctioned_load(self):
+        assert "builtin.high_grid_import" not in {r.id for r in builtin_alert_rules()}
+        assert "builtin.high_grid_import" in {r.id for r in builtin_alert_rules(sanctioned_load_kw=3.0)}
+
+    @pytest.mark.parametrize("soc", [0.0, 5.0, 24.9, 25.0, 25.1, 40.0])
+    @pytest.mark.parametrize("grid", ["available", "outage", "off", "islanded", "Disconnected"])
+    def test_same_decisions_as_the_alert_engine(self, soc, grid):
+        from app.modules.assistant.domain.alerts import AlertState, HomeAlertProfile, Observation, evaluate_home
+
+        record = {"timestamp": T0, "battery_soc_percent": soc, "grid_status": grid, "grid_import_power_kw": 0.0}
+        observation = Observation(reading_at=T0, data_quality="good", grid_status=grid, soc_percent=soc, import_kw=0.0)
+        drafts, _ = evaluate_home(HomeAlertProfile(**self.PROFILE), observation, AlertState(), T0)
+        expected = {d.kind for d in drafts} & {"low_battery", "grid_outage"}
+        _, firings = evaluate_all(builtin_alert_rules(reserve_percent=20.0), {}, reading_from_record(record), T0)
+        got = {{"builtin.low_battery": "low_battery", "builtin.grid_outage": "grid_outage"}[f.rule_id] for f in firings}
+        assert got == expected
 
     def test_the_thresholds_are_the_shared_constants_not_copies(self):
         from app.modules.assistant.domain import alerts
 
-        by_id = {r.id: r for r in builtin_alert_rules()}
-        assert by_id["builtin.low_battery"].trigger.value == alerts.LOW_BATTERY_FLOOR_PERCENT
-        assert by_id["builtin.high_grid_import"].trigger.value == alerts.HIGH_GRID_IMPORT_KW
-        params = {r.id: r.actions[0].params for r in builtin_alert_rules()}
-        assert params["builtin.high_grid_import"]["threshold_kw"] == alerts.HIGH_GRID_IMPORT_KW
-        assert params["builtin.low_battery"]["threshold_percent"] == alerts.LOW_BATTERY_FLOOR_PERCENT
-        # a home whose own reserve is higher than the floor raises the battery threshold in both engines
-        assert {r.id: r for r in builtin_alert_rules(reserve_percent=30.0)}["builtin.low_battery"].trigger.value == 30.0
+        by_id = {r.id: r for r in builtin_alert_rules(reserve_percent=30.0, sanctioned_load_kw=5.0)}
+        battery = by_id["builtin.low_battery"].trigger.conditions[1]
+        assert battery.value == 30.0 + alerts.LOW_BATTERY_MARGIN_PERCENT
+        assert by_id["builtin.high_grid_import"].trigger.value == alerts.HIGH_IMPORT_FRACTION * 5.0
+        assert by_id["builtin.high_grid_import"].for_seconds == alerts.HIGH_IMPORT_SUSTAIN_SECONDS
 
     def test_the_documented_thresholds_are_these_numbers(self):
-        """Sharing a constant keeps the two engines together; this pins what the product promises."""
         from app.modules.assistant.domain import alerts
 
-        assert (alerts.LOW_BATTERY_FLOOR_PERCENT, alerts.HIGH_GRID_IMPORT_KW) == (15.0, 1.0)
-        assert (alerts.LOW_SOLAR_RADIATION_WM2, alerts.LOW_SOLAR_OUTPUT_KW) == (500.0, 0.05)
+        assert (alerts.GRID_VOLTAGE_MIN_V, alerts.GRID_VOLTAGE_MAX_V) == (207.0, 253.0)
+        assert (alerts.GRID_FREQUENCY_MIN_HZ, alerts.GRID_FREQUENCY_MAX_HZ) == (49.5, 50.5)
+        assert (alerts.HIGH_IMPORT_FRACTION, alerts.HIGH_IMPORT_SUSTAIN_SECONDS) == (0.8, 900)
+        assert (alerts.LOW_BATTERY_MARGIN_PERCENT, alerts.LOW_BATTERY_REARM_PERCENT) == (5.0, 5.0)
+        assert alerts.UNDERPERFORMANCE_RATIO == 0.7 and alerts.INVERTER_OFFLINE_AFTER_SECONDS == 900
 
-        def kinds(**kw):
-            base = dict(soc_percent=None, reserve_percent=15.0, grid_status=None, import_kw=None, solar_kw=None, radiation_wm2=None,
-                        data_quality=None, fault_code=None)
-            return {a.kind for a in alerts_from_home(**{**base, **kw})}
-
-        assert "high_grid_import" not in kinds(import_kw=1.0) and "high_grid_import" in kinds(import_kw=1.01)
-        assert "low_battery" in kinds(soc_percent=15.0) and "low_battery" not in kinds(soc_percent=15.1)
-        assert "solar_generation_low" in kinds(solar_kw=0.04, radiation_wm2=500.0)
-        assert "solar_generation_low" not in kinds(solar_kw=0.05, radiation_wm2=500.0)
-
-    def test_the_rules_read_the_constant_at_build_time_not_a_copy_of_its_value(self, monkeypatch):
-        from app.agents_platform.automation import alert_rules
-
-        monkeypatch.setattr(alert_rules, "LOW_BATTERY_FLOOR_PERCENT", 25.0)
-        monkeypatch.setattr(alert_rules, "HIGH_GRID_IMPORT_KW", 2.5)
-        by_id = {r.id: r for r in alert_rules.builtin_alert_rules(reserve_percent=0.0)}
-        assert by_id["builtin.low_battery"].trigger.value == 25.0
-        assert by_id["builtin.high_grid_import"].trigger.value == 2.5
-
-    @pytest.mark.parametrize("delta", [-0.1, 0.0, 0.1])
-    def test_both_engines_agree_at_the_boundaries_of_the_shared_constants(self, delta):
-        from app.modules.assistant.domain import alerts
-
-        soc, import_kw = alerts.LOW_BATTERY_FLOOR_PERCENT + delta, alerts.HIGH_GRID_IMPORT_KW + delta
-        record = {"timestamp": T0, "battery_soc_percent": soc, "grid_status": "connected", "grid_import_power_kw": import_kw}
-        expected = {a.kind for a in alerts_from_home(
-            soc_percent=soc, reserve_percent=alerts.LOW_BATTERY_FLOOR_PERCENT, grid_status="connected", import_kw=import_kw,
-            solar_kw=None, radiation_wm2=None, data_quality=None, fault_code=None)}
-        _, firings = evaluate_all(builtin_alert_rules(sustained_import_seconds=0), {}, reading_from_record(record), T0)
-        ids = {"builtin.low_battery": "low_battery", "builtin.high_grid_import": "high_grid_import", "builtin.grid_outage": "grid_outage"}
-        assert {ids[f.rule_id] for f in firings} == expected & set(ids.values())
-
-    def test_builtin_alerts_are_edge_triggered_unlike_alerts_from_home(self):
-        series = soc_series([10] * 5)
-        rules = builtin_alert_rules()
+    def test_builtin_alerts_are_edge_triggered(self):
+        series = make_series(T0, 60, soc_percent=[10] * 5)
+        series = [Reading(timestamp=r.timestamp, soc_percent=r.soc_percent, grid_available=False) for r in series]
         states: dict = {}
         total = []
         for reading in series:
-            states, firings = evaluate_all(rules, states, reading, reading.timestamp)
+            states, firings = evaluate_all(builtin_alert_rules(), states, reading, reading.timestamp)
             total += [f.rule_id for f in firings]
-        assert total == ["builtin.low_battery"]
+        assert sorted(total) == ["builtin.grid_outage", "builtin.low_battery"]
+

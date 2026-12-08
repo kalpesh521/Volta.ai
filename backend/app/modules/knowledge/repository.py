@@ -67,13 +67,18 @@ class KnowledgeRepository:
         result = await self.db.execute(stmt.limit(1))
         return result.scalar_one_or_none()
 
-    async def list_for_user(self, user_id: uuid.UUID) -> list[KnowledgeDocument]:
-        result = await self.db.execute(
-            select(KnowledgeDocument)
-            .where(
-                KnowledgeDocument.scope == Scope.PRIVATE.value,
-                KnowledgeDocument.owner_user_id == user_id,
+    async def list_for_user(self, user_id: uuid.UUID, *, household_id: str | None = None) -> list[KnowledgeDocument]:
+        """With `household_id`: that home's documents and the ones tied to no home (uploaded before homes counted)."""
+        stmt = select(KnowledgeDocument).where(
+            KnowledgeDocument.scope == Scope.PRIVATE.value,
+            KnowledgeDocument.owner_user_id == user_id,
+        )
+        if household_id is not None:
+            stmt = stmt.where(
+                or_(KnowledgeDocument.household_id == household_id, KnowledgeDocument.household_id.is_(None))
             )
+        result = await self.db.execute(
+            stmt
             .options(selectinload(KnowledgeDocument.bill))
             .order_by(KnowledgeDocument.created_at.desc())
         )

@@ -5,6 +5,7 @@ import { SuryaaOrb } from '@/components/app/Brand'
 import { ErrorState } from '@/components/app/States'
 import { ApiError } from '@/api/errors'
 import { usePlatform } from '@/features/admin/queries'
+import { adminAccessOnError } from '@/features/admin/view'
 import { activeHomeStorageKey, resolveActiveHome } from '@/features/household/activeHome'
 import { householdSelected } from '@/features/household/householdSlice'
 import { useHousehold } from '@/features/household/useHousehold'
@@ -97,9 +98,13 @@ export function RequireOnboarded() {
   return <Outlet />
 }
 
+/**
+ * Admin-only routes. Only a definite 401/403 from the platform check sends the user back to /app;
+ * any other failure (network, 5xx) still renders the page, which shows its own degraded states.
+ */
 export function RequireAdmin() {
-  const { isPending, isError } = usePlatform()
+  const { isPending, isError, error } = usePlatform()
   if (isPending) return <Splash label="Checking access" />
-  if (isError) return <Navigate to="/app" replace />
+  if (isError && adminAccessOnError(error) === 'redirect') return <Navigate to="/app" replace />
   return <Outlet />
 }

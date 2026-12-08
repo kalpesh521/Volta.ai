@@ -186,8 +186,9 @@ class OnboardingRepository:
         discom: str | None,
         energy_charge_inr_per_kwh: Decimal,
         export_credit_inr_per_kwh: Decimal,
+        detail: dict[str, object] | None = None,
     ) -> GridConfig:
-        """Create or fully replace the grid record for this system."""
+        """Create or fully replace the grid record for this system. `detail` holds the optional tariff columns."""
         if system.grid_config:
             gc = system.grid_config
             gc.meter_type          = meter_type
@@ -208,6 +209,8 @@ class OnboardingRepository:
             )
             self.db.add(gc)
             system.grid_config = gc
+        for name, value in (detail or {}).items():
+            setattr(gc, name, value)
         await self.db.flush()
         return gc
 

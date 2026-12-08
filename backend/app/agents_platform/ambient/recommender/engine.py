@@ -7,7 +7,10 @@ of recent history. Output: at most three ranked recommendations.
 Rules, in the order they are applied (each is covered by a test):
 
 1. **Candidates.** Each rule reads numbers the engines already computed and writes deterministic wording from them.
-   A candidate whose numbers are missing or below its threshold is not produced.
+   A candidate whose numbers are missing or below its threshold is not produced. Two rules are also gated on the home
+   (`HomeTraits`), because otherwise they fire every day with nothing to gain: the evening-shortfall tip needs a battery
+   or a time-of-day tariff, and the self-consumption tip needs export to be worth less than retail (net billing, zero
+   export or ToD), never plain net metering or gross metering. Unknown traits keep both off.
 2. **Plan tier.** Candidates backed by the optimizer are dropped unless `optimizer_allowed`. The caller does not run the
    optimizer for a free home, and this gate drops its output even if it was passed in (defence in depth).
 3. **Dedupe.** A candidate whose key was issued recently (`recent_keys`) is dropped, and two candidates with the same key
@@ -23,6 +26,7 @@ the numbers, so "run the washing machine at 11:00" is the same advice tomorrow e
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -198,9 +202,14 @@ def _forecast_candidates(inputs: RecommenderInputs, t: Thresholds) -> list[Candi
         )
 
     deficit = facts.get("evening_deficit")
-    if isinstance(deficit, Mapping) and isinstance(deficit.get("deficit_kwh"), (int, float)) and deficit["deficit_kwh"] >= t.min_evening_deficit_kwh:
+    if (
+        inputs.home is not None
+        and inputs.home.evening_use_matters
+        and isinstance(deficit, Mapping) and isinstance(deficit.get("deficit_kwh"), (int, float)) and deficit["deficit_kwh"] >= t.min_evening_deficit_kwh
+    ):
+        start, end = _evening_window(deficit.get("window"))
         body = (
-            f"Between 18:00 and 23:00 your home may need about {deficit['deficit_kwh']:.1f} kWh more than solar provides. "
+            f"Between {start} and {end} your home may need about {deficit['deficit_kwh']:.1f} kWh more than solar provides. "
             "Avoid starting heavy appliances in the evening."
         )
         out.append(
@@ -213,7 +222,8 @@ def _forecast_candidates(inputs: RecommenderInputs, t: Thresholds) -> list[Candi
                 dedupe_key=dedupe_key(Kind.EVENING_SHORTFALL, "evening"),
                 valid_from=valid_from,
                 valid_until=valid_until,
-                facts={"evening_deficit": {"deficit_kwh": deficit["deficit_kwh"]}},
+                # The window is in the wording, so it is in the facts too: the grounding check verifies clock times.
+                facts={"evening_deficit": {"deficit_kwh": deficit["deficit_kwh"], "window": f"{start}-{end}"}},
             )
         )
 
@@ -249,7 +259,7 @@ def _forecast_candidates(inputs: RecommenderInputs, t: Thresholds) -> list[Candi
 
 def _history_candidates(inputs: RecommenderInputs, t: Thresholds) -> list[Candidate]:
     h = inputs.history
-    if h is None or h.days < 2:
+    if h is None or h.days < 2 or inputs.home is None or not inputs.home.self_consumption_pays:
         return []
     share = h.export_share_percent
     if share is None or share < t.min_export_share_percent or h.avg_export_kwh < t.min_avg_export_kwh:
@@ -316,3 +326,12 @@ def recommend(inputs: RecommenderInputs, thresholds: Thresholds = DEFAULT_THRESH
         dropped_as_duplicate=dropped_as_duplicate,
         dropped_by_cap=len(ranked) - len(kept),
     )
+
+
+_WINDOW = re.compile(r"(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})")
+
+
+def _evening_window(window: object) -> tuple[str, str]:
+    """The forecast's evening window ("18:00-23:00 local"), or the usual evening when it gives none."""
+    found = _WINDOW.search(window) if isinstance(window, str) else None
+    return (found.group(1), found.group(2)) if found else ("18:00", "23:00")

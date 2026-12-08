@@ -1,10 +1,19 @@
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import type { EnergyProfile, LiveEnergy } from '@/api/endpoints/energy'
 import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
 import { Skeleton } from '@/components/app/States'
 import { LockIcon } from '@/components/ui/icons'
-import type { ApplianceRow, CurveValues, NetworkModel, peakHour } from '@/features/energy/flowView'
+import {
+  GRID_FREQUENCY_RANGE_HZ,
+  GRID_VOLTAGE_RANGE_V,
+  rangeStatus,
+  solarShareText,
+  type ApplianceRow,
+  type NetworkModel,
+  type TodayKwh,
+  type peakHour,
+} from '@/features/energy/flowView'
 import {
   BATTERY_STATE_LABEL,
   GRID_STATE_LABEL,
@@ -18,7 +27,8 @@ import {
 import { cn } from '@/lib/cn'
 
 type Peak = ReturnType<typeof peakHour>
-type Today = (CurveValues & { readingCount: number }) | null | undefined
+/** Today's kWh from the daily summary Overview also reads; undefined while loading, null when there are none. */
+type Today = TodayKwh | null | undefined
 
 function Rows({ children }: { children: ReactNode }) {
   return <dl className="mt-4 flex flex-col divide-y divide-line text-[12px]">{children}</dl>
@@ -56,7 +66,7 @@ function Headline({ value, unit, caption }: { value: string; unit?: string; capt
 const peakText = (peak: Peak) =>
   peak ? `${peak.label}${peak.endLabel ? `–${peak.endLabel}` : ''} · ${formatKw(peak.kw)}` : 'None yet'
 
-const todayKwh = (today: Today, key: keyof CurveValues) =>
+const todayKwh = (today: Today, key: 'solar' | 'home' | 'gridImport' | 'gridExport') =>
   today === undefined ? <Skeleton className="inline-block h-3 w-14" /> : today ? formatKwh(today[key]) : '—'
 
 export function BatteryCard({
@@ -93,13 +103,17 @@ export function BatteryCard({
       )
   } else if (atReserve) {
     timing = 'At the reserve level — the battery keeps this charge for backup'
-  } else if (backup !== null) {
+  } else if (backup !== null && (flow.state === 'discharging' || model.grid?.state === 'outage')) {
     timing = (
       <>
         Lasts ~{formatDuration(backup)}
         {backup < 24 && <> · until {clockAfter(backup, now, timeZone)}</>}
       </>
     )
+  } else if (reservePct !== null && capacity > 0) {
+    // Idle on a grid-powered home: say what is in reserve, not a hypothetical "lasts until".
+    const above = Math.max(0, live.battery.energy_available_kwh - (capacity * reservePct) / 100)
+    timing = `Holding ${formatKwh(above)} above the ${Math.round(reservePct)}% reserve`
   }
 
   return (
@@ -129,7 +143,7 @@ export function BatteryCard({
       {timing && (
         <p className="mt-3 rounded-lg bg-surface-2/60 px-3 py-2 text-[12px] text-ink">
           {timing}
-          {flow.state !== 'charging' && !atReserve && reservePct !== null && (
+          {flow.state === 'discharging' && !atReserve && reservePct !== null && (
             <span className="mt-0.5 block text-[11px] text-mute">
               If the battery alone ran the home at today&apos;s current use, down to the{' '}
               {Math.round(reservePct)}% reserve.
@@ -200,12 +214,13 @@ export function SolarCard({
           model.solarKw === 0
             ? 'Not producing right now'
             : solarPercent !== null
-              ? `${Math.round(solarPercent)}% of your ${profile!.solar_capacity_kwp.toFixed(1)} kWp array`
+              ? solarShareText(solarPercent, profile!.solar_capacity_kwp)
               : undefined
         }
       />
       <Rows>
         <Row label="Generated today" value={todayKwh(today, 'solar')} />
+        {model.curtailedKw > 0 && <Row label="Held back now" value={formatKw(model.curtailedKw)} />}
         <Row
           label="Best hour (avg)"
           value={today === undefined ? <Skeleton className="inline-block h-3 w-20" /> : peakText(peak)}
@@ -224,9 +239,25 @@ export function SolarCard({
   )
 }
 
-export function GridCard({ live, model, today }: { live: LiveEnergy; model: NetworkModel; today: Today }) {
+const RANGE_NOTE = { low: 'below the 207 V minimum', high: 'above the 253 V maximum' } as const
+const FREQUENCY_NOTE = { low: 'below 49.5 Hz', high: 'above 50.5 Hz' } as const
+
+export function GridCard({
+  live,
+  model,
+  today,
+  exports,
+}: {
+  live: LiveEnergy
+  model: NetworkModel
+  today: Today
+  /** False for a "No export" meter: export figures are hidden. */
+  exports: boolean
+}) {
   const grid = model.grid!
   const flowing = grid.state === 'importing' || grid.state === 'exporting'
+  const voltage = rangeStatus(live.grid.voltage_v, GRID_VOLTAGE_RANGE_V)
+  const frequency = rangeStatus(live.grid.frequency_hz, GRID_FREQUENCY_RANGE_HZ)
   return (
     <Card
       title="Grid"
@@ -256,14 +287,22 @@ export function GridCard({ live, model, today }: { live: LiveEnergy; model: Netw
       />
       <Rows>
         <Row label="Imported today" value={todayKwh(today, 'gridImport')} />
-        <Row label="Exported today" value={todayKwh(today, 'gridExport')} />
+        {exports && <Row label="Exported today" value={todayKwh(today, 'gridExport')} />}
         <Row
           label="Voltage"
-          value={live.grid.voltage_v !== null ? `${Math.round(live.grid.voltage_v)} V` : 'Not reported'}
-          tone={live.grid.voltage_v === null ? 'mute' : undefined}
+          value={
+            live.grid.voltage_v === null
+              ? 'Not reported'
+              : `${Math.round(live.grid.voltage_v)} V${voltage && voltage !== 'ok' ? ` · ${RANGE_NOTE[voltage]}` : ''}`
+          }
+          tone={live.grid.voltage_v === null ? 'mute' : voltage && voltage !== 'ok' ? 'danger' : undefined}
         />
         {live.grid.frequency_hz !== null && (
-          <Row label="Frequency" value={`${live.grid.frequency_hz.toFixed(2)} Hz`} />
+          <Row
+            label="Frequency"
+            value={`${live.grid.frequency_hz.toFixed(2)} Hz${frequency && frequency !== 'ok' ? ` · ${FREQUENCY_NOTE[frequency]}` : ''}`}
+            tone={frequency && frequency !== 'ok' ? 'danger' : undefined}
+          />
         )}
       </Rows>
     </Card>
@@ -288,7 +327,8 @@ export function HomeCard({ model, today, peak }: { model: NetworkModel; today: T
   )
 }
 
-export function AppliancesCard({ rows }: { rows: ApplianceRow[] }) {
+/** Only rendered when at least one appliance is metered (see `anyMetered`). */
+export const AppliancesCard = memo(function AppliancesCard({ rows }: { rows: ApplianceRow[] }) {
   const anyMetered = rows.some((row) => row.state.kind === 'metered')
   return (
     <Card title="Your appliances">
@@ -341,4 +381,4 @@ export function AppliancesCard({ rows }: { rows: ApplianceRow[] }) {
       )}
     </Card>
   )
-}
+})

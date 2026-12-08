@@ -1,15 +1,20 @@
+import { useMutation } from '@tanstack/react-query'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
+import { authApi, type User } from '@/api/endpoints/auth'
 import { errorMessage } from '@/api/errors'
-import { useAppSelector } from '@/app/hooks'
+import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
+import { Field, Input, PasswordInput } from '@/components/app/Field'
 import { Skeleton, Spinner } from '@/components/app/States'
 import { Button, ButtonLink } from '@/components/ui/Button'
-import { HomeIcon, PlusIcon } from '@/components/ui/icons'
-import { selectUser } from '@/features/auth/authSlice'
+import { EditIcon, HomeIcon, PlusIcon } from '@/components/ui/icons'
+import { selectUser, tokenReceived, userUpdated } from '@/features/auth/authSlice'
 import { ADD_HOME_PATH, homeLabel, homeSystemLabel } from '@/features/household/activeHome'
 import { useHomesView, useSwitchHome } from '@/features/household/useHomesView'
 import { useHomeMutations, useHomes, useOnboardingSummary } from '@/features/onboarding/queries'
+import { NAME_MAX, nameError, PASSWORD_MAX, passwordChangeError } from '@/features/settings/account'
 import { cn } from '@/lib/cn'
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
@@ -114,8 +119,157 @@ function YourHomes() {
   )
 }
 
+function NameEditor({ user, onDone }: { user: User; onDone: () => void }) {
+  const dispatch = useAppDispatch()
+  const [name, setName] = useState(user.name)
+  const [touched, setTouched] = useState(false)
+  const save = useMutation({
+    mutationFn: (next: string) => authApi.updateProfile({ name: next.trim() }),
+    onSuccess: (updated) => {
+      dispatch(userUpdated(updated))
+      onDone()
+    },
+  })
+  const error = touched ? nameError(name) : null
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    setTouched(true)
+    if (nameError(name) === null) save.mutate(name)
+  }
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-3 py-3" noValidate>
+      <Field label="Name" error={error ?? undefined}>
+        {(id, describedBy) => (
+          <Input
+            id={id}
+            value={name}
+            maxLength={NAME_MAX}
+            autoComplete="name"
+            aria-invalid={!!error}
+            aria-describedby={describedBy}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+          />
+        )}
+      </Field>
+      {save.isError && (
+        <p role="alert" className="text-[12px] text-danger">
+          {errorMessage(save.error, 'We couldn’t save your name. Please try again.')}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button type="submit" size="xs" disabled={save.isPending} icon={save.isPending ? <Spinner className="size-3" /> : undefined}>
+          Save
+        </Button>
+        <Button size="xs" variant="ghost" disabled={save.isPending} onClick={onDone}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+const EMPTY_PASSWORDS = { current: '', next: '', confirm: '' }
+
+function PasswordCard({ user }: { user: User }) {
+  const dispatch = useAppDispatch()
+  const [open, setOpen] = useState(false)
+  const [form, setForm] = useState(EMPTY_PASSWORDS)
+  const [touched, setTouched] = useState(false)
+  const [done, setDone] = useState(false)
+  const change = useMutation({
+    mutationFn: () => authApi.changePassword({ current_password: form.current, new_password: form.next }),
+    onSuccess: ({ access_token }) => {
+      dispatch(tokenReceived(access_token))
+      setForm(EMPTY_PASSWORDS)
+      setTouched(false)
+      setOpen(false)
+      setDone(true)
+    },
+  })
+  const error = touched ? passwordChangeError(form) : null
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((prev) => ({ ...prev, [key]: e.target.value }))
+
+  if (!user.has_password)
+    return (
+      <Card title="Password">
+        <p className="text-[12px] text-ink-2">
+          You sign in with Google, so there is no Volta password to change. To add one, sign out and use
+          “Forgot password” on the sign-in page with your email.
+        </p>
+      </Card>
+    )
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    setTouched(true)
+    if (passwordChangeError(form) === null) change.mutate()
+  }
+
+  return (
+    <Card
+      title="Password"
+      action={
+        !open && (
+          <Button size="xs" variant="subtle" onClick={() => (setOpen(true), setDone(false))}>
+            Change password
+          </Button>
+        )
+      }
+    >
+      {!open ? (
+        <p className="text-[12px] text-ink-2">
+          {done
+            ? 'Password changed. You’ve been signed out everywhere else.'
+            : 'Changing your password signs you out on every other device.'}
+        </p>
+      ) : (
+        <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
+          <Field label="Current password">
+            {(id) => (
+              <PasswordInput id={id} autoComplete="current-password" value={form.current} onChange={set('current')} maxLength={PASSWORD_MAX} />
+            )}
+          </Field>
+          <Field label="New password" hint="At least 8 characters.">
+            {(id, describedBy) => (
+              <PasswordInput id={id} autoComplete="new-password" value={form.next} onChange={set('next')} aria-describedby={describedBy} maxLength={PASSWORD_MAX} />
+            )}
+          </Field>
+          <Field label="Confirm new password">
+            {(id) => (
+              <PasswordInput id={id} autoComplete="new-password" value={form.confirm} onChange={set('confirm')} maxLength={PASSWORD_MAX} />
+            )}
+          </Field>
+          {(error || change.isError) && (
+            <p role="alert" className="text-[12px] text-danger">
+              {error ?? errorMessage(change.error, 'We couldn’t change your password. Please try again.')}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button type="submit" size="xs" disabled={change.isPending} icon={change.isPending ? <Spinner className="size-3" /> : undefined}>
+              Change password
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={change.isPending}
+              onClick={() => (setOpen(false), setForm(EMPTY_PASSWORDS), setTouched(false))}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </Card>
+  )
+}
+
 export default function ProfileSettings() {
   const user = useAppSelector(selectUser)
+  const [editing, setEditing] = useState(false)
   const { data: summary, isPending } = useOnboardingSummary()
   const { data: homes } = useHomes()
   const system = summary?.system
@@ -134,22 +288,34 @@ export default function ProfileSettings() {
             )
           }
         >
-          <dl>
-            <Row label="Name" value={user?.name} />
-            <Row label="Email" value={user?.email} />
-            <Row label="Role" value="Owner" />
-            <Row
-              label="Member since"
-              value={
-                user
-                  ? new Date(user.created_at).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
-                  : '—'
-              }
-            />
-          </dl>
-          <p className="mt-3 text-[11px] text-mute">
-            Name and password changes are coming soon. Use “Forgot password” on the sign-in page to reset it.
-          </p>
+          {editing && user ? (
+            <NameEditor user={user} onDone={() => setEditing(false)} />
+          ) : (
+            <dl>
+              <Row
+                label="Name"
+                value={
+                  <span className="inline-flex items-center gap-2">
+                    {user?.name}
+                    {user && (
+                      <Button size="xs" variant="ghost" aria-label="Edit name" onClick={() => setEditing(true)}>
+                        <EditIcon size={14} />
+                      </Button>
+                    )}
+                  </span>
+                }
+              />
+              <Row label="Email" value={user?.email} />
+              <Row
+                label="Member since"
+                value={
+                  user
+                    ? new Date(user.created_at).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
+                    : '—'
+                }
+              />
+            </dl>
+          )}
         </Card>
         <Card title="Current home">
           {isPending ? (
@@ -171,11 +337,12 @@ export default function ProfileSettings() {
                     : 'None'
                 }
               />
-              <Row label="Homes on account" value={homes?.homes.length ?? 1} />
+              {homes && <Row label="Homes on account" value={homes.homes.length} />}
             </dl>
           )}
         </Card>
       </div>
+      {user && <PasswordCard user={user} />}
       <YourHomes />
       <Card title="Re-run system setup">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

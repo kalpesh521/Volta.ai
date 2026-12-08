@@ -77,6 +77,8 @@ class ActionRuntime:
     publisher: CommandPublisher
     settings: Settings
     active_commands: frozenset[tuple[str, str]] = field(default_factory=frozenset)
+    # The home's automation kill switch, read when the graph is invoked: a paused home never publishes.
+    home_paused: bool = False
 
 
 def build_action_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
@@ -179,7 +181,7 @@ def confirm_node(state: dict) -> dict[str, Any]:
 
 async def publish_node(state: dict, runtime: Runtime[ActionRuntime]) -> dict[str, Any]:
     settings = runtime.context.settings
-    if settings.DEVICE_KILL_SWITCH or not settings.DEVICE_CONTROL_ENABLED:
+    if settings.DEVICE_KILL_SWITCH or not settings.DEVICE_CONTROL_ENABLED or runtime.context.home_paused:
         checks = dict(state.get("checks") or {})
         checks["kill_switch"] = "blocked"
         return {"decision": "reject", "reasons": ["kill_switch"], "checks": checks, "command_id": None}

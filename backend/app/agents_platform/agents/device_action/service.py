@@ -22,8 +22,10 @@ from app.agents_platform.agents.device_action.publisher import CommandPublisher
 from app.agents_platform.agents.device_action.parse import parse_control_request
 from app.agents_platform.agents.device_action.safety import LEVEL_COMMAND, explain
 from app.agents_platform.agents.device_action.schemas import ActionResponse
+from app.agents_platform.automation.home_settings import PAUSED_MESSAGE, PAUSED_REASON, HomeAutomationPausedError, is_home_paused
 from app.modules.energy.service import EnergyService
 from app.modules.onboarding.models import SolarSystem
+from app.modules.onboarding.repository import OnboardingRepository
 from langgraph.graph.state import CompiledStateGraph
 
 logger = logging.getLogger("volta.actions")
@@ -63,6 +65,8 @@ class ActionService:
     async def propose(self, system: SolarSystem, user_id: uuid.UUID, question: str) -> ActionResponse:
         if system.user_id != user_id:
             raise ForbiddenError("This home is not yours.")
+        if await is_home_paused(self._db, system.household_id):
+            return await self._refuse_paused(system, user_id, question)
         proposal_id = uuid.uuid4().hex
         state = await self._invoke(
             system,
@@ -134,10 +138,13 @@ class ActionService:
         rejected: bool,
     ) -> ActionResponse:
         proposal = await self._owned(proposal_id, user_id, system.household_id)
+        system = await self._proposal_home(proposal, system)
         if proposal.status != AWAITING:
             raise ProposalExpiredError("This action is no longer waiting for confirmation.")
         if _is_expired(proposal.expires_at):
             raise ProposalExpiredError()
+        if confirmed and await is_home_paused(self._db, system.household_id):
+            raise HomeAutomationPausedError()
         # A finished thread has no pending step, so a second resume can never publish again,
         # even if the database row was rolled back after the first one.
         snapshot = await self._graph.aget_state({"configurable": {"thread_id": proposal_id}})
@@ -187,12 +194,27 @@ class ActionService:
             publisher=OutboxPublisher(self._db) if settings.DEVICE_COMMAND_OUTBOX_ENABLED else self._publisher,
             settings=settings,
             active_commands=await self._active_commands(system.household_id),
+            home_paused=await is_home_paused(self._db, system.household_id),
         )
         return await self._graph.ainvoke(
             payload,
             context=runtime,
             config={"configurable": {"thread_id": proposal_id}, "recursion_limit": 15},
         )
+
+    async def _refuse_paused(self, system: SolarSystem, user_id: uuid.UUID, question: str) -> ActionResponse:
+        """The home's automation kill switch is on: record the request as refused, without running the graph."""
+        response = ActionResponse(
+            proposal_id=uuid.uuid4().hex,
+            status="rejected",
+            reasons=[PAUSED_REASON],
+            checks={PAUSED_REASON: "blocked"},
+            message=PAUSED_MESSAGE,
+        )
+        await self._save(response, user_id=user_id, household_id=system.household_id, question=question, expires_at=None)
+        await self._audit(response, user_id=user_id, household_id=system.household_id, event="safety_rejected")
+        ACTION_PROPOSALS.labels(status=response.status).inc()
+        return response
 
     async def _claim(self, proposal_id: str) -> bool:
         """Atomically move AWAITING to CONFIRMING. False means another request got there first."""
@@ -301,11 +323,33 @@ class ActionService:
         )
 
     async def _owned(self, proposal_id: str, user_id: uuid.UUID, household_id: str) -> ActionProposal:
+        """
+        The caller's proposal. It may belong to another of the caller's homes than the requested one (a proposal made in
+        `/v2/assistant/{household_id}/ask/stream` confirmed from a screen that sent no home): that home must still be
+        the caller's today. Anyone else's proposal, or one for a home the caller no longer owns, is "not found".
+        """
         result = await self._db.execute(select(ActionProposal).where(ActionProposal.id == proposal_id))
         proposal = result.scalar_one_or_none()
-        if proposal is None or proposal.user_id != user_id or proposal.household_id != household_id:
+        if proposal is None or proposal.user_id != user_id:
+            raise ProposalExpiredError("Action not found.")
+        if proposal.household_id != household_id and await self._owned_home(proposal.household_id, user_id) is None:
             raise ProposalExpiredError("Action not found.")
         return proposal
+
+    async def _owned_home(self, household_id: str, user_id: uuid.UUID) -> SolarSystem | None:
+        """That home if the user owns it and finished onboarding it, else None."""
+        # The same loader the access dependency uses, so the graph sees battery/grid config already loaded.
+        home = await OnboardingRepository(self._db).get_system_by_household(household_id)
+        return home if home is not None and home.user_id == user_id and home.is_complete else None
+
+    async def _proposal_home(self, proposal: ActionProposal, requested: SolarSystem) -> SolarSystem:
+        """The home a proposal is resumed against: always its own, so checks and commands target the right house."""
+        if proposal.household_id == requested.household_id:
+            return requested
+        home = await self._owned_home(proposal.household_id, proposal.user_id)
+        if home is None:
+            raise ProposalExpiredError("Action not found.")
+        return home
 
 
 def _utcnow() -> datetime:

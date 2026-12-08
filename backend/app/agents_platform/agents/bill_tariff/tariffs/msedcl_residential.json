@@ -1,0 +1,30 @@
+{
+  "id": "msedcl-residential",
+  "version": "illustrative-2025",
+  "discom": "MSEDCL",
+  "category": "residential",
+  "effective_from": "2025-04-01",
+  "effective_to": null,
+  "currency": "INR",
+  "preset_label": "MSEDCL (Maharashtra) LT-I residential",
+  "slabs": [
+    {"up_to_units": 100, "rate": 5.74},
+    {"up_to_units": 300, "rate": 11.03},
+    {"up_to_units": 500, "rate": 15.13},
+    {"up_to_units": null, "rate": 17.15}
+  ],
+  "fixed_charge_per_month": 130,
+  "sanctioned_load_charge_per_kw": null,
+  "tod_bands": [
+    {"name": "night", "start": "00:00", "end": "09:00", "adjust_inr_per_kwh": 0},
+    {"name": "solar_hours", "start": "09:00", "end": "17:00", "adjust_inr_per_kwh": -0.8},
+    {"name": "evening", "start": "17:00", "end": "24:00", "adjust_inr_per_kwh": 0}
+  ],
+  "fuel_adjustment_per_kwh": 0.35,
+  "duty_percent": 16,
+  "duty_on": "energy_fixed_fac",
+  "billing_cycle": "monthly",
+  "export": {"mode": "net_metering", "credit_per_kwh": 0, "bank_units": true, "surplus_settlement_per_kwh": 2.9},
+  "source": "Illustrative values close to the MSEDCL residential order (energy plus wheeling charge per slab). Replace with the official tariff order: check your latest tariff order and your bill before relying on them.",
+  "verified": false
+}

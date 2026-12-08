@@ -7,6 +7,7 @@ document deletes its chunks, so the vectors go with it.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import uuid
@@ -15,7 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from app.modules.knowledge.bills import extract_bill_fields
-from app.modules.knowledge.chunking import chunk_pages, embed_input
+from app.modules.knowledge.chunking import TextChunk, chunk_pages, embed_input
 from app.modules.knowledge.embeddings import Embedder
 from app.modules.knowledge.enums import (
     ADMIN_DOC_TYPES,
@@ -32,11 +33,11 @@ from app.modules.knowledge.errors import (
     KnowledgeNotFoundError,
     KnowledgeRejectedError,
 )
-from app.modules.knowledge.extract import ALLOWED_SUFFIXES, extract_pages
+from app.modules.knowledge.extract import ALLOWED_SUFFIXES, MAX_PDF_PAGES, PageText, TooManyPagesError, extract_pages
 from app.modules.knowledge.models import BillExtraction, KnowledgeChunk, KnowledgeDocument, KnowledgeReview
 from app.modules.knowledge.repository import KnowledgeRepository, bill_payload
 from app.modules.knowledge.retrieval import gap_kind, infer_doc_types, rank_passages
-from app.modules.knowledge.safety import screen_chunk
+from app.modules.knowledge.safety import ChunkScreen, screen_chunk
 from app.modules.knowledge.schemas import BillOut, DocumentOut, ReviewOut, VersionOut
 from app.modules.knowledge.storage import DocumentStorage
 
@@ -138,8 +139,13 @@ class KnowledgeService:
         )
         return await self._to_out(document, include_history=False)
 
-    async def list_private(self, user_id: uuid.UUID) -> list[DocumentOut]:
-        rows = await self._repo.list_for_user(user_id)
+    async def list_private(self, user_id: uuid.UUID, household_id: str | None = None) -> list[DocumentOut]:
+        """
+        The user's documents. With `household_id` (which must be theirs): that home's documents plus the ones not tied
+        to any home, which were uploaded before documents were per home and so belong to every home.
+        """
+        await self._assert_household(user_id, household_id)
+        rows = await self._repo.list_for_user(user_id, household_id=household_id)
         return [await self._to_out(row, include_history=False) for row in rows]
 
     async def list_shared(self, status: str | None) -> list[DocumentOut]:
@@ -314,23 +320,8 @@ class KnowledgeService:
         suffix = _suffix(filename)
         if suffix not in ALLOWED_SUFFIXES:
             raise KnowledgeRejectedError("Upload a PDF, TXT, or Markdown file.")
-        try:
-            pages = extract_pages(filename, data)
-        except Exception as exc:
-            raise KnowledgeRejectedError("The file could not be read as text.") from exc
-        if not pages:
-            raise KnowledgeRejectedError("No text could be extracted from this file.")
-        chunks = chunk_pages(pages, size=self._chunk_chars, overlap=self._chunk_overlap)
-        if not chunks:
-            raise KnowledgeRejectedError("No text could be extracted from this file.")
-        if len(chunks) > _MAX_CHUNKS:
-            raise KnowledgeRejectedError("This document is too long to index. Split it and upload the parts.")
-        # Screen before anything is embedded or stored: personal data is masked, instruction-like text is scored.
-        screens = [screen_chunk(chunk.text, quarantine_score=self._quarantine_score) for chunk in chunks]
-        if all(screen.quarantined for screen in screens):
-            raise KnowledgeRejectedError(
-                "This document is made of instructions aimed at AI systems, not of content, so it cannot be used."
-            )
+        # Parsing, chunking and screening are CPU work: run them in a worker thread, not on the event loop.
+        pages, chunks, screens = await asyncio.to_thread(self._prepare, filename, data)
 
         scope = scope_for(doc_type)
         digest = hashlib.sha256(data).hexdigest()
@@ -427,6 +418,31 @@ class KnowledgeService:
         )
         return document
 
+    def _prepare(self, filename: str, data: bytes) -> tuple[list[PageText], list[TextChunk], list[ChunkScreen]]:
+        """Text pages, chunks and their screens for an upload, or a KnowledgeRejectedError a homeowner can act on."""
+        try:
+            pages = extract_pages(filename, data, max_pages=MAX_PDF_PAGES)
+        except TooManyPagesError as exc:
+            raise KnowledgeRejectedError(
+                f"This PDF has {exc.pages} pages. Upload one with at most {exc.limit} pages."
+            ) from exc
+        except Exception as exc:
+            raise KnowledgeRejectedError("The file could not be read as text.") from exc
+        if not pages:
+            raise KnowledgeRejectedError("No text could be extracted from this file.")
+        chunks = chunk_pages(pages, size=self._chunk_chars, overlap=self._chunk_overlap)
+        if not chunks:
+            raise KnowledgeRejectedError("No text could be extracted from this file.")
+        if len(chunks) > _MAX_CHUNKS:
+            raise KnowledgeRejectedError("This document is too long to index. Split it and upload the parts.")
+        # Screen before anything is embedded or stored: personal data is masked, instruction-like text is scored.
+        screens = [screen_chunk(chunk.text, quarantine_score=self._quarantine_score) for chunk in chunks]
+        if all(screen.quarantined for screen in screens):
+            raise KnowledgeRejectedError(
+                "This document is made of instructions aimed at AI systems, not of content, so it cannot be used."
+            )
+        return pages, chunks, screens
+
     async def _publish(self, document: KnowledgeDocument) -> None:
         document.status = ReviewStatus.PUBLISHED.value
         if DocType(document.doc_type) in AUTO_SUPERSEDE:
@@ -443,9 +459,17 @@ class KnowledgeService:
             row.status = ReviewStatus.SUPERSEDED.value
 
     async def _delete(self, document: KnowledgeDocument) -> None:
-        key = document.storage_key
+        """
+        Commit the row deletion first, then remove the file. A failed commit therefore never leaves a row pointing at
+        a missing file; a failed file removal only leaves an orphan file, which is logged.
+        """
+        document_id, key = document.id, document.storage_key
         await self._repo.delete(document)
-        self._storage.delete(key)
+        await self._repo.db.commit()
+        try:
+            self._storage.delete(key)
+        except (OSError, ValueError):
+            logger.warning("knowledge file left behind after delete id=%s key=%s", document_id, key, exc_info=True)
 
     async def _assert_household(self, user_id: uuid.UUID, household_id: str | None) -> None:
         if not household_id:
@@ -511,6 +535,8 @@ class KnowledgeService:
             doc_type=document.doc_type,
             status=document.status,
             title=document.title,
+            filename=document.original_filename,
+            household_id=document.household_id,
             brand=document.brand,
             discom=document.discom,
             effective_date=document.effective_date,

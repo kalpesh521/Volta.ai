@@ -13,7 +13,8 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.config import settings
-from app.core.exceptions import EnergyNotFoundError
+from app.core.exceptions import AppError, EnergyNotFoundError
+from app.modules.assistant.domain.alerts import GRID_OUTAGE_STATES
 from app.modules.energy.daily_aggregate import (
     WindowAggregate,
     aggregate_records,
@@ -21,6 +22,7 @@ from app.modules.energy.daily_aggregate import (
     coverage_ratio,
     expected_minutes,
     is_partial,
+    tick_interval_hours,
 )
 from app.modules.energy.hourly_aggregate import (
     HourAggregate,
@@ -38,6 +40,7 @@ from app.modules.energy.profile import build_simulator_profile
 from app.modules.energy.schemas import (
     AssistantContextOut,
     BatteryStatusOut,
+    DailyRangeOut,
     DailySummaryOut,
     DevicesOut,
     EnergyFlows,
@@ -60,7 +63,14 @@ from app.modules.onboarding.models import SolarSystem
 
 logger = logging.getLogger("volta.energy")
 
-_DEFAULT_INTERVAL_HOURS = 60.0 / 3600.0
+# Zone of a home's calendar day before its first reading names one (onboarding stores Indian homes).
+DEFAULT_HOME_TIMEZONE = "Asia/Kolkata"
+
+# Longest span one daily-range request may cover.
+MAX_DAILY_RANGE_DAYS = 31
+
+# Recover the tick length from interval kWh / kW (shared with the coverage maths).
+infer_interval_hours = tick_interval_hours
 
 
 def _round_kwh(value: float) -> float:
@@ -70,24 +80,6 @@ def _round_kwh(value: float) -> float:
 def _extra(record: TelemetryRecord) -> dict[str, Any]:
     extra = record.model_extra or {}
     return extra if isinstance(extra, dict) else {}
-
-
-def infer_interval_hours(record: TelemetryRecord) -> float:
-    """
-    Recover the tick length so charge/discharge kWh can be derived from kW.
-
-    Prefer solar or load interval energy / power (what the simulator already
-    computed). Fall back to one simulated minute.
-    """
-    if record.solar_power_kw > 1e-6:
-        hours = record.solar_energy_interval_kwh / record.solar_power_kw
-        if 0 < hours <= 1.0:
-            return hours
-    if record.home_load_power_kw > 1e-6:
-        hours = record.home_consumption_interval_kwh / record.home_load_power_kw
-        if 0 < hours <= 1.0:
-            return hours
-    return _DEFAULT_INTERVAL_HOURS
 
 
 def apply_energy_balance(record: TelemetryRecord, tolerance_kw: float) -> TelemetryRecord:
@@ -152,13 +144,15 @@ def _live_text(record: TelemetryRecord) -> str:
     )
 
 
-def _household_tz(record: TelemetryRecord) -> tzinfo:
+def _household_tz(record: TelemetryRecord, system: SolarSystem | None = None) -> tzinfo:
     """
     Zone that defines the household's calendar day.
 
     Prefer the IANA zone on the tick's location (e.g. Asia/Kolkata) so day
     boundaries do not depend on how a producer serialised the timestamp
-    (a UTC "Z" tick would otherwise make the day start at 05:30 IST).
+    (a UTC "Z" tick would otherwise make the day start at 05:30 IST). Without
+    one, a real local offset on the timestamp is used; a UTC timestamp says
+    nothing about the home, so the home's own zone applies (`_home_tz`).
     """
     loc = _extra(record).get("location")
     if isinstance(loc, dict):
@@ -168,7 +162,33 @@ def _household_tz(record: TelemetryRecord) -> tzinfo:
                 return ZoneInfo(name.strip())
             except (ZoneInfoNotFoundError, ValueError):
                 logger.warning("unknown household timezone %r", name)
-    return record.timestamp.tzinfo or timezone.utc
+    stamped = record.timestamp.tzinfo
+    if stamped is not None and record.timestamp.utcoffset() != timedelta(0):
+        return stamped
+    return _home_tz(system)
+
+
+def _home_tz(system: SolarSystem | None) -> tzinfo:
+    """Zone for a home with no readings yet: its onboarding zone when one is stored, else IST."""
+    name = getattr(system, "timezone", None) if system is not None else None
+    if isinstance(name, str) and name.strip():
+        try:
+            return ZoneInfo(name.strip())
+        except (ZoneInfoNotFoundError, ValueError):
+            logger.warning("unknown onboarding timezone %r", name)
+    return ZoneInfo(DEFAULT_HOME_TIMEZONE)
+
+
+def _day_window(target: date, tz: tzinfo) -> tuple[datetime, datetime]:
+    start = datetime(target.year, target.month, target.day, tzinfo=tz)
+    end = datetime.combine(target + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+    return start, end
+
+
+def grid_available(status: str) -> bool:
+    """Whether the grid can supply the home: not an outage-like state and not an off-grid home."""
+    value = (status or "").strip().lower()
+    return value not in GRID_OUTAGE_STATES and value != "off_grid"
 
 
 def _tz_name(tz: tzinfo, sample: datetime) -> str:
@@ -210,6 +230,7 @@ def to_grid(record: TelemetryRecord) -> GridStatusOut:
     extra = _extra(record)
     return GridStatusOut(
         status=record.grid_status,
+        available=grid_available(record.grid_status),
         import_power_kw=record.grid_import_power_kw,
         export_power_kw=record.grid_export_power_kw,
         total_import_kwh=record.total_import_kwh,
@@ -263,20 +284,30 @@ def _is_gps_or_unnamed(loc: object) -> bool:
 def stamp_onboarding_place(
     record: TelemetryRecord, place: str | None
 ) -> TelemetryRecord:
-    """Keep the onboarding city on the tick when GPS leftover coords are stored."""
+    """
+    Keep the onboarding city on the tick when GPS leftover coords are stored.
+
+    The tick's IANA timezone survives: it defines the home's calendar day
+    (`_household_tz`), so dropping it would shift day boundaries to the
+    timestamp's offset.
+    """
     text = (place or "").strip()
     if not text:
         return record
     extra = _extra(record)
-    if not _is_gps_or_unnamed(extra.get("location")):
+    current = extra.get("location")
+    if not _is_gps_or_unnamed(current):
         return record
-    payload = record.model_dump()
-    payload["location"] = {
+    location: dict[str, Any] = {
         "name": text,
         "label": text,
         "query": text,
         "source": "onboarding",
     }
+    if isinstance(current, dict) and isinstance(current.get("timezone"), str) and current["timezone"].strip():
+        location["timezone"] = current["timezone"].strip()
+    payload = record.model_dump()
+    payload["location"] = location
     return TelemetryRecord.model_validate(payload)
 
 
@@ -345,13 +376,15 @@ class EnergyService:
         if self.timescale is not None:
             await self.timescale.upsert(normalized)
         if self.redis_live is not None:
+            # The live key and channel only move forward: a backfilled or
+            # out-of-order tick is stored above but never pushed as "now".
             try:
                 await self.redis_live.set_and_publish(normalized)
             except Exception:
                 logger.exception("redis live update failed after ingest")
         return normalized
 
-    async def _require_latest(self, household_id: str) -> TelemetryRecord:
+    async def _latest(self, household_id: str) -> TelemetryRecord | None:
         if self.redis_live is not None:
             latest = await self.redis_live.get_latest(household_id)
             if latest is not None:
@@ -360,12 +393,36 @@ class EnergyService:
             latest = await self.timescale.get_latest(household_id)
             if latest is not None:
                 return latest
-        latest = await self.store.get_latest(household_id)
+        return await self.store.get_latest(household_id)
+
+    async def _require_latest(self, household_id: str) -> TelemetryRecord:
+        latest = await self._latest(household_id)
         if latest is None:
             raise EnergyNotFoundError(
                 f"No telemetry found for household '{household_id}'."
             )
         return latest
+
+    async def _calendar(
+        self,
+        household_id: str,
+        system: SolarSystem | None,
+        empty_if_no_data: bool,
+    ) -> tuple[TelemetryRecord | None, tzinfo]:
+        """
+        The latest tick and the zone of the home's calendar day.
+
+        With `empty_if_no_data`, a home that has never sent a reading gets
+        (None, onboarding zone) instead of a 404, so dashboards can show a
+        "waiting for the first reading" state.
+        """
+        if empty_if_no_data:
+            latest = await self._latest(household_id)
+            if latest is None:
+                return None, _home_tz(system)
+        else:
+            latest = await self._require_latest(household_id)
+        return latest, _household_tz(latest, system)
 
     async def get_live(
         self, household_id: str, onboarding_location: str | None = None
@@ -435,13 +492,60 @@ class EnergyService:
         day: date | None = None,
         system: SolarSystem | None = None,
         now: datetime | None = None,
+        empty_if_no_data: bool = False,
     ) -> DailySummaryOut:
-        latest = await self._require_latest(household_id)
-        tz = _household_tz(latest)
-        target = day or latest.timestamp.astimezone(tz).date()
-        start = datetime(target.year, target.month, target.day, tzinfo=tz)
-        end = datetime.combine(target + timedelta(days=1), datetime.min.time(), tzinfo=tz)
-        agg = await self._aggregate_window(household_id, start, end, tz)
+        at = now or datetime.now(timezone.utc)
+        latest, tz = await self._calendar(household_id, system, empty_if_no_data)
+        target = day or (latest.timestamp if latest else at).astimezone(tz).date()
+        return await self._daily(household_id, target, tz, system, at, has_data=latest is not None)
+
+    async def get_daily_range(
+        self,
+        household_id: str,
+        start_day: date,
+        end_day: date,
+        system: SolarSystem | None = None,
+        now: datetime | None = None,
+    ) -> DailyRangeOut:
+        """One summary per local day of [start_day, end_day], oldest first (at most 31 days)."""
+        if end_day < start_day:
+            raise AppError("The range must end on or after its start.", code="invalid_date_range")
+        span = (end_day - start_day).days + 1
+        if span > MAX_DAILY_RANGE_DAYS:
+            raise AppError(
+                f"A range can cover at most {MAX_DAILY_RANGE_DAYS} days.", code="invalid_date_range"
+            )
+        at = now or datetime.now(timezone.utc)
+        latest, tz = await self._calendar(household_id, system, empty_if_no_data=True)
+        has_data = latest is not None
+        days = [
+            await self._daily(household_id, start_day + timedelta(days=i), tz, system, at, has_data)
+            for i in range(span)
+        ]
+        return DailyRangeOut(
+            household_id=household_id,
+            timezone=_tz_name(tz, _day_window(start_day, tz)[0]),
+            start=start_day,
+            end=end_day,
+            has_data=has_data,
+            days=days,
+        )
+
+    async def _daily(
+        self,
+        household_id: str,
+        target: date,
+        tz: tzinfo,
+        system: SolarSystem | None,
+        now: datetime,
+        has_data: bool,
+    ) -> DailySummaryOut:
+        start, end = _day_window(target, tz)
+        agg = (
+            await self._aggregate_window(household_id, start, end, tz)
+            if has_data
+            else aggregate_records([])
+        )
         totals = agg.totals
         tz_name = _tz_name(tz, start)
         tariff = tariff_from_system(system)
@@ -450,11 +554,13 @@ class EnergyService:
                 solar_generation_kwh=totals.solar_generation_kwh,
                 grid_export_kwh=totals.grid_export_kwh,
                 tariff=tariff,
+                grid_import_kwh=totals.grid_import_kwh,
+                home_consumption_kwh=totals.home_consumption_kwh,
             )
             if agg.reading_count
             else None
         )
-        elapsed = expected_minutes(start, end, now or datetime.now(timezone.utc))
+        elapsed = expected_minutes(start, end, now)
         ratio = coverage_ratio(agg.covered_minutes, elapsed)
         narrative = daily_summary_text(
             day=target,
@@ -478,6 +584,7 @@ class EnergyService:
             period_start=agg.first_at,
             period_end=agg.last_at,
             peak_load_kw=agg.peak_load_kw,
+            has_data=has_data,
             estimated_savings=savings,
             tariff_rate=tariff.tariff_rate,
             export_credit_inr_per_kwh=tariff.export_credit_inr_per_kwh,
@@ -511,14 +618,18 @@ class EnergyService:
         household_id: str,
         day: date | None = None,
         now: datetime | None = None,
+        system: SolarSystem | None = None,
+        empty_if_no_data: bool = False,
     ) -> HourlySummaryOut:
-        latest = await self._require_latest(household_id)
-        tz = _household_tz(latest)
-        target = day or latest.timestamp.astimezone(tz).date()
-        start = datetime(target.year, target.month, target.day, tzinfo=tz)
-        end = datetime.combine(target + timedelta(days=1), datetime.min.time(), tzinfo=tz)
-        hours = await self._aggregate_hours(household_id, start, end)
         at = now or datetime.now(timezone.utc)
+        latest, tz = await self._calendar(household_id, system, empty_if_no_data)
+        target = day or (latest.timestamp if latest else at).astimezone(tz).date()
+        start, end = _day_window(target, tz)
+        hours = (
+            await self._aggregate_hours(household_id, start, end)
+            if latest is not None
+            else aggregate_hours_records([], start, end)
+        )
         out: list[HourlyBucketOut] = []
         for hour in hours:
             elapsed = expected_minutes(hour.hour_start, hour.hour_start + timedelta(hours=1), at)
@@ -538,6 +649,7 @@ class EnergyService:
             timezone=_tz_name(tz, start),
             reading_count=sum(hour.reading_count for hour in hours),
             covered_minutes=sum(hour.covered_minutes for hour in hours),
+            has_data=latest is not None,
             buckets=out,
         )
 

@@ -12,6 +12,9 @@ same home would both fire it, so the copies elect one leader with a lease in Red
 consumes, the others wait as standbys and take over within `AI_AUTOMATION_LEASE_SECONDS` if it dies. That is failover, not
 scale-out: one copy still does all the work. Scaling out means partitioning homes (tracker 5.2). With `AI_PLATFORM_STORE=memory`
 the lease cannot see other processes, so every copy would lead: use Redis whenever more than one copy runs.
+
+The leader also expires rules left waiting for approval for more than a day (`expire_stale_pending`), every
+`EXPIRY_INTERVAL_SECONDS`, so an abandoned dry run does not hold a pending slot forever.
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ from pydantic import ValidationError
 
 from app.agents_platform.automation.executor import ExecutionResult, RuleExecutor
 from app.agents_platform.automation.readings import reading_from_record
+from app.agents_platform.automation.service import expire_stale_pending
 from app.agents_platform.infra.redis import get_redis_provider
 from app.agents_platform.leader import InMemoryLeaderLease, LeaderLease, RedisLeaderLease, run_as_leader
 from app.core.config import settings
@@ -71,6 +75,28 @@ async def process_payload(body: bytes, executor: RuleExecutor, scope=_session_sc
         return None
 
 
+EXPIRY_INTERVAL_SECONDS = 600.0
+
+
+async def expire_pending_once(scope=_session_scope) -> int:
+    """One expiry sweep. A failure is logged and reported as 0: the next sweep tries again."""
+    try:
+        async with scope() as db:
+            expired = await expire_stale_pending(db)
+    except Exception:  # noqa: BLE001 - a failed sweep must not end the worker
+        logger.exception("expiring stale automation proposals failed")
+        return 0
+    if expired:
+        logger.info("expired %d automation proposals nobody approved within a day", expired)
+    return expired
+
+
+async def expire_pending_forever(*, interval: float = EXPIRY_INTERVAL_SECONDS, sleep=asyncio.sleep, scope=_session_scope) -> None:
+    while True:
+        await expire_pending_once(scope)
+        await sleep(interval)
+
+
 async def declare_queue(channel: aio_pika.abc.AbstractChannel) -> aio_pika.abc.AbstractQueue:
     exchange = await channel.declare_exchange(settings.RABBITMQ_EXCHANGE, ExchangeType.TOPIC, durable=True)
     queue = await channel.declare_queue(
@@ -95,6 +121,7 @@ async def consume() -> None:
 
     executor = RuleExecutor(cache_seconds=ai_settings.AI_AUTOMATION_CACHE_SECONDS)
     connection = await aio_pika.connect_robust(settings.RABBITMQ_URL)
+    sweeper = asyncio.create_task(expire_pending_forever())
     try:
         channel = await connection.channel()
         await channel.set_qos(prefetch_count=20)
@@ -109,6 +136,7 @@ async def consume() -> None:
         logger.info("automation worker listening on %s", settings.RABBITMQ_AUTOMATION_QUEUE)
         await asyncio.Future()
     finally:
+        sweeper.cancel()
         await connection.close()  # a copy that lost the lease must stop taking ticks at once
 
 

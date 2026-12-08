@@ -62,6 +62,12 @@ async def _stream(
     """
     Open the stream's database session and conversation first, so a bad conversation id is a plain 404.
     The session stays open for the whole stream and commits when the stream ends.
+
+    Known cost, kept on purpose for now: one pooled connection is held for the stream's lifetime (bounded by
+    AI_SUPERVISOR_DEADLINE_SECONDS, 30 s, plus finish). Short per-step sessions would need the conversation repository,
+    the energy reads inside the agents, history, memory and feedback writes to each take a session factory instead of
+    one `AsyncSession`, which is a refactor of the service's construction, not of this router. The pool is sized for
+    it (concurrent streams <= pool size + overflow); revisit if streams start queueing on the pool.
     """
     stack = AsyncExitStack()
     try:

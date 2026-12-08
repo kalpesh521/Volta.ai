@@ -29,6 +29,7 @@ class Intent(StrEnum):
     WEATHER = "weather"
     DOCUMENT = "document"
     DEVICE_CONTROL = "device_control"
+    SMALL_TALK = "small_talk"
     OUT_OF_SCOPE = "out_of_scope"
 
 
@@ -52,7 +53,9 @@ INTENT_DESCRIPTIONS: dict[Intent, str] = {
     Intent.GRID_IMPORT: "Why or how much electricity is bought from the grid.",
     Intent.GRID_EXPORT: "Why or how much electricity is sent to the grid.",
     Intent.DEVICE_USAGE: "Which appliances consume the most power.",
-    Intent.APPLIANCE_TIMING: "Whether now is a good time to run a specific appliance.",
+    Intent.APPLIANCE_TIMING: (
+        "Whether now is a good time to run a specific appliance, or which appliances to run first and in what order."
+    ),
     Intent.SAVINGS: "Money saved, bill impact, tariff cost.",
     Intent.USAGE_PATTERN: "Hourly pattern, peaks, when energy is used or produced.",
     Intent.WEATHER: "Weather and its effect on solar output.",
@@ -61,6 +64,10 @@ INTENT_DESCRIPTIONS: dict[Intent, str] = {
         "and this user's bills or warranty documents."
     ),
     Intent.DEVICE_CONTROL: "A request to turn on/off, start, stop or schedule a device.",
+    Intent.SMALL_TALK: (
+        "Only a greeting, thanks, goodbye, ok, or a question about Suryaa itself (who are you, what can you do), "
+        "with no energy question in it."
+    ),
     Intent.OUT_OF_SCOPE: "Not about this home's energy system.",
 }
 
@@ -81,6 +88,7 @@ INTENT_PRIORITY: tuple[Intent, ...] = (
     Intent.USAGE_PATTERN,
     Intent.WEATHER,
     Intent.LIVE_OVERVIEW,
+    Intent.SMALL_TALK,
     Intent.OUT_OF_SCOPE,
 )
 
@@ -253,6 +261,55 @@ _RULES: dict[Intent, tuple[re.Pattern[str], ...]] = {
     ),
 }
 
+# Small talk is recognised only when it is the WHOLE message: "Hi" is small talk, "Hi, how is my battery?" is a battery
+# question (the greeting adds nothing a rule needs). Pieces are joined by spaces, commas or "and"; a name and emoji or
+# punctuation around them are ignored.
+_SMALL_TALK_PIECES = (
+    r"h(?:i+|ello+|ey+|iya|owdy)|namaste|namaskar|good\s+(?:morning|afternoon|evening|night|day)|yo",
+    r"thanks?(?:\s+(?:a\s+lot|so\s+much|very\s+much))?|thank\s+you(?:\s+(?:so|very)\s+much)?|thx|ty|dhanyavaad|shukriya",
+    r"(?:great|nice|cool|awesome|perfect|got\s+it|understood|noted|sounds\s+good|that\s+helps|helpful|alright|all\s+right"
+    r"|ok(?:ay)?|k|sure|fine|yes|yeah|no|nope)",
+    r"bye|good\s*bye|see\s+you(?:\s+later)?|take\s+care|cya",
+    r"how\s+are\s+you(?:\s+doing)?(?:\s+today)?|how(?:'s|\s+is)\s+it\s+going|what'?s\s+up|sup",
+    r"who\s+are\s+you|what\s+are\s+you|what(?:'s|\s+is)\s+your\s+name|are\s+you\s+(?:a\s+)?(?:bot|robot|human|ai)",
+    r"what\s+can\s+you\s+do|what\s+do\s+you\s+do|how\s+can\s+you\s+help(?:\s+me)?|what\s+can\s+i\s+ask(?:\s+you)?"
+    r"|help(?:\s+me)?|introduce\s+yourself|tell\s+me\s+about\s+(?:yourself|you)",
+)
+_SMALL_TALK_PIECE = "(?:" + "|".join(_SMALL_TALK_PIECES) + r")(?:\s+(?:suryaa|surya|there|again|everyone|buddy|friend))?"
+_SMALL_TALK = re.compile(
+    r"^(?:(?:dear|hey|hi|ok|okay)\s+)?(?:suryaa|surya)?[\s,!.]*"
+    rf"{_SMALL_TALK_PIECE}(?:(?:[\s,!.]+|\s+and\s+){_SMALL_TALK_PIECE})*"
+    r"(?:[\s,]+(?:suryaa|surya))?[\s!.?\u2026]*$"
+)
+# Emoji, symbols and stray punctuation carry no request.
+_NOISE = re.compile(r"[^\w\s,.!?'\u2026₹%]")
+
+
+def is_small_talk(question: str) -> bool:
+    """True when the whole message is a greeting, thanks, goodbye or a question about Suryaa itself."""
+    text = _NOISE.sub(" ", normalize_question(question)).strip()
+    return bool(text) and bool(_SMALL_TALK.match(" ".join(text.split())))
+
+
+# "Which device first / in what order / what do you prioritise when there is enough solar": a ranked plan, not a live
+# reading. v2 sends it to the optimiser (`planning_intents`); v1, which has no optimiser, treats it as appliance timing.
+_PRIORITY = _rx(
+    r"\bpriori(?:ti[sz]\w*|ty|ties)\b",
+    r"\b(?:which|what)\s+(?:device|appliance|load|machine)s?\b.*\b(?:first|earliest)\b",
+    r"\b(?:in\s+)?(?:what|which)\s+order\b",
+    r"\border\s+(?:of|to|in\s+which)\b.*\b(?:run|use|start|devices?|appliances?|loads?)\b",
+    r"\b(?:run|use|start|switch\s+on|turn\s+on)\b.*\bfirst\b",
+    r"\b(?:when|once|if)\s+(?:we|i)\s+(?:have|get|got)\s+enough\s+(?:solar|energy|power|sun|surplus)\b",
+    r"\benough\s+(?:solar|energy|surplus|sun)\b.*\b(?:which|what)\s+(?:device|appliance|load)s?\b",
+)
+
+
+def is_priority_question(question: str) -> bool:
+    """True for "which device first / in what order / what to prioritise when solar is enough"."""
+    text = normalize_question(question)
+    return any(pattern.search(text) for pattern in _PRIORITY)
+
+
 _DOMAIN_HINT = re.compile(
     r"\b(?:energy|power|electric\w*|kw|kwh|solar|grid|battery|home|house|load|usage|inverter)\b"
 )
@@ -307,6 +364,8 @@ def order_intents(intents: set[Intent] | list[Intent]) -> tuple[Intent, ...]:
 
 
 def classify_by_rules(question: str) -> IntentMatch:
+    if is_small_talk(question):
+        return IntentMatch((Intent.SMALL_TALK,), None, True, ClassificationMethod.RULES)
     text = normalize_question(question)
     appliance = detect_appliance(text)
     matched = {
@@ -321,6 +380,8 @@ def classify_by_rules(question: str) -> IntentMatch:
 
     if Intent.DEVICE_CONTROL in matched and re.search(r"\b(?:should|can|could|may)\s+i\b", text):
         matched.discard(Intent.DEVICE_CONTROL)
+    if Intent.DEVICE_CONTROL not in matched and is_priority_question(text):
+        matched.add(Intent.APPLIANCE_TIMING)
 
     for absorbing in INTENT_PRIORITY:
         if absorbing in _ABSORBING_INTENTS and absorbing in matched:

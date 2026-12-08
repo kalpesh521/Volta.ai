@@ -175,6 +175,36 @@ There is **no Postgres**. State is in-memory engines + append-only JSONL.
 `solar_curtailed_kw`  
 `grid_to_battery_kw` — grid charging when the goal asks for it (`preserve_backup`, or `minimize_bill` off-peak) and `battery_can_charge_from_grid`
 
+### Diagnostic fields (unused by the app)
+
+Grep of `backend/app` and `frontend/src` (exact field names, 2026-12-05) finds
+no reader for these fields. They are kept as simulator diagnostics and AI
+ground truth; the coordinator decides later whether to drop any. (A backend
+that stores the raw JSON keeps them, it just does not read them by name.)
+
+- Top level: `simulation_time`, `wall_clock_time`, `scenario_description`, `active_conditions`,
+  `solar_potential_kw`, `solar_dc_power_kw`, `solar_clipped_kw`, `solar_peak_today_kw`,
+  `poa_irradiance_wm2`, `pv_cell_temperature_c`, `pv_temperature_loss_percent`,
+  `pv_soiling_loss_percent`, `pv_shading_loss_percent`, `panel_days_since_cleaning`,
+  `inverter_status`, `inverter_efficiency_percent`, `cloud_shadow`, `irradiance_source`,
+  `home_load_served_kw`, `home_load_peak_today_kw`, `load_breakdown_kw`, `occupancy_level`,
+  `indoor_temperature_c`, `shed_device_ids`, `battery_power_kw`, `battery_charge_today_kwh`,
+  `battery_discharge_today_kwh`, `battery_capacity_effective_kwh`, `battery_cycle_count`,
+  `battery_derate_reason`, `battery_discharge_floor_percent`, `grid_outage_cause`,
+  `grid_outage_minutes_today`, `grid_import_today_kwh`, `grid_export_today_kwh`,
+  `export_limit_kw`, `tariff_period`, `grid_import_cost_interval_inr`,
+  `grid_export_credit_interval_inr`, `grid_import_cost_today_inr`,
+  `grid_export_credit_today_inr`, `net_energy_cost_today_inr`,
+  `self_consumption_percent_today`, `self_sufficiency_percent_today`,
+  `unserved_energy_today_kwh`, `solar_curtailed_today_kwh`
+- `weather.*`: `direct_normal_irradiance_wm2`, `dew_point_c`, `apparent_temperature_c`,
+  `wind_gusts_kmh`, `weather_condition`, `sun_azimuth_deg`, `clear_sky_ghi_wm2`,
+  `clearness_index`, `day_regime`, `temperature_max_today_c`, `temperature_min_today_c`
+- `devices[].*`: `operating_mode`, `runtime_today_minutes`
+- `system.*`: `panel_tilt_deg`, `panel_azimuth_deg`
+
+`system_losses_kw` was removed (never read; battery losses sit behind the AC bus).
+
 ### `TelemetryRecord` (`extra="allow"`)
 
 | Group | Fields |
@@ -324,7 +354,7 @@ ac_kw     = inverter(dc_kw)   # part-load efficiency, wake/sleep, clipping
 
 - Night = **0**; never exceed `inverter_capacity_kw`
 - Measured Open-Meteo GHI already includes clouds / rain — do not derate twice
-- Passing-cloud shadows on partly cloudy skies give realistic fast ramps
+- Passing-cloud shadows only under broken cloud (20–90 % cover, no fog) give fast ramps; clear and hazy skies stay smooth (haze dims the beam, it does not flicker). Synthetic beam share = 1 − cloud^1.5
 - If GHI is missing in daylight (`sensor_failure`) → estimate from clear sky + cloud cover (`irradiance_source="estimated"`)
 - Pune calibration: ~1,430 kWh/kWp/year (5.0/day April, 2.5–3.3 monsoon)
 
@@ -341,7 +371,10 @@ Fail → `energy_balance_status="warning"`, `warnings[]` filled, **keep running*
 
 - SOC persists between ticks (and across restarts via saved state)
 - Charge and discharge never in the same interval
-- SOC tank = `battery_usable_capacity_kwh` (capped by nameplate) × SOH
+- SOC tank = `battery_usable_capacity_kwh` (capped by nameplate) × SOH. Default 9.5 of 10 kWh, same as the backend profile; the reserve is applied once, through `battery_minimum_soc_percent`
+- Power limit = min(`battery_max_*_power_kw`, `inverter_capacity_kw`, `battery_c_rate` × nameplate); default C-rate 1.0 (LFP)
+- Self-discharge ~2 %/month while idle (never below the floor)
+- Derate reason follows the direction: cold blocks charging, so a cold pack that is discharging is not reported as `low_temperature`
 - Clamp: min SOC (default 20%) … 100%; CC/CV taper above 90 %
 - Thermal model (~90 min time constant); derate near the limit; fault code 2 at 55 °C, clears at 47 °C
 - SOH fades with equivalent full cycles
@@ -353,11 +386,31 @@ Fail → `energy_balance_status="warning"`, `warnings[]` filled, **keep running*
 | Device | Behaviour |
 |---|---|
 | Refrigerator | Compressor duty cycle rises with heat and meal-time door openings; nightly defrost |
-| Washing machine | More likely on weekends; fill / wash / rinse / spin / drain phases |
-| Water heater | Run length follows how cold the day is; skipped in a heatwave |
-| Air conditioner | Hysteresis + pull-down; daytime only when people are home and it is really hot; warm nights; inverter compressor modulates |
+| Washing machine | Mid-morning (09:30 window); more likely on weekends; fill / wash / rinse / spin / drain phases |
+| Water heater | Need from today's mean temperature (daily high/low); two staggered morning runs in winter, evening run in cold weather; skipped in a heatwave |
+| Air conditioner | Thermostat on the **indoor** comfort temperature (see below); afternoon window only when someone is home; hot evenings from 20:00; nights with a 02:30–05:30 sleep timer; never in the cool season (daily mean < 24 °C); part load 25–85 % of rating with outdoor heat |
 | Water pump | Short runs with motor-start inrush |
 | EV charger (if in catalog) | Evening plug-in, CC then taper, session energy varies by day |
+
+### Indoor temperature (thermal mass)
+
+`engines/building.py`: first-order model, `dT_in/dt = (T_eq − T_in)/τ` with
+`T_eq = T_out + 0.8 °C + 2 °C × GHI(kW/m²)` and τ = `BUILDING_THERMAL_TIME_CONSTANT_HOURS`
+(default 6 h). A Pune home stays ~29–31 °C on April nights and lags the outdoor
+peak by ~3–4 h. Fans, the AC and the fridge read it; telemetry reports it as
+`indoor_temperature_c`. Daily high/low come from the weather source
+(`weather.temperature_max_today_c` / `temperature_min_today_c`; synthetic
+climate or the cached Open-Meteo day).
+
+Typical default home (4 people, one 1.5 kW AC, 2 kW geyser): ~9–10 kWh/day in
+winter and the monsoon, 17–20 kWh/day in April–May; the evening (18–22 h) is
+the busiest block in every season.
+
+### Inverter
+
+- AC output cap at all times (grid up or down): solar → home/grid + battery → home ≤ `inverter_capacity_kw`; the rest comes from the grid
+- Hybrid idle draw `INVERTER_STANDBY_KW` (0.04) while PV is off, reported as `load_breakdown_kw.inverter_standby`
+- `meter_type="No export"` behaves like zero-export mode (`config.export_blocked`)
 
 ### Scenarios
 

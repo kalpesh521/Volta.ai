@@ -113,6 +113,7 @@ class RecommenderRunner:
                 optimizer_allowed=optimizer_allowed,
                 recent_keys=await service.recent_keys(target.household_id, days=self._settings.AI_RECOMMENDER_DEDUPE_DAYS),
                 max_items=self._settings.AI_RECOMMENDER_MAX_ITEMS,
+                home=signals.home,
             )
         )
         narrated = {}

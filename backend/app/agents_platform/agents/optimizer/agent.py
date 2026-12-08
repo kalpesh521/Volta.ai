@@ -17,16 +17,19 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
 from langchain_core.runnables import RunnableConfig
 
-from app.agents_platform.agents.bill_tariff.tables import TariffNotFound, table_for
+from app.agents_platform.agents.bill_tariff.models import TariffTable
+from app.agents_platform.agents.bill_tariff.tables import TariffNotFound, TariffSelection, table_for
 from app.agents_platform.agents.bill_tariff.usage import usage_from_bill
 from app.agents_platform.agents.forecast.agent import HISTORY_RECORDS, history_points
 from app.agents_platform.agents.forecast.engine import forecast
 from app.agents_platform.agents.forecast.models import ForecastInputs, WeatherForecastPort
+from app.agents_platform.agents.forecast.result import ForecastResult
 from app.agents_platform.agents.forecast.weather import PersistenceWeather
 from app.agents_platform.agents.optimizer import (
     ApplianceSpec,
@@ -34,6 +37,7 @@ from app.agents_platform.agents.optimizer import (
     Goal,
     GridSpec,
     OptimizationProblem,
+    OptimizationResult,
     SlotInput,
     Status,
     optimize,
@@ -43,7 +47,8 @@ from app.agents_platform.agents.planning_data import PlanningData
 from app.agents_platform.contracts import AgentCall, AgentName, AgentResult, AgentStatus, AnswerParts
 from app.agents_platform.orchestration.retry import TransientAgentError
 from app.modules.assistant.domain.freshness import assess_freshness
-from app.modules.assistant.domain.intents import ApplianceType, detect_appliance
+from app.agents_platform.agents.optimizer.priority import priority_draft, priority_order
+from app.modules.assistant.domain.intents import ApplianceType, detect_appliance, is_priority_question
 
 NEEDS_INPUT_REASON = "optimizer_input_missing"
 CATEGORY = "residential"
@@ -70,6 +75,27 @@ _DEVICE_TYPE_TO_APPLIANCE = {
 _MAX_APPLIANCES = 3
 
 WeatherFactory = Callable[[], WeatherForecastPort | None]
+
+
+@dataclass(frozen=True)
+class PlanUnavailable:
+    """Why no plan could be made (missing location, tariff or bill), in words for the homeowner."""
+
+    why: str
+
+
+@dataclass(frozen=True)
+class OptimizerPlan:
+    result: OptimizationResult
+    outlook: ForecastResult
+    selection: TariffSelection
+    table: TariffTable
+    battery: BatterySpec | None
+    assumptions: dict[str, object]
+    notes: list[str]
+    warnings: tuple[str, ...]
+    live_timestamp: datetime
+    now: datetime
 
 
 def goal_for(primary_goal: str | None) -> Goal:
@@ -127,6 +153,52 @@ class OptimizerAgent:
 
     async def run(self, call: AgentCall, *, config: RunnableConfig | None = None) -> AgentResult:
         started = time.perf_counter()
+        planned = await self.plan(call)
+        if isinstance(planned, PlanUnavailable):
+            return self._needs(started, planned.why)
+        result, selection, table, outlook = planned.result, planned.selection, planned.table, planned.outlook
+        assumptions, notes, warnings = planned.assumptions, planned.notes, list(planned.warnings)
+        if result.status is Status.INFEASIBLE:
+            return self._needs(started, "I could not find a schedule that respects your battery and grid limits.")
+
+        facts = result.to_facts()
+        facts["tariff"] = selection.to_facts()
+        facts["forecast_confidence"] = outlook.confidence.level
+        if assumptions:
+            facts["assumptions"] = assumptions
+        if notes:
+            facts["notes"] = notes
+        draft = _draft(facts)
+        if is_priority_question(call.question):
+            facts["priority_order"] = priority_order(facts)
+            draft = priority_draft(facts["priority_order"]) or draft
+        if not table.verified:
+            warnings.append(
+                "UNVERIFIED TARIFF: prices come from an illustrative or profile-derived table, so rupee figures are estimates."
+            )
+        warnings.extend(w for w in result.warnings if w not in warnings)
+        # Never "high": the forecast is an estimate, and the shipped tariff tables are illustrative.
+        confidence = "low" if outlook.confidence.level == "low" else "medium"
+
+        return AgentResult(
+            agent=self.name,
+            status=AgentStatus.OK,
+            facts={"optimizer": facts},
+            freshness=assess_freshness(planned.live_timestamp, now=planned.now, threshold_seconds=self._stale).model_dump(mode="json"),
+            analytics_used=["schedule_optimization", "solar_forecast", "tariff_prices"],
+            draft=draft,
+            warnings=warnings,
+            confidence=confidence,  # type: ignore[arg-type]
+            live_advice=True,
+            requires_telemetry=True,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+
+    async def plan(self, call: AgentCall) -> OptimizerPlan | PlanUnavailable:
+        """
+        The solved plan itself (not just its facts), for callers that need the hour-by-hour schedule, such as the
+        Insights API's battery curve. `run` is this plus the facts and the answer draft, so the two never disagree.
+        """
         try:
             live = await self._data.live()
             records = await self._data.history(HISTORY_RECORDS) if live is not None else []
@@ -137,7 +209,7 @@ class OptimizerAgent:
 
         location = live.location if live is not None else None
         if live is None or location is None or location.latitude is None or location.longitude is None:
-            return self._needs(started, "I need your home's location and recent readings to plan around the sun.")
+            return PlanUnavailable("I need your home's location and recent readings to plan around the sun.")
 
         inputs = ForecastInputs(
             latitude=location.latitude,
@@ -161,10 +233,10 @@ class OptimizerAgent:
                 flat_rate=profile.tariff_rate, flat_export_credit=profile.export_credit_inr_per_kwh or 0,
             )
         except TariffNotFound:
-            return self._needs(started, "I do not have a tariff to price your energy on.")
+            return PlanUnavailable("I do not have a tariff to price your energy on.")
         table = selection.table
         if onboarding.avg_monthly_bill_inr is None and profile.tariff_rate is None:
-            return self._needs(started, "I need your tariff or your typical monthly bill to know what energy costs.")
+            return PlanUnavailable("I need your tariff or your typical monthly bill to know what energy costs.")
         usage, _ = usage_from_bill(table, Decimal(str(onboarding.avg_monthly_bill_inr or 0)))
         prices = marginal_prices(table, usage)
 
@@ -203,7 +275,8 @@ class OptimizerAgent:
                 max_discharge_kw=profile.battery_max_discharge_power_kw,
                 min_soc_percent=profile.battery_minimum_soc_percent,
             )
-        appliances, notes = appliances_for(profile, call.question)
+        # A ranking question compares every controllable appliance, even when it names one ("geyser or washer first?").
+        appliances, notes = appliances_for(profile, "" if is_priority_question(call.question) else call.question)
         for spec in appliances:
             assumptions[f"assumed_{spec.name.replace(' ', '_')}_run_hours"] = spec.duration_slots
 
@@ -218,37 +291,17 @@ class OptimizerAgent:
             appliances=tuple(appliances),
             goal=goal_for(profile.primary_goal),
         )
-        result = optimize(problem)
-        if result.status is Status.INFEASIBLE:
-            return self._needs(started, "I could not find a schedule that respects your battery and grid limits.")
-
-        facts = result.to_facts()
-        facts["tariff"] = selection.to_facts()
-        facts["forecast_confidence"] = outlook.confidence.level
-        if assumptions:
-            facts["assumptions"] = assumptions
-        if notes:
-            facts["notes"] = notes
-        if not table.verified:
-            warnings.append(
-                "UNVERIFIED TARIFF: prices come from an illustrative or profile-derived table, so rupee figures are estimates."
-            )
-        warnings.extend(w for w in result.warnings if w not in warnings)
-        # Never "high": the forecast is an estimate, and the shipped tariff tables are illustrative.
-        confidence = "low" if outlook.confidence.level == "low" else "medium"
-
-        return AgentResult(
-            agent=self.name,
-            status=AgentStatus.OK,
-            facts={"optimizer": facts},
-            freshness=assess_freshness(live.timestamp, now=now, threshold_seconds=self._stale).model_dump(mode="json"),
-            analytics_used=["schedule_optimization", "solar_forecast", "tariff_prices"],
-            draft=_draft(facts),
-            warnings=warnings,
-            confidence=confidence,  # type: ignore[arg-type]
-            live_advice=True,
-            requires_telemetry=True,
-            latency_ms=int((time.perf_counter() - started) * 1000),
+        return OptimizerPlan(
+            result=optimize(problem),
+            outlook=outlook,
+            selection=selection,
+            table=table,
+            battery=battery,
+            assumptions=assumptions,
+            notes=notes,
+            warnings=tuple(warnings),
+            live_timestamp=live.timestamp,
+            now=now,
         )
 
     def _needs(self, started: float, why: str) -> AgentResult:

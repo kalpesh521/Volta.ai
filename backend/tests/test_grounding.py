@@ -37,14 +37,52 @@ def _check(text: str, *, question: str = "", field: str = "observation"):
         "The data is 42 minutes old.",  # seconds to minutes
         "You saved ₹38.75 today.",
         "You saved Rs. 38.75 today.",
-        "A reading from 18:16 on 2026-10-02.",  # times and dates carry no energy claim
-        "Run it around 3 PM or 11:30.",
+        "A reading from 18:16 on 2026-10-02.",  # 18:16 is the fact's own timestamp; dates are not checked
+        "Around 6 PM the reading was taken.",  # an hour alone may be the nearest hour of a fact time
         "Step 1: wait. You have 2 devices on.",  # small unit-less counts
     ],
 )
 def test_numbers_that_trace_to_the_facts_pass(text):
     result = _check(text)
     assert result.ok, result.ungrounded
+
+
+def test_summary_numbers_are_checked_too():
+    assert check_grounding({"summary": "Solar is 4.5 kW."}, facts=FACTS).ungrounded == ("4.5 kW",)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Run it around 3 PM or 11:30.", ("11:30", "3 PM")),  # neither time is in the facts
+        ("As of 08:41 solar is 3.2 kW.", ("08:41",)),  # an invented "as of" time
+        ("Start at 2:15 pm.", ("2:15 pm",)),
+    ],
+)
+def test_clock_times_not_in_the_facts_are_flagged(text, expected):
+    assert set(_check(text).ungrounded) == set(expected)
+
+
+def test_clock_times_from_windows_hours_and_utc_timestamps_pass():
+    facts = [
+        {"optimizer": {"appliances": [{"start": "11:00", "end": "12:00"}], "plan_summary": ["charge battery 13:00-15:30"]}},
+        {"evening": {"window": "18:00-23:00 local", "start_hour": 6}},
+        {"reading": "2026-12-04T03:11:00+00:00"},  # 08:41 in India
+    ]
+    for text in (
+        "Run the washer 11:00-12:00, then charge 13:00-15:30.",
+        "Between 18:00 and 23:00 expect a shortfall.",
+        "Readings as of 08:41.",
+        "From 06:00 it starts.",
+        "Around 11 AM is best.",
+        "Run it at 11:00 am.",
+    ):
+        assert check_grounding({"summary": text}, facts=facts).ok, text
+    assert check_grounding({"summary": "Around 5 PM."}, facts=facts).ungrounded == ("5 PM",)
+
+
+def test_a_time_the_user_typed_may_be_repeated():
+    assert _check("Yes, 07:30 works.", question="Can I run it at 07:30?").ok
 
 
 @pytest.mark.parametrize(

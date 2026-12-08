@@ -155,6 +155,7 @@ def test_the_resolved_prompts_report_what_is_registered():
         prompts.PROMPT_VERSION,
         prompts.PROMPT_VERSION_V5,
         prompts.PROMPT_VERSION_V6,
+        prompts.PROMPT_VERSION_V7,
     }
 
 

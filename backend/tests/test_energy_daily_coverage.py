@@ -61,13 +61,13 @@ def test_coverage_and_partial():
     assert is_partial(10, None) is False
 
 
-def test_aggregate_records_counts_distinct_minutes_and_sums():
+def test_aggregate_records_sums_tick_intervals_and_energy():
     base = datetime(2026, 11, 29, 10, 0, tzinfo=IST)
-    # Three ticks inside one minute + one in the next minute.
+    # Four ticks, each reporting one minute of energy: coverage is what the ticks account for.
     stamps = [base, base + timedelta(seconds=20), base + timedelta(seconds=40), base + timedelta(minutes=1)]
     agg = aggregate_records([_record(ts, solar_kw=6.0, load_kw=2.5) for ts in stamps])
     assert agg.reading_count == 4
-    assert agg.covered_minutes == 2
+    assert agg.covered_minutes == 4
     assert agg.first_at == base and agg.last_at == stamps[-1]
     assert agg.peak_load_kw == 2.5
     assert agg.totals.solar_generation_kwh == pytest.approx(4 * 6.0 / 60.0)
@@ -223,3 +223,43 @@ async def test_timescale_without_session_factory_falls_back_to_fetch_range():
     out = await service.get_daily(HOME, day=date(2026, 11, 29))
     assert out.reading_count == 30 and out.covered_minutes == 30
     assert calls == [(datetime(2026, 11, 29, tzinfo=IST), datetime(2026, 11, 30, tzinfo=IST))]
+
+
+# --- opt-in: the daily SQL (interval coverage, 15-min peak demand) against TimescaleDB -------------------------
+
+
+@pytest.mark.skipif(not __import__("os").environ.get("TEST_TIMESCALE_URL"), reason="TEST_TIMESCALE_URL is not set")
+async def test_daily_sql_matches_record_aggregation_on_timescale():
+    import os
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.modules.energy.daily_aggregate import aggregate_records, aggregate_timescale
+    from app.modules.energy.timescale_store import TimescaleTelemetryStore
+    from tests.test_energy_hourly_aggregate import _fixture_day
+
+    ist = ZoneInfo("Asia/Kolkata")
+    household = f"dy-{uuid.uuid4().hex[:10]}"
+    records = [r.model_copy(update={"household_id": household}) for r in _fixture_day()]
+    engine = create_async_engine(os.environ["TEST_TIMESCALE_URL"], pool_pre_ping=True)
+    store = TimescaleTelemetryStore(engine=engine)
+    await store.connect()
+    await store.ensure_schema()
+    try:
+        for record in records:
+            await store.upsert(record)
+        start = datetime(2026, 11, 29, tzinfo=ist)
+        end = start + timedelta(days=1)
+        sql = await aggregate_timescale(store._sessions, household, start, end)  # type: ignore[arg-type]
+        py = aggregate_records([r for r in records if start <= r.timestamp < end])
+        assert sql.reading_count == py.reading_count
+        assert sql.covered_minutes == py.covered_minutes
+        assert sql.peak_load_kw == pytest.approx(py.peak_load_kw, abs=1e-6)
+        assert sql.totals == py.totals
+        assert sql.first_at == py.first_at and sql.last_at == py.last_at
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM telemetry_ticks WHERE household_id = :h"), {"h": household})
+        await store.close()

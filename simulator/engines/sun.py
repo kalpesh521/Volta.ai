@@ -210,6 +210,16 @@ def humidity_from_dew_point(temperature_c: float, dew_c: float) -> float:
     return min(100.0, max(5.0, 100.0 * es(dew_c) / es(temperature_c)))
 
 
+def beam_fraction_for_cloud(cloud_fraction: float) -> float:
+    """Share of clear-sky DNI that gets through a cloud cover fraction (0–1).
+
+    Thin/scattered cloud barely dents the beam; it collapses only as cover
+    closes (≈0.97 at 10 %, 0.65 at 50 %, 0.28 at 80 %).
+    """
+    c = max(0.0, min(1.0, cloud_fraction))
+    return 1.0 - c**1.5
+
+
 def apparent_temperature_c(temperature_c: float, humidity_percent: float, wind_kmh: float) -> float:
     """Heat index when hot and humid, wind chill when cold and windy, else air temperature."""
     t = temperature_c

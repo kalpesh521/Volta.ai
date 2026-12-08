@@ -54,13 +54,29 @@ export type Automation = {
   created_at: string
 }
 
+export type AutomationTransition = 'pause' | 'resume' | 'reject'
+
+/** Automations belong to one home: `householdId` picks it, null/omitted = the caller's primary home. */
 export const automationsApi = {
-  list: () => request<Automation[]>('/v2/assistant/automations'),
-  create: (rule: Rule) =>
-    request<Automation>('/v2/assistant/automations', { method: 'POST', body: { rule } }),
-  approve: (id: string, fingerprint: string) =>
-    request<Automation>(`/v2/assistant/automations/${id}/approve`, { method: 'POST', body: { fingerprint } }),
-  transition: (id: string, action: 'pause' | 'resume' | 'reject') =>
-    request<Automation>(`/v2/assistant/automations/${id}/${action}`, { method: 'POST' }),
-  remove: (id: string) => request<void>(`/v2/assistant/automations/${id}`, { method: 'DELETE' }),
+  list: (householdId?: string | null) =>
+    request<Automation[]>('/v2/assistant/automations', { query: { household_id: householdId } }),
+  create: (rule: Rule, householdId?: string | null) =>
+    request<Automation>('/v2/assistant/automations', {
+      method: 'POST',
+      body: { rule },
+      query: { household_id: householdId },
+    }),
+  approve: (id: string, fingerprint: string, householdId?: string | null) =>
+    request<Automation>(`/v2/assistant/automations/${id}/approve`, {
+      method: 'POST',
+      body: { fingerprint },
+      query: { household_id: householdId },
+    }),
+  transition: (id: string, action: AutomationTransition, householdId?: string | null) =>
+    request<Automation>(`/v2/assistant/automations/${id}/${action}`, {
+      method: 'POST',
+      query: { household_id: householdId },
+    }),
+  remove: (id: string, householdId?: string | null) =>
+    request<void>(`/v2/assistant/automations/${id}`, { method: 'DELETE', query: { household_id: householdId } }),
 }

@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.ambient.recommender.tables import RecommendationRow, RecommenderRun
@@ -38,18 +38,38 @@ class RecommendationRepository:
         statuses: Collection[str] | None,
         valid_at: datetime | None,
         exclude_kinds: Collection[str] = (),
+        awake_at: datetime | None = None,
+        created_since: datetime | None = None,
         limit: int,
     ) -> list[RecommendationRow]:
-        """Newest run first, then rank. `valid_at` hides advice whose window has closed; None shows everything."""
+        """
+        Newest run first, then rank. `valid_at` hides advice whose window has closed; None shows everything.
+        `awake_at` hides advice snoozed past that moment; `created_since` keeps only advice issued since then.
+        """
         query = select(RecommendationRow).where(_scope(user_id, household_id))
         if statuses:
             query = query.where(RecommendationRow.status.in_(list(statuses)))
         if valid_at is not None:
             query = query.where(RecommendationRow.valid_until > valid_at)
+        if awake_at is not None:
+            query = query.where(or_(RecommendationRow.snooze_until.is_(None), RecommendationRow.snooze_until <= awake_at))
+        if created_since is not None:
+            query = query.where(RecommendationRow.created_at >= created_since)
         if exclude_kinds:
             query = query.where(RecommendationRow.kind.not_in(list(exclude_kinds)))
         query = query.order_by(RecommendationRow.created_at.desc(), RecommendationRow.rank, RecommendationRow.id).limit(limit)
         return list((await self._db.execute(query)).scalars())
+
+    async def count_acted_since(
+        self, user_id: uuid.UUID, household_id: str, since: datetime, *, exclude_kinds: Collection[str] = ()
+    ) -> int:
+        """How many of this home's items the user acted on since `since` (by when they acted, not when it was issued)."""
+        query = select(func.count()).select_from(RecommendationRow).where(
+            _scope(user_id, household_id), RecommendationRow.status == "acted", RecommendationRow.acted_at >= since
+        )
+        if exclude_kinds:
+            query = query.where(RecommendationRow.kind.not_in(list(exclude_kinds)))
+        return int((await self._db.execute(query)).scalar_one())
 
     async def open_at(self, user_id: uuid.UUID, household_id: str, at: datetime) -> list[RecommendationRow]:
         """This home's `new` and `seen` advice whose validity window contains `at`: what an action can still fulfil."""

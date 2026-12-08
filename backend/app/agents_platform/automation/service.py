@@ -8,17 +8,19 @@ The lifecycle exists to keep one promise: **a rule only runs if the user approve
 * Approving binds to the rule's fingerprint, which the user was shown. If the stored rule no longer hashes to it, the
   approval is refused. The executor checks the same fingerprint before every run.
 * Every read and write is scoped to the owner and the home. Another user's rule, or another home's, is a 404.
-* Limits: a home holds at most `AI_AUTOMATION_MAX_RULES` rules and `AI_AUTOMATION_MAX_PENDING` unapproved ones, so a
-  chat cannot fill the table with proposals.
+* Limits: a home holds at most `AI_AUTOMATION_MAX_RULES` rules (rejected ones do not count) and
+  `AI_AUTOMATION_MAX_PENDING` unapproved ones, so a chat cannot fill the table with proposals.
+* A proposal nobody approves within `PENDING_TTL` (an abandoned dry run, an unanswered chat card) is expired to `rejected`
+  by the automation worker (`expire_stale_pending`), so it stops counting against the pending limit.
 """
 from __future__ import annotations
 
 import json
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.ambient.acted import ActedOrigin, ActedSignal, ActedSink
@@ -32,6 +34,8 @@ from app.agents_platform.automation.validation import RuleValidationError, Valid
 from app.core.exceptions import AppError
 
 PENDING, ACTIVE, PAUSED, REJECTED = "pending_approval", "active", "paused", "rejected"
+PENDING_TTL = timedelta(hours=24)
+EXPIRED_REASON = "Not approved within 24 hours, so it expired."
 
 
 def _utcnow() -> datetime:
@@ -133,7 +137,11 @@ class AutomationService:
         return self._out(row, device_names)
 
     async def _check_room(self, household_id: str) -> None:
-        total = await self._db.scalar(select(func.count()).select_from(AutomationRuleDef).where(AutomationRuleDef.household_id == household_id))
+        total = await self._db.scalar(
+            select(func.count()).select_from(AutomationRuleDef).where(
+                AutomationRuleDef.household_id == household_id, AutomationRuleDef.status != REJECTED
+            )
+        )
         pending = await self._db.scalar(
             select(func.count()).select_from(AutomationRuleDef).where(
                 AutomationRuleDef.household_id == household_id, AutomationRuleDef.status == PENDING
@@ -277,6 +285,18 @@ class AutomationService:
             fire_count=row.fire_count,
             created_at=row.created_at,
         )
+
+
+async def expire_stale_pending(db: AsyncSession, *, now: datetime | None = None, ttl: timedelta = PENDING_TTL) -> int:
+    """Reject every rule still waiting for approval after `ttl`, in all homes. Returns how many expired. The caller commits."""
+    cutoff = (now or _utcnow()) - ttl
+    result = await db.execute(
+        update(AutomationRuleDef)
+        .where(AutomationRuleDef.status == PENDING, AutomationRuleDef.created_at < cutoff)
+        .values(status=REJECTED, pause_reason=EXPIRED_REASON)
+        .execution_options(synchronize_session=False)
+    )
+    return int(result.rowcount or 0)
 
 
 def _with_existing_ids(context: ValidationContext, ids: frozenset[str]) -> ValidationContext:

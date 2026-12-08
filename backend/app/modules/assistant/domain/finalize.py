@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from app.modules.assistant.domain.answer_format import AnswerFormat, derive_summary
 from app.modules.assistant.domain.answers import FallbackReason
 from app.modules.assistant.domain.freshness import DataFreshness, FreshnessStatus
 
@@ -18,6 +19,7 @@ _CONFIDENT_REASONS = frozenset(
     {
         FallbackReason.DEVICE_CONTROL.value,
         FallbackReason.OUT_OF_SCOPE.value,
+        FallbackReason.SMALL_TALK.value,
         FallbackReason.KNOWLEDGE_GAP.value,
     }
 )
@@ -30,9 +32,17 @@ def finalize_answer(
     freshness: DataFreshness,
     live_advice: bool,
     passages: Sequence[Mapping[str, Any]] = (),
+    answer_format: AnswerFormat | None = None,
 ) -> dict[str, Any]:
-    """Stamp the data time, prefix stale-data caution and append document sources."""
+    """
+    Stamp the data time and the format, make sure there is a summary, prefix stale-data caution and append document
+    sources. `answer_format` None leaves `format` unset (a caller that does not know the intents).
+    """
     result = dict(answer)
+    if not str(result.get("summary") or "").strip():
+        result["summary"] = derive_summary(result)
+    if answer_format is not None:
+        result["format"] = answer_format
     if freshness.status is FreshnessStatus.STALE and live_advice:
         recommendation = result.get("recommendation", "")
         if not recommendation.startswith(STALE_PREFIX):

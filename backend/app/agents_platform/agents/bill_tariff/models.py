@@ -60,12 +60,19 @@ class Slab(_Strict):
 
 
 class TodBand(_Strict):
-    """A time-of-day band. `end` may be earlier than `start` (wraps midnight); '24:00' is allowed as an end."""
+    """
+    A time-of-day band. `end` may be earlier than `start` (wraps midnight); '24:00' is allowed as an end.
+
+    Two ways to price a band, which may be combined: `multiplier` scales the bill's average slab rate (1 = no
+    change), and `adjust_inr_per_kwh` adds a flat Rs/kWh (negative = rebate). Indian ToD orders mostly quote the
+    second: a solar-hours rebate (e.g. 09:00-17:00 at -Rs 0.80) and an evening-peak surcharge.
+    """
 
     name: Annotated[str, Field(min_length=1, max_length=32, pattern=_ID)]
     start: str
     end: str
-    multiplier: NonNegative
+    multiplier: NonNegative = Decimal("1")
+    adjust_inr_per_kwh: Annotated[Decimal, Field(ge=-25, le=25, allow_inf_nan=False)] = Decimal("0")
 
     @field_validator("start", "end")
     @classmethod
@@ -79,6 +86,9 @@ class TodBand(_Strict):
         if _minutes(self.start) == _minutes(self.end):
             raise ValueError(f"band {self.name!r}: start and end are the same instant")
         return self
+
+    def covers_minute(self, minute: int) -> bool:
+        return any(s <= minute % MINUTES_PER_DAY < e for s, e in self.intervals())
 
     def intervals(self) -> list[tuple[int, int]]:
         """Half-open [start, end) minute intervals within one day (a wrapping band yields two)."""
@@ -102,17 +112,26 @@ class ExportRules(_Strict):
     net_billing:  exports are valued at `credit_per_kwh` and credited against the bill; imports are billed
                   in full. If the credit exceeds the bill the rest is carried forward when `bank_units`
                   (as INR) and lapses otherwise.
+    gross_metering: every kWh generated is sold to the DISCOM at `credit_per_kwh` and every kWh consumed is
+                  bought. The caller passes consumption as import and generation as export. The sale is a
+                  separate payout (`export_payout_inr`), not a credit against the bill.
     none:         exports earn nothing.
+
+    `surplus_settlement_per_kwh` (net metering): the rate (about the APPC, Rs 2.5-3.5) at which units still banked at
+    the end of the settlement year are paid out. Applied only when the usage says `settle_surplus`.
     """
 
-    mode: Literal["net_metering", "net_billing", "none"]
+    mode: Literal["net_metering", "net_billing", "gross_metering", "none"]
     credit_per_kwh: NonNegative = Decimal("0")
     bank_units: bool = False
+    surplus_settlement_per_kwh: NonNegative = Decimal("0")
 
     @model_validator(mode="after")
     def _none_means_none(self) -> "ExportRules":
-        if self.mode == "none" and (self.credit_per_kwh != 0 or self.bank_units):
+        if self.mode == "none" and (self.credit_per_kwh != 0 or self.bank_units or self.surplus_settlement_per_kwh != 0):
             raise ValueError("export mode 'none' cannot carry a credit or banking")
+        if self.mode == "gross_metering" and self.bank_units:
+            raise ValueError("gross metering sells every unit; it cannot bank units")
         return self
 
 
@@ -135,9 +154,14 @@ class TariffTable(_Strict):
     tod_bands: list[TodBand] = Field(default_factory=list)
     fuel_adjustment_per_kwh: NonNegative = Decimal("0")
     duty_percent: Annotated[Decimal, Field(ge=0, le=100, allow_inf_nan=False)] = Decimal("0")
+    # What electricity duty is levied on. Several states (e.g. Maharashtra) levy it on energy + fixed + FAC.
+    duty_on: Literal["energy", "energy_fixed_fac"] = "energy"
+    billing_cycle: Literal["monthly", "bimonthly"] = "monthly"
     export: ExportRules = Field(default_factory=lambda: ExportRules(mode="none"))
     source: Annotated[str, Field(min_length=1)]
     verified: bool = False
+    # Set on the shipped DISCOM presets the tariff settings screen offers; None for every other table.
+    preset_label: Annotated[str, Field(min_length=1, max_length=80)] | None = None
 
     @field_validator("slabs")
     @classmethod
@@ -187,6 +211,15 @@ class TariffTable(_Strict):
     def band_names(self) -> list[str]:
         return [b.name for b in self.tod_bands]
 
+    @property
+    def cycle_days(self) -> int:
+        """Days in one billing cycle (slab limits and fixed charges are quoted per 30 days)."""
+        return 60 if self.billing_cycle == "bimonthly" else 30
+
+    def band_at(self, minute: int) -> TodBand | None:
+        """The ToD band in force at `minute` past midnight (None on a tariff without ToD)."""
+        return next((b for b in self.tod_bands if b.covers_minute(minute)), None)
+
 
 # --------------------------------------------------------------------------- usage input
 
@@ -207,6 +240,8 @@ class MonthlyUsage(_Strict):
     sanctioned_load_kw: NonNegative | None = None
     banked_units_in: NonNegative = Decimal("0")
     carried_credit_in_inr: NonNegative = Decimal("0")
+    # Last bill of the net-metering settlement year: units still banked are paid out at the settlement rate.
+    settle_surplus: bool = False
 
     @model_validator(mode="after")
     def _bands_add_up(self) -> "MonthlyUsage":
@@ -261,6 +296,12 @@ class BillBreakdown(_Strict):
     carried_credit_out_inr: Number
     credit_lapsed_inr: Number
     warnings: list[str]
+    tod_adjustment_inr: Number = Decimal("0")
+    # The least this bill can be: fixed / sanctioned-load charges and the duty on them. Export credit never goes lower.
+    minimum_charge_inr: Number = Decimal("0")
+    # Paid to the consumer outside the bill: gross-metering sales, or banked units settled at year end.
+    export_payout_inr: Number = Decimal("0")
+    surplus_settled_kwh: Number = Decimal("0")
 
     def to_facts(self) -> dict[str, object]:
         """Compact, rounded dict of every number a good answer might quote."""
@@ -287,6 +328,9 @@ class BillBreakdown(_Strict):
             "banked_units_out_kwh": f(self.banked_units_out_kwh),
             "carried_credit_out_inr": f(self.carried_credit_out_inr),
             "credit_lapsed_inr": f(self.credit_lapsed_inr),
+            "tod_adjustment_inr": f(self.tod_adjustment_inr),
+            "minimum_charge_inr": f(self.minimum_charge_inr),
+            "export_payout_inr": f(self.export_payout_inr),
             "lines": [
                 {"code": ln.code, "units_kwh": None if ln.units_kwh is None else f(ln.units_kwh),
                  "rate": None if ln.rate is None else f(ln.rate), "amount_inr": f(ln.amount_inr)}

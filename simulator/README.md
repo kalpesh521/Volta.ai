@@ -206,8 +206,10 @@ Rules:
 
 - Power is **zero at night**; the inverter wakes and sleeps at low light.
 - Measured Open-Meteo GHI already includes clouds and rain — it is not derated again.
-- On partly cloudy skies, deterministic passing-cloud shadows cut the beam for
-  a minute or two (`cloud_shadow`), giving the fast ramps real inverters log.
+- Under broken cloud (20–90 % cover, no fog), deterministic passing-cloud
+  shadows cut the beam for a minute or two (`cloud_shadow`), giving the fast
+  ramps real inverters log. Clear and hazy skies stay smooth: haze dims the
+  beam evenly instead of flickering.
 - `sensor_failure`: the irradiance feed drops out, but the panels keep
   producing — power is estimated from clear sky and cloud cover
   (`irradiance_source="estimated"`, `data_quality="degraded"`).
@@ -234,7 +236,9 @@ Goals (`PRIMARY_GOAL`, from onboarding):
 
 Outages: a grid-tied inverter **without a working battery shuts down**
 (anti-islanding), so solar is 0 and the whole load is unserved. With a
-battery, the backup port is limited to `INVERTER_CAPACITY_KW`; when demand
+battery, the backup port is limited to `INVERTER_CAPACITY_KW` (the same AC
+cap applies with the grid up: solar + battery to the home never exceed the
+inverter rating, the rest comes from the grid); when demand
 exceeds what solar + battery can supply, the largest non-critical appliances
 are shed (`operating_mode="load_shed"`).
 
@@ -346,7 +350,7 @@ The full list (with descriptions) lives in `simulator/scenarios.py`:
 | `high_evening_load` | Evening base load ×1.85, AC forced on (warm season) |
 | `guests_party` | More cooking, lighting and AC in the evening |
 | `vacation` | House empty: fridge and standby only |
-| `ev_heavy` | Large EV charging sessions every night |
+| `ev_heavy` | Large EV charging sessions every night (`auto` picks it only when the catalog has an `ev_charger`) |
 | `dusty_panels` | ~18 % soiling loss |
 | `partial_shading` | Tree/building shades the array early and late |
 | `sensor_failure` | Irradiance feed drops out; PV estimated, `data_quality=degraded` |
@@ -376,7 +380,7 @@ BATTERY_CAPACITY_KWH=15.0
 BATTERY_USABLE_CAPACITY_KWH=12.0
 ```
 
-Or CLI (usable capacity is set to 80% of nameplate when `--battery-capacity-kwh` is passed):
+Or CLI (usable capacity is set to 95% of nameplate when `--battery-capacity-kwh` is passed; the reserve is `BATTERY_MINIMUM_SOC_PERCENT`, applied once):
 
 ```bash
 python -m simulator.main --solar-capacity-kwp 8 --battery-capacity-kwh 15 --weather-mode fallback
@@ -460,7 +464,11 @@ See `.env.example` for the full list. Important ones:
 | `BATTERY_MINIMUM_SOC_PERCENT` | `20.0` |
 | `BATTERY_CAN_CHARGE_FROM_GRID` | `false` (onboarding: `true` for Hybrid) |
 | `GRID_AVAILABLE` | `true` (`false` = off-grid home) |
-| `ZERO_EXPORT_MODE` | `false` |
+| `ZERO_EXPORT_MODE` | `false` (a `METER_TYPE` of "No export" implies it) |
+| `BATTERY_C_RATE` | `1.0` (power ≤ min(max kW, inverter kW, C-rate × kWh)) |
+| `BATTERY_SELF_DISCHARGE_PERCENT_PER_MONTH` | `2.0` |
+| `INVERTER_STANDBY_KW` | `0.04` (hybrid idle draw while PV is off) |
+| `BUILDING_THERMAL_TIME_CONSTANT_HOURS` | `6.0` (indoor temperature lag) |
 | `RANDOM_GRID_OUTAGES` / `GRID_OUTAGE_RATE_PER_DAY` | `true` / `0.08` |
 | `PRIMARY_GOAL` | `maximize_self_consumption` |
 | `TARIFF_TYPE` / `TARIFF_RATE_INR_PER_KWH` / `EXPORT_CREDIT_INR_PER_KWH` | `Flat rate` / `8.0` / `3.0` |
@@ -488,6 +496,12 @@ pytest
 47 tests. `tests/test_simulator.py` covers the contract: night-time solar = 0, cloud and rain derating, inverter clip, SOC bounds, grid outage / off-grid, zero-export, energy balance, Open-Meteo failure fallback, device contribution to load, seeded repeatability, onboarding and transport.
 
 `tests/test_realism.py` covers the physics and behaviour: sunrise/sunset vs Open-Meteo, clear-sky and tilted-panel gain, day-to-day weather variety and order-independent determinism, monsoon vs winter, battery taper / no-battery reporting / overheating fault / SOH fade, anti-islanding, outage load shedding, preserve-backup reserve, ToU grid charging and peak pricing, volt-watt curtailment, outage events and labels, neighbour-shared random outages, the `auto` scenario mix, whole-day yield and load ranges, state persistence and JSONL rotation.
+`tests/test_household_realism.py` pins the annual yield (1300–1550 kWh/kWp)
+and the AC-bus balance, and covers the indoor thermal lag, no AC in
+December, the evening load peak, smooth clear-day PV, haze vs broken-cloud
+shadows, C-rate / inverter caps, profile reserve handling, standby draw,
+self-discharge, clipping at DC:AC 1.2 / 1.5, EV-only `ev_heavy` and the
+"No export" meter.
 
 ## Layout
 

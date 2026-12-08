@@ -8,6 +8,7 @@ provider instead. Retrieval only compares vectors from the same model name.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
@@ -39,7 +40,8 @@ class HashingEmbedder:
         self.model_name = model_name
 
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [self._embed(text) for text in texts]
+        # Hundreds of chunks of hashing is CPU work: keep it off the event loop so other requests are not stalled.
+        return await asyncio.to_thread(lambda: [self._embed(text) for text in texts])
 
     async def embed_query(self, text: str) -> list[float]:
         return self._embed(text)

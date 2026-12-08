@@ -3,7 +3,7 @@ import type { LiveSocket, SocketStatus } from './liveSocket'
 
 export const LiveSocketContext = createContext<LiveSocket | null>(null)
 
-const IDLE = { status: 'idle' as SocketStatus, lastMessageAt: null }
+const IDLE = { status: 'idle' as SocketStatus }
 const noop = () => () => undefined
 
 export function useLiveSocketStatus() {

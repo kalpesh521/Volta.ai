@@ -326,8 +326,12 @@ async def test_daily_and_hourly_summaries(client: AsyncClient):
     assert body["peak_load_kw"] == 2.0
     assert body["tariff_rate"] == 8.5
     assert body["export_credit_inr_per_kwh"] == 6.2
-    assert body["savings_method"] == "self_consumed_solar_plus_export_credit"
-    assert body["estimated_savings"] == round(expected_solar * 8.5, 2)
+    assert body["savings_method"] == "bill_without_solar_minus_bill_with_solar"
+    # No grid import this day, so the bill avoided is the whole home load at the flat rate. Solar still sitting in
+    # the battery at day end has not saved anything yet, so this is below solar × rate.
+    assert body["grid_import_kwh"] == 0
+    assert body["estimated_savings"] == round(body["home_consumption_kwh"] * 8.5, 2)
+    assert body["estimated_savings"] < round(expected_solar * 8.5, 2)
     assert "Peak load" in body["text"]
 
     me_daily = await client.get(
@@ -361,6 +365,26 @@ async def test_daily_and_hourly_summaries(client: AsyncClient):
     assert noon_bucket["reading_count"] == 1
     assert evening_bucket["reading_count"] == 1
     assert buckets[0]["reading_count"] == 0
+
+
+async def test_utc_ticks_without_a_zone_use_the_home_day_not_utc(client: AsyncClient):
+    """A producer that sends UTC "Z" timestamps and no location zone must not move the home's day to UTC."""
+    from datetime import timezone
+
+    headers = await _auth_headers(client, "utc-producer@example.com")
+    household_id = await complete_hybrid_onboarding(client, headers)
+    # 01:30 IST on 29 Aug is still 28 Aug in UTC.
+    early = datetime(2026, 8, 28, 20, 0, tzinfo=timezone.utc)
+    tick = _tick(early, household_id=household_id)
+    tick.pop("location")
+    assert (await client.post("/energy/ingest", json=tick, headers=INGEST_HEADERS)).status_code == 202
+
+    hourly = await client.get(f"/energy/{household_id}/hourly", params={"date": "2026-08-29"}, headers=headers)
+    assert hourly.status_code == 200
+    body = hourly.json()
+    assert body["timezone"] == "Asia/Kolkata"
+    assert body["buckets"][1]["reading_count"] == 1
+    assert body["buckets"][1]["hour_start"] == "2026-08-29T01:00:00+05:30"
 
 
 async def test_households_are_isolated_per_user(client: AsyncClient):
@@ -405,8 +429,12 @@ async def test_simulator_profile_from_onboarding(client: AsyncClient):
     assert body["inverter_capacity_kw"] == 5.0
     assert body["battery_present"] is True
     assert body["battery_capacity_kwh"] == 10.0
-    assert body["battery_usable_capacity_kwh"] == 8.0
+    # 95% depth of discharge; the 20% reserve is applied once, as the minimum SoC.
+    assert body["battery_usable_capacity_kwh"] == 9.5
     assert body["battery_minimum_soc_percent"] == 20.0
+    # min(5 kW inverter, 10 kWh x 1C).
+    assert body["battery_max_charge_power_kw"] == 5.0
+    assert body["battery_max_discharge_power_kw"] == 5.0
     assert body["grid_available"] is True
     assert body["zero_export_mode"] is False
     keys = {d["device_type"] for d in body["devices"]}
@@ -574,7 +602,8 @@ async def test_assistant_context_with_ticks_and_custom_tariff(client: AsyncClien
     assert daily["export_credit_inr_per_kwh"] == 4.0
     interval = 3.0 / 60.0
     export = 2.0 / 60.0
-    expected = round((interval - export) * 10.0 + export * 4.0, 2)
+    # Net metering: no import that day, so the export is banked and valued at the Rs 3 settlement rate.
+    expected = round((interval - export) * 10.0 + export * 3.0, 2)
     assert daily["estimated_savings"] == expected
     assert body["profile"]["primary_goal"] == "minimize_bill"
     assert daily["text"] in body["text"]

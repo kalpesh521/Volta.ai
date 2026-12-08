@@ -4,6 +4,9 @@ Recommendations: storage rules and the user's actions on them.
 * Reads are scoped to the owner and the home; an unknown, foreign or other-home id is a 404, never a 403.
 * A user's plan tier is applied again when reading: if a home was Plus when the advice was made and is Free now, the
   optimizer-backed items are hidden (and 404 by id) rather than shown.
+* "Remind me later" (`snooze`) marks an open item seen and hides it from the open list until `snooze_until`; it is
+  not a status, so a snoozed item can still be acted on or dismissed, and it comes back by itself.
+* History is what the user decided (`acted` or `dismissed`), expired or not, newest first.
 * Status moves forward only: `new` -> `seen` -> `dismissed` or `acted`. Repeating a step is a no-op (the API is safe to
   retry); dismissing something already acted on is a conflict (409), because the user did act, and saying you acted on
   something you dismissed is one too.
@@ -17,6 +20,7 @@ import json
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError
@@ -34,6 +38,16 @@ from app.core.exceptions import AppError
 logger = logging.getLogger("volta.ambient.recommender")
 
 DEFAULT_VISIBLE = (Status.NEW.value, Status.SEEN.value)
+DECIDED = (Status.ACTED.value, Status.DISMISSED.value)
+DEFAULT_SNOOZE = timedelta(hours=4)
+MAX_SNOOZE = timedelta(days=3)
+
+
+@dataclass(frozen=True)
+class History:
+    items: list[RecommendationRow]
+    acted_count: int  # acted on within the window (by when the user acted)
+    days: int
 
 
 class RecommendationNotFoundError(AppError):
@@ -71,14 +85,29 @@ class RecommendationService:
         limit: int = 20,
         allow_optimizer: bool = True,
     ) -> list[RecommendationRow]:
+        """The open list by default (new and seen, not expired, not snoozed). An explicit `status` shows snoozed items too."""
+        now = self._clock()
         return await self._repo.list(
             user_id,
             household_id,
             statuses=(status.value,) if status else DEFAULT_VISIBLE,
-            valid_at=None if include_expired else self._clock(),
-            exclude_kinds=() if allow_optimizer else tuple(k.value for k in OPTIMIZER_KINDS),
+            valid_at=None if include_expired else now,
+            exclude_kinds=_hidden_kinds(allow_optimizer),
+            awake_at=None if status else now,
             limit=limit,
         )
+
+    async def history(
+        self, user_id: uuid.UUID, household_id: str, *, days: int = 30, limit: int = 50, allow_optimizer: bool = True
+    ) -> History:
+        """What the user acted on or dismissed in the last `days` days, expired or not, and how many they acted on."""
+        since = self._clock() - timedelta(days=days)
+        hidden = _hidden_kinds(allow_optimizer)
+        items = await self._repo.list(
+            user_id, household_id, statuses=DECIDED, valid_at=None, exclude_kinds=hidden, created_since=since, limit=limit
+        )
+        acted = await self._repo.count_acted_since(user_id, household_id, since, exclude_kinds=hidden)
+        return History(items=items, acted_count=acted, days=days)
 
     async def get(
         self, user_id: uuid.UUID, household_id: str, rec_id: uuid.UUID, *, allow_optimizer: bool = True
@@ -95,6 +124,28 @@ class RecommendationService:
         if row.status == Status.NEW.value:
             row.status, row.seen_at = Status.SEEN.value, self._clock()
             await self._repo.flush()
+        return row
+
+    async def snooze(
+        self,
+        user_id: uuid.UUID,
+        household_id: str,
+        rec_id: uuid.UUID,
+        *,
+        duration: timedelta = DEFAULT_SNOOZE,
+        allow_optimizer: bool = True,
+    ) -> RecommendationRow:
+        """"Remind me later": mark it seen and hide it from the open list for `duration` (at most three days)."""
+        if duration <= timedelta(0) or duration > MAX_SNOOZE:
+            raise ValueError("snooze duration out of range")
+        row = await self.get(user_id, household_id, rec_id, allow_optimizer=allow_optimizer)
+        if row.status in DECIDED:
+            raise RecommendationStateError("This recommendation is already settled.")
+        now = self._clock()
+        if row.status == Status.NEW.value:
+            row.status, row.seen_at = Status.SEEN.value, now
+        row.snooze_until = now + duration
+        await self._repo.flush()
         return row
 
     async def dismiss(self, user_id: uuid.UUID, household_id: str, rec_id: uuid.UUID, *, allow_optimizer: bool = True) -> RecommendationRow:
@@ -215,3 +266,7 @@ class RecommendationService:
     async def erase_user(self, user_id: uuid.UUID) -> int:
         return await self._repo.delete_for_user(user_id)
 
+
+
+def _hidden_kinds(allow_optimizer: bool) -> tuple[str, ...]:
+    return () if allow_optimizer else tuple(k.value for k in OPTIMIZER_KINDS)

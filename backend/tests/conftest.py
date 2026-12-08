@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -38,6 +39,22 @@ test_engine = create_async_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,  # keeps the same in-memory DB alive across connections
 )
+
+
+# pysqlite (under aiosqlite) does not emit BEGIN itself, so the per-test outer transaction was not a real SQLite
+# transaction: a SAVEPOINT opened inside it (`session.begin_nested()`, e.g. the alert de-duplication) started one of its
+# own, and RELEASE then committed it for good, leaking rows into later tests. Take transaction control from the driver
+# and emit BEGIN ourselves, as the SQLAlchemy docs prescribe, so savepoints nest inside the rolled-back test transaction.
+@event.listens_for(test_engine.sync_engine, "connect")
+def _sqlite_driver_leaves_transactions_to_sqlalchemy(dbapi_connection, _record):
+    dbapi_connection.isolation_level = None
+
+
+@event.listens_for(test_engine.sync_engine, "begin")
+def _sqlite_emit_begin(connection):
+    connection.exec_driver_sql("BEGIN")
+
+
 TestSessionLocal = async_sessionmaker(bind=test_engine, expire_on_commit=False)
 
 

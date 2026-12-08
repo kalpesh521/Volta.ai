@@ -23,10 +23,11 @@ from app.agents_platform.cache.service import CacheHit, SemanticCache
 from app.agents_platform.contracts import AgentResult, Plan
 from app.agents_platform.guardrails.pii.detectors import detect
 from app.core.metrics import SEMANTIC_CACHE_LOOKUPS, SEMANTIC_CACHE_TOKENS_SAVED, SEMANTIC_CACHE_WRITES
+from app.modules.assistant.domain.answers import ANSWER_TEXT_FIELDS
 
 logger = logging.getLogger("volta.agents.cache")
 
-_ANSWER_FIELDS = ("observation", "explanation", "recommendation", "estimated_impact")
+_ANSWER_FIELDS = ANSWER_TEXT_FIELDS  # summary included; an entry stored before summaries existed gets one at finalize
 # A guard token (<EMAIL_1>) or a restored placeholder ([hidden email]) in an answer belongs to the request that wrote it.
 _PLACEHOLDER = re.compile(r"<[A-Z]+(?:_[A-Z]+)*_\d{1,3}>|\[hidden |\[removed\]")
 

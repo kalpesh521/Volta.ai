@@ -245,12 +245,14 @@ def test_opening_bank_ignored_when_tariff_does_not_bank():
     assert any("banked units ignored" in w for w in b.warnings)
 
 
-def test_net_metering_without_banking_pays_surplus_and_credit_cannot_make_bill_negative():
-    # export 300, import 200: surplus 100 * Rs2 = 200 credit; subtotal = fixed 100 -> applied 100, 100 lapses
+def test_net_metering_without_banking_pays_surplus_but_never_below_the_fixed_charge():
+    # export 300, import 200: billed 0, surplus 100 * Rs2 = 200 credit; subtotal = fixed 100 = the minimum charge,
+    # so no credit can be applied and all 200 lapses.
     b = calculate_bill(usage(200, export_kwh=300), table(export=nm(False, credit=2)))
-    assert b.export_credit_inr == D(100)
-    assert b.credit_lapsed_inr == D(100)
-    assert b.total_inr == D(0)
+    assert b.export_credit_inr == D(0)
+    assert b.credit_lapsed_inr == D(200)
+    assert b.minimum_charge_inr == D(100)
+    assert b.total_inr == D(100)
 
 
 def test_net_billing_credits_exports_against_full_import_bill():
@@ -262,13 +264,13 @@ def test_net_billing_credits_exports_against_full_import_bill():
 
 
 def test_net_billing_carries_unused_credit_when_banking():
-    # import 0, export 100 * 3 = 300 credit vs fixed 100: applied 100, carried 200
+    # import 0, export 100 * 3 = 300 credit vs a bill that is only the fixed 100 (the floor): applied 0, carried 300
     nb = {"mode": "net_billing", "credit_per_kwh": 3, "bank_units": True}
     b = calculate_bill(usage(0, export_kwh=100), table(export=nb))
-    assert (b.total_inr, b.carried_credit_out_inr, b.credit_lapsed_inr) == (D(0), D(200), D(0))
-    # next month the carried 200 is applied to a 590 bill -> 390
-    nxt = calculate_bill(usage(100, carried_credit_in_inr=200), table(export=nb))
-    assert nxt.total_inr == D(390)
+    assert (b.total_inr, b.carried_credit_out_inr, b.credit_lapsed_inr) == (D(100), D(300), D(0))
+    # next month the carried 300 is applied to a 590 bill -> 290 (still above the 100 floor)
+    nxt = calculate_bill(usage(100, carried_credit_in_inr=300), table(export=nb))
+    assert nxt.total_inr == D(290)
 
 
 def test_export_mode_none_pays_nothing():

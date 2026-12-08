@@ -1,83 +1,59 @@
-import { useRef, useState } from 'react'
 import { Link } from 'react-router'
+import type { BillCheck } from '@/api/endpoints/billing'
 import { errorMessage } from '@/api/errors'
-import { Badge, SampleBadge } from '@/components/app/Badge'
+import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
 import { PageHeader } from '@/components/app/PageHeader'
-import { EmptyState, ErrorState, Skeleton, Spinner } from '@/components/app/States'
+import { EmptyState, ErrorState, Skeleton } from '@/components/app/States'
 import { StatTile } from '@/components/app/StatTile'
-import { Button } from '@/components/ui/Button'
-import { FileIcon, UploadIcon } from '@/components/ui/icons'
-import { useDocumentMutations, useDocuments } from '@/features/documents/queries'
+import { FileIcon } from '@/components/ui/icons'
+import { BILL_CHECK_BADGE, energyTile, exportTile, keyTodWindow } from '@/features/billing/billView'
+import { useBillCheck } from '@/features/billing/queries'
+import { useDocuments } from '@/features/documents/queries'
+import { UploadDropzone } from '@/features/documents/UploadDropzone'
 import { useOnboardingSummary } from '@/features/onboarding/queries'
 import { formatDay } from '@/lib/dates'
 import { formatInr } from '@/lib/format'
-import { cn } from '@/lib/cn'
-import { SAMPLE } from '@/mocks'
 
-const ACCEPT = '.pdf,.txt,.md'
-const MAX_BYTES = 15 * 1024 * 1024
-
-export function UploadDropzone({
-  docType,
-  label,
-  hint,
-}: {
-  docType: 'electricity_bill' | 'installation_warranty'
-  label: string
-  hint: string
-}) {
-  const input = useRef<HTMLInputElement>(null)
-  const [dragging, setDragging] = useState(false)
-  const [localError, setLocalError] = useState<string | null>(null)
-  const { upload } = useDocumentMutations()
-
-  const send = (file: File | undefined) => {
-    if (!file) return
-    setLocalError(null)
-    if (file.size > MAX_BYTES) return setLocalError('That file is larger than 15 MB.')
-    upload.mutate({ file, docType, title: file.name.replace(/\.[^.]+$/, '') })
-  }
-
+function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div
-      onDragOver={(event) => {
-        event.preventDefault()
-        setDragging(true)
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={(event) => {
-        event.preventDefault()
-        setDragging(false)
-        send(event.dataTransfer.files[0])
-      }}
-      className={cn(
-        'flex flex-col items-center justify-center gap-3 rounded-[14px] border border-dashed px-6 py-10 text-center transition-colors',
-        dragging ? 'border-volta bg-volta/5' : 'border-line-strong',
+    <div className={strong ? 'flex justify-between border-t border-line pt-3' : 'flex justify-between'}>
+      <span className={strong ? 'text-ink-2' : 'text-mute'}>{label}</span>
+      <span className={strong ? 'font-mono text-accent-ink' : 'font-mono text-ink'}>{value}</span>
+    </div>
+  )
+}
+
+function BillCheckBody({ check }: { check: BillCheck }) {
+  const badge = BILL_CHECK_BADGE[check.status]
+  const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatInr(Math.abs(v))}`
+  return (
+    <div className="flex flex-col gap-3 text-[12px]">
+      <Badge tone={badge.tone} dot className="w-fit">
+        {badge.label}
+      </Badge>
+      <p className="text-ink-2">{check.message}</p>
+      {check.period_from && check.period_to && (
+        <Row label="Bill period" value={`${formatDay(check.period_from)} – ${formatDay(check.period_to)}`} />
       )}
-    >
-      <span className="grid size-12 place-items-center rounded-full bg-volta/12 text-accent-ink">
-        {upload.isPending ? <Spinner /> : <UploadIcon size={20} />}
-      </span>
-      <p className="text-[13px] font-semibold text-ink">{label}</p>
-      <p className="text-[11px] text-mute">{hint}</p>
-      <input
-        ref={input}
-        type="file"
-        accept={ACCEPT}
-        className="sr-only"
-        onChange={(event) => send(event.target.files?.[0])}
-        aria-label={label}
-      />
-      <Button size="xs" variant="subtle" onClick={() => input.current?.click()} disabled={upload.isPending}>
-        Choose file
-      </Button>
-      {(localError || upload.isError) && (
-        <p role="alert" className="text-[12px] text-danger">
-          {localError ?? errorMessage(upload.error)}
-        </p>
+      {check.expected_amount_inr != null && (
+        <Row label="Expected from your meter" value={formatInr(check.expected_amount_inr)} />
       )}
-      {upload.isSuccess && <p className="text-[12px] text-success">Uploaded. Volta is reading it now.</p>}
+      {check.bill_amount_inr != null && <Row label="On the bill" value={formatInr(check.bill_amount_inr)} />}
+      {check.difference_inr != null && <Row label="Difference" value={signed(check.difference_inr)} strong />}
+      {check.meter_import_kwh != null && (
+        <Row
+          label="Meter import / export"
+          value={`${Math.round(check.meter_import_kwh)} / ${Math.round(check.meter_export_kwh ?? 0)} kWh`}
+        />
+      )}
+      {check.explanations.length > 0 && (
+        <ul className="list-disc space-y-1 pl-4 text-[11px] text-mute">
+          {check.explanations.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
@@ -88,7 +64,11 @@ export default function BillsPage() {
   const bills = docs?.filter((doc) => doc.doc_type === 'electricity_bill') ?? []
   const latest = bills.find((doc) => doc.bill?.amount_inr != null)
   const grid = summary?.grid
-  const { billCheck, tariffSlots } = SAMPLE
+  const newest = bills[0]
+  const check = useBillCheck(newest?.id)
+  const tod = grid ? keyTodWindow(grid) : null
+  const exported = grid ? exportTile(grid) : null
+  const energy = grid ? energyTile(grid) : null
 
   return (
     <>
@@ -142,29 +122,18 @@ export default function BillsPage() {
               hint="PDF or text, up to 15 MB"
             />
           </Card>
-          <Card title="Bill check" action={<SampleBadge />}>
-            <div className="flex flex-col gap-3 text-[12px]">
-              <Badge tone="orange" dot className="w-fit">
-                Review required
-              </Badge>
-              <div className="flex justify-between">
-                <span className="text-mute">Expected from your meter</span>
-                <span className="font-mono text-ink">{formatInr(billCheck.expected)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-mute">On the bill</span>
-                <span className="font-mono text-ink">{formatInr(billCheck.entered)}</span>
-              </div>
-              <div className="flex justify-between border-t border-line pt-3">
-                <span className="text-ink-2">Difference</span>
-                <span className="font-mono text-accent-ink">
-                  {formatInr(billCheck.entered - billCheck.expected)}
-                </span>
-              </div>
-              <p className="text-[11px] text-mute">
-                Suryaa compares what your system imported and exported with the bill’s units and charges.
+          <Card title="Bill check" action={newest ? <span className="text-[10px] text-mute">{newest.title}</span> : undefined}>
+            {!newest ? (
+              <p className="text-[12px] text-mute">
+                Upload a bill and Volta compares it with what your meter recorded, priced on your tariff settings.
               </p>
-            </div>
+            ) : check.isPending ? (
+              <Skeleton className="h-32 w-full" />
+            ) : check.isError ? (
+              <ErrorState message={errorMessage(check.error)} onRetry={() => void check.refetch()} />
+            ) : (
+              <BillCheckBody check={check.data} />
+            )}
           </Card>
         </div>
         <Card title="Bill history">
@@ -219,20 +188,14 @@ export default function BillsPage() {
             </div>
           )}
         </Card>
-        <div className="grid grid-cols-2 gap-[14px] xl:grid-cols-4">
+        <div className={`grid grid-cols-2 gap-[14px] ${tod ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
+          <StatTile label="Energy charge" value={energy?.value ?? '—'} unit="/unit" footerTone="muted" footer={energy?.footer} />
           <StatTile
-            label="Energy charge"
-            value={grid ? `₹${grid.energy_charge_inr_per_kwh.toFixed(2)}` : '—'}
-            unit="/unit"
+            label={exported?.label ?? 'Export credit'}
+            value={exported?.value ?? '—'}
+            unit={exported?.unit}
             footerTone="muted"
-            footer={grid?.tariff_type}
-          />
-          <StatTile
-            label="Export credit"
-            value={grid ? `₹${grid.export_credit_inr_per_kwh.toFixed(2)}` : '—'}
-            unit="/unit"
-            footerTone="muted"
-            footer={grid?.meter_type}
+            footer={exported?.footer}
           />
           <StatTile
             label="Sanctioned load"
@@ -241,12 +204,7 @@ export default function BillsPage() {
             footerTone="muted"
             footer={grid?.discom ?? undefined}
           />
-          <StatTile
-            label="Peak window"
-            value={tariffSlots[0].window}
-            footer="Sample ToD slot"
-            footerTone="muted"
-          />
+          {tod && <StatTile label={tod.title} value={tod.window} footer={tod.footer} footerTone="muted" />}
         </div>
       </div>
     </>

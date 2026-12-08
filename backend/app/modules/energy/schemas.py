@@ -129,6 +129,13 @@ class BatteryStatusOut(BaseModel):
 
 class GridStatusOut(BaseModel):
     status: str
+    available: bool = Field(
+        default=True,
+        description=(
+            "False while the grid cannot supply the home: an outage-like status "
+            "(outage, off, disconnected, islanded) or an off-grid home."
+        ),
+    )
     import_power_kw: float
     export_power_kw: float
     total_import_kwh: float
@@ -325,7 +332,14 @@ class DailySummaryOut(EnergyTotals):
     reading_count: int
     period_start: datetime | None = None
     period_end: datetime | None = None
-    peak_load_kw: float = 0.0
+    peak_load_kw: float = Field(
+        default=0.0,
+        description="Highest 15-minute average home load of the day, in kW (maximum demand).",
+    )
+    has_data: bool = Field(
+        default=True,
+        description="False when the home has never sent a reading; every total is then zero.",
+    )
     estimated_savings: float | None = None
     tariff_rate: float | None = None
     export_credit_inr_per_kwh: float | None = None
@@ -335,7 +349,7 @@ class DailySummaryOut(EnergyTotals):
         description="Why estimated_savings is null: no_data | off_grid | no_tariff.",
     )
     covered_minutes: int = Field(
-        default=0, description="Distinct minutes of the local day that hold at least one tick."
+        default=0, description="Minutes of the local day the readings account for (sum of tick intervals)."
     )
     expected_minutes: int = Field(
         default=0,
@@ -355,7 +369,7 @@ class HourlyBucketOut(EnergyTotals):
     hour_start: datetime
     reading_count: int
     covered_minutes: int = Field(
-        default=0, description="Distinct minutes of this hour that hold at least one tick."
+        default=0, description="Minutes of this hour the readings account for (sum of tick intervals)."
     )
     expected_minutes: int = Field(
         default=0, description="Minutes of this hour elapsed so far (60 for past hours, 0 for future)."
@@ -372,9 +386,26 @@ class HourlySummaryOut(BaseModel):
     timezone: str
     reading_count: int = Field(default=0, description="Ticks across all buckets of the day.")
     covered_minutes: int = Field(
-        default=0, description="Distinct minutes of the local day that hold at least one tick."
+        default=0, description="Minutes of the local day the readings account for (sum of tick intervals)."
+    )
+    has_data: bool = Field(
+        default=True,
+        description="False when the home has never sent a reading; every bucket is then empty.",
     )
     buckets: list[HourlyBucketOut]
+
+
+class DailyRangeOut(BaseModel):
+    """One daily summary per local calendar day of [start, end], oldest first."""
+
+    household_id: str
+    timezone: str
+    start: date
+    end: date
+    has_data: bool = Field(
+        default=True, description="False when the home has never sent a reading."
+    )
+    days: list[DailySummaryOut]
 
 
 class SimulatorDeviceSpec(BaseModel):

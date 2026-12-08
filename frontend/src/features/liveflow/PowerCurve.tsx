@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import {
   curveSegments,
   latestMeasuredIndex,
@@ -21,11 +21,21 @@ type Series = {
 const ALL_SERIES: Series[] = [
   { key: 'solar', label: 'Solar', tone: 'text-[#d39b00] dark:text-solar', area: true },
   { key: 'home', label: 'Home use', tone: 'text-ink' },
-  { key: 'batteryCharge', label: 'Battery charge', tone: 'text-volta' },
-  { key: 'batteryDischarge', label: 'Battery discharge', tone: 'text-volta', dashed: true },
-  { key: 'gridImport', label: 'Grid import', tone: 'text-steel dark:text-silver' },
-  { key: 'gridExport', label: 'Grid export', tone: 'text-steel dark:text-silver', dashed: true },
+  { key: 'battery', label: 'Battery (net)', tone: 'text-volta' },
+  { key: 'grid', label: 'Grid (net)', tone: 'text-steel dark:text-silver', dashed: true },
 ]
+
+/** Signed net flows in words: never a bare minus sign in the readout. */
+function readout(key: CurveKey, kw: number): string {
+  if (key === 'solar' || key === 'home' || Math.abs(kw) < 0.005) return formatKw(Math.abs(kw))
+  if (key === 'battery') return `${kw > 0 ? 'Discharging' : 'Charging'} ${formatKw(Math.abs(kw))}`
+  return `${kw > 0 ? 'Importing' : 'Exporting'} ${formatKw(Math.abs(kw))}`
+}
+
+const signedKwh = (kwh: number) => {
+  const text = formatKwh(Math.abs(kwh)).replace(' kWh', '')
+  return kwh <= -0.005 ? `−${text}` : text
+}
 
 const HEIGHT = 220
 const PAD = { left: 36, right: 10, top: 12, bottom: 26 }
@@ -53,7 +63,7 @@ function statusText(point: CurvePoint): string {
   return 'Full hour'
 }
 
-export function PowerCurve({
+export const PowerCurve = memo(function PowerCurve({
   points,
   showBattery,
   showGrid,
@@ -77,14 +87,14 @@ export function PowerCurve({
   const index = selected ?? latest ?? 0
   const point = points[index]
 
-  const max = Math.max(0.1, ...points.flatMap((p) => (p.kw ? visible.map((s) => p.kw![s.key]) : [0])))
-  const axis = niceAxis(max)
+  const values = points.flatMap((p) => (p.kw ? visible.map((s) => p.kw![s.key]) : [0]))
+  const axis = niceAxis(Math.max(0.1, ...values), 4, Math.min(0, ...values))
   const n = Math.max(1, points.length)
   const plotW = Math.max(0, width - PAD.left - PAD.right)
   const plotH = HEIGHT - PAD.top - PAD.bottom
   const bw = plotW / n
   const x = (i: number) => PAD.left + (i + 0.5) * bw
-  const y = (kw: number) => PAD.top + plotH - (kw / axis.max) * plotH
+  const y = (kw: number) => PAD.top + plotH - ((kw - axis.min) / (axis.max - axis.min)) * plotH
   const labelEvery = width < 480 ? 6 : 3
 
   const pickFromPointer = (event: PointerEvent<SVGSVGElement>) => {
@@ -176,7 +186,7 @@ export function PowerCurve({
                   y2={y(t)}
                   stroke="currentColor"
                   className="text-ink"
-                  strokeOpacity={t === 0 ? 0.2 : 0.07}
+                  strokeOpacity={t === 0 ? 0.25 : 0.07}
                 />
                 <text
                   x={PAD.left - 6}
@@ -287,8 +297,9 @@ export function PowerCurve({
         {!width && <div style={{ height: HEIGHT }} />}
       </div>
       <p className="-mt-1 text-[11px] text-mute">
-        Average power in each hour, in kW (the same number as the kWh used or made that hour). Hatched hours
-        have no readings; hollow dots mark partial hours.
+        Average power in each hour, in kW (the same number as the kWh used or made that hour). Battery and grid
+        are net: above zero the battery is discharging or the home is importing, below zero it is charging or
+        exporting. Hatched hours have no readings; hollow dots mark partial hours.
       </p>
 
       {point && (
@@ -317,7 +328,7 @@ export function PowerCurve({
               {available.map((s) => (
                 <div key={s.key} className="flex min-w-0 items-baseline justify-between gap-2">
                   <dt className="truncate text-mute">{s.label}</dt>
-                  <dd className="font-mono whitespace-nowrap text-ink">{formatKw(point.kw![s.key])}</dd>
+                  <dd className="font-mono whitespace-nowrap text-ink">{readout(s.key, point.kw![s.key])}</dd>
                 </div>
               ))}
             </dl>
@@ -331,7 +342,9 @@ export function PowerCurve({
         </summary>
         <div className="mt-2 max-h-72 overflow-auto">
           <table className="w-full min-w-[480px] border-collapse text-left">
-            <caption className="sr-only">Energy per hour today, in kWh</caption>
+            <caption className="sr-only">
+              Energy per hour today, in kWh. Battery and grid are net: negative means charging or exporting.
+            </caption>
             <thead>
               <tr className="text-mute">
                 <th scope="col" className="py-1 pr-2 font-medium">
@@ -357,7 +370,7 @@ export function PowerCurve({
                     </th>
                     {available.map((s) => (
                       <td key={s.key} className="py-1 pr-2 text-right text-ink-2">
-                        {p.kw ? formatKwh(p.kwh[s.key]).replace(' kWh', '') : '—'}
+                        {p.kw ? signedKwh(p.kwh[s.key]) : '—'}
                       </td>
                     ))}
                     <td className="py-1 text-right text-mute">
@@ -377,4 +390,4 @@ export function PowerCurve({
       </details>
     </div>
   )
-}
+})

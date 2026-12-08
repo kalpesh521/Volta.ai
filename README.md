@@ -68,6 +68,8 @@ docker compose stop                         # keeps all data. `docker compose do
 |---|---|
 | `container volta-api-1 is unhealthy` / `dependency api failed to start` | The `ambient` worker starts first and holds long reads on `telemetry_ticks`, so the API's startup schema check waits on a table lock. Start the API first: `docker compose stop ambient && docker compose up -d --wait api && docker compose start ambient`. Logs: `docker compose logs -f api`. |
 | Changed `backend/.env` but nothing changed (e.g. AI still fails after adding a key) | Containers read `.env` only when created. Recreate them (no rebuild needed): `docker compose stop ambient && docker compose up -d --force-recreate --no-deps --wait api && docker compose up -d --force-recreate --no-deps ambient automation-worker`. Code changes instead need `docker compose up -d --build --wait`. |
+| Alerts never appear on their own, only after **Check now** | The `alert-worker` service is not running (new on 2026-12-06): `docker compose up -d --build --wait`, then `docker compose logs -f alert-worker`. |
+| A screen errors right after updating the code | New database migrations (2026-12-06 added five) run in the `migrate` service on `docker compose up -d --build --wait`. Check `docker compose logs migrate`. |
 | `No module named app.workers.…` in a container | The image is older than the code. Rebuild: `docker compose up -d --build --wait`. |
 | Port already in use (8000, 5173, …) | Stop the other process, or set `API_PORT=8010` in a root `.env` and `API_PROXY_TARGET=http://localhost:8010` in `frontend/.env.local`. |
 | Login works but the session is lost on reload | Check `AUTH_COOKIE_PATH=/api/auth` in `backend/.env` and open the app on `localhost:5173`, not `127.0.0.1`. |
@@ -92,6 +94,8 @@ docker compose down                    # stop, keep data   (down -v wipes all da
 | `migrate` | one-shot `alembic upgrade head` | n/a |
 | `api` | FastAPI | http://127.0.0.1:8000/docs, `/ui/energy` |
 | `ingest-worker`, `device-worker` | RabbitMQ consumers | n/a |
+| `alert-worker` | Checks every home's alerts once a minute (power cut, battery low during a cut, voltage or frequency out of range, inverter offline in daylight, low solar, daily underperformance) and releases emails held by quiet hours. Keep one replica | n/a |
+| `automation-worker` | Watches approved rules and notifies with a ready action; also expires rules left waiting for approval for over 24 h | n/a |
 | `email-worker` | Celery worker that sends every email (password reset, verification, alerts, reports). Needs a provider key in `backend/.env`; see [docs/multi-agent/22-email.md](docs/multi-agent/22-email.md) | n/a |
 | `simulator` | telemetry generator + dashboard | http://127.0.0.1:8765 |
 

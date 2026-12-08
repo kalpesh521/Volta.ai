@@ -11,11 +11,14 @@ Solar PV production from weather.
                       × ageing              ((1 − degradation)^age_years)
     AC power        = DC − inverter losses, clipped to inverter_capacity_kw
 
-Cloud shadows: hourly weather is smooth, real partly-cloudy skies are not.
-The beam component is switched between "sun" and "cloud shadow" on a ~75 s
-lattice whose sunny probability equals DNI / clear-sky DNI, so the hourly mean
-is preserved while minute-scale ramps appear. Clear and fully overcast skies
-stay steady. Neighbouring homes share the same cloud field, time-shifted.
+Cloud shadows: hourly weather is smooth, real broken-cloud skies are not.
+Only when cloud cover is broken (20–90 %, no fog) the beam component is
+switched between "sun" and "cloud shadow" on a ~75 s lattice. The sunny share
+is the clear-sky fraction (1 − cloud) or DNI / clear-sky DNI, whichever is
+higher, and the sunny beam is scaled so the hourly mean DNI is preserved —
+so haze (high aerosol, low DNI with few clouds) dims the beam smoothly instead
+of turning into square-wave shadows. Clear, hazy and overcast skies stay
+steady. Neighbouring homes share the same cloud field, time-shifted.
 
 If irradiance is missing (sensor drop-out) a clear-sky × cloud estimate is
 used — the panels keep producing even when the weather sensor fails.
@@ -32,7 +35,7 @@ from zoneinfo import ZoneInfo
 from simulator.config import SimulatorConfig
 from simulator.engines import randomness as rnd
 from simulator.engines.sun import (
-    SunPosition,
+    beam_fraction_for_cloud,
     cell_temperature_c,
     clear_sky,
     plane_of_array,
@@ -42,6 +45,10 @@ from simulator.models import WeatherRecord
 
 _SHADOW_LATTICE_SECONDS = 75.0
 _SHADOW_BEAM_FRACTION = 0.05
+# Cloud cover (%) range with broken clouds that cast moving shadows.
+_SHADOW_MIN_CLOUD = 20.0
+_SHADOW_MAX_CLOUD = 90.0
+_FOG_CODES = frozenset({45, 48})
 
 
 def temperature_factor(cell_temperature: float, coefficient: float) -> float:
@@ -142,12 +149,24 @@ class SolarGenerator:
         self._rain_today_mm += max(0.0, weather.precipitation_mm) * cfg.interval_hours
 
     def _beam_with_shadows(
-        self, local: datetime, sun: SunPosition, dni: float, clear_dni: float
+        self, local: datetime, weather: WeatherRecord, dni: float, clear_dni: float
     ) -> tuple[float, bool]:
-        if not self.config.cloud_transients or clear_dni < 50.0:
+        """(beam DNI for this tick, in cloud shadow). Mean over time ≈ `dni`."""
+        if not self.config.cloud_transients or clear_dni < 50.0 or dni <= 0.0:
             return dni, False
-        ratio = max(0.0, min(1.0, dni / clear_dni))
-        sunny_probability = (ratio - _SHADOW_BEAM_FRACTION) / (1.0 - _SHADOW_BEAM_FRACTION)
+        cloud = weather.cloud_cover_percent
+        if not (_SHADOW_MIN_CLOUD < cloud < _SHADOW_MAX_CLOUD) or weather.weather_code in _FOG_CODES:
+            return dni, False
+        ratio = min(1.0, dni / clear_dni)
+        f = _SHADOW_BEAM_FRACTION
+        clear_share = 1.0 - cloud / 100.0
+        from_ratio = (ratio - f) / (1.0 - f)
+        if from_ratio >= clear_share:
+            sunny_probability, sunny_beam = from_ratio, clear_dni
+        else:
+            # Hazy gaps: the sun is visible as often as the sky is clear, but dimmer.
+            sunny_probability = clear_share
+            sunny_beam = dni / (clear_share + (1.0 - clear_share) * f)
         if sunny_probability <= 0.03 or sunny_probability >= 0.97:
             return dni, False
         cfg = self.config
@@ -164,7 +183,7 @@ class SolarGenerator:
         # Cloud edges take ~15 s to sweep across a rooftop array.
         edge = max(0.0, (frac - 0.8) / 0.2)
         level = s0 + (s1 - s0) * (edge * edge * (3 - 2 * edge))
-        beam = clear_dni * (_SHADOW_BEAM_FRACTION + (1.0 - _SHADOW_BEAM_FRACTION) * level)
+        beam = sunny_beam * (f + (1.0 - f) * level)
         return beam, level < 0.5
 
     def compute(
@@ -200,13 +219,13 @@ class SolarGenerator:
             # Weather sensor missing: estimate from clear sky and cloud cover.
             c = max(0.0, min(1.0, weather.cloud_cover_percent / 100.0))
             ghi = sky.ghi * cloud_factor(weather.cloud_cover_percent) * rain_factor(weather.precipitation_mm)
-            beam_fraction = max(0.0, 1.0 - c) ** 1.4 * (0.2 if weather.precipitation_mm > 0 else 1.0)
+            beam_fraction = beam_fraction_for_cloud(c) * (0.2 if weather.precipitation_mm > 0 else 1.0)
             dni = sky.dni * beam_fraction
             dhi = max(0.0, ghi - dni * sun.cos_zenith)
             source = "estimated"
 
         dni = min(dni, sky.dni * 1.05) if sky.dni > 0 else dni
-        beam, shadow = self._beam_with_shadows(local, sun, dni, sky.dni)
+        beam, shadow = self._beam_with_shadows(local, weather, dni, sky.dni)
         poa = plane_of_array(
             ghi=ghi,
             dni=beam,

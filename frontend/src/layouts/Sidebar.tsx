@@ -1,13 +1,14 @@
 import { NavLink, useNavigate } from 'react-router'
 import { BrandMark, SuryaaOrb } from '@/components/app/Brand'
-import { useNotifications } from '@/features/alerts/queries'
+import { useNotificationSummary } from '@/features/alerts/prefsQueries'
 import { cn } from '@/lib/cn'
 import { NAV_ITEMS } from './navigation'
 
 export function Sidebar() {
   const navigate = useNavigate()
-  const { data: notifications } = useNotifications()
-  const unread = notifications?.filter((n) => !n.read).length ?? 0
+  // Unread alerts only: daily summaries and insights are updates and don't earn a badge.
+  const { data: summary } = useNotificationSummary()
+  const unread = summary?.unread_alerts ?? 0
 
   return (
     <aside className="sticky top-0 hidden h-dvh self-start w-[76px] shrink-0 flex-col border-r border-line bg-sidebar px-3 pt-6 pb-5 md:flex xl:w-[242px] xl:px-[17px] xl:pt-[25px]">

@@ -15,6 +15,7 @@ What the relay refuses to do, whatever the row says:
 
 * **Kill switch.** If device control is switched off at delivery time, nothing is sent and the proposal fails with an
   audit event. The switch is checked when delivering, not only when proposing, so flipping it stops queued commands.
+  The same holds for one home whose owner paused automation (`automation/home_settings.py`).
 * **Stale commands.** A row older than `DEVICE_COMMAND_MAX_AGE_SECONDS` is dropped: turning something on because of a
   confirmation given long ago, after an outage, is not what the user asked for.
 * **Endless retries.** After `OUTBOX_MAX_ATTEMPTS` the row is `dead` and the user is told.
@@ -37,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents_platform.agents.device_action import states
 from app.agents_platform.agents.device_action.models import ActionAuditEvent, ActionProposal, DeviceCommandOutbox
 from app.agents_platform.agents.device_action.publisher import CommandBrokerError, CommandPublisher, DeviceCommand
+from app.agents_platform.automation.home_settings import PAUSED_REASON, is_home_paused
 from app.core.config import Settings
 from app.core.metrics import ACTION_PROPOSALS, OUTBOX_DELAY, OUTBOX_DISPATCH, OUTBOX_PENDING
 from app.modules.assistant.notifications.deliver import save_notification
@@ -152,6 +154,9 @@ class OutboxRelay:
         settings = self._settings
         if settings.DEVICE_KILL_SWITCH or not settings.DEVICE_CONTROL_ENABLED:
             await self._end(db, row, BLOCKED, "kill_switch", now, result, notify="Device control was switched off, so the command was not sent.")
+            return
+        if await is_home_paused(db, row.household_id):
+            await self._end(db, row, BLOCKED, PAUSED_REASON, now, result, notify="Automation is paused for this home, so the command was not sent.")
             return
         if (now - _aware(row.created_at)).total_seconds() > settings.DEVICE_COMMAND_MAX_AGE_SECONDS:
             await self._end(db, row, EXPIRED_ROW, "too_old", now, result, notify="The command waited too long to be sent, so it was dropped.")

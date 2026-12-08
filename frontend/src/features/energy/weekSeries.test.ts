@@ -7,7 +7,6 @@ import {
   formatMinutes,
   historyHelper,
   savingsState,
-  todayGeneration,
   type DayInput,
 } from './weekSeries'
 
@@ -128,19 +127,6 @@ describe('helpers', () => {
     expect(coverageNote(empty('2026-11-27'))).toBeNull()
     expect(historyHelper(0, 7)).toBe('Your 7-day history fills in as Volta collects data — no days yet')
     expect(historyHelper(3, 7)).toBeNull()
-  })
-
-  it('describes today honestly', () => {
-    expect(todayGeneration(undefined, 'pending')).toEqual({ kind: 'loading' })
-    expect(todayGeneration(undefined, 'error', 'boom')).toEqual({ kind: 'error', reason: 'boom' })
-    expect(todayGeneration(empty('2026-11-29'), 'success')).toEqual({
-      kind: 'collecting',
-      reason: 'No readings stored yet today',
-    })
-    expect(
-      todayGeneration(summary({ is_partial: true, covered_minutes: 60, expected_minutes: 120 }), 'success'),
-    ).toEqual({ kind: 'value', kwh: 5, note: 'Data for 1 h 00 m of 2 h 00 m' })
-    expect(todayGeneration(summary(), 'success')).toEqual({ kind: 'value', kwh: 5, note: null })
   })
 
   it('resolves savings to a value or an explicit reason, never endless loading', () => {

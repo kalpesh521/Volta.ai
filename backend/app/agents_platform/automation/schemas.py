@@ -35,3 +35,19 @@ class ApproveAutomationRequest(BaseModel):
     fingerprint: str = Field(
         min_length=64, max_length=64, description="The fingerprint shown on the approval card: approving binds to exactly that rule."
     )
+
+
+class AutomationSettingsOut(BaseModel):
+    """The home's automation kill switch. While paused no rule runs and no device action can be proposed or confirmed."""
+
+    household_id: str
+    paused: bool
+    paused_at: datetime | None = None
+    paused_by: uuid.UUID | None = Field(default=None, description="Who paused it (the home's owner).")
+    cancelled_confirmations: int = Field(
+        default=0, description="Device actions that were waiting for confirmation and were cancelled by this pause."
+    )
+
+
+class AutomationSettingsUpdate(BaseModel):
+    paused: bool

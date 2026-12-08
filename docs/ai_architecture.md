@@ -132,6 +132,13 @@ Why a graph instead of a single LangChain agent loop:
 | `solar_production`, `battery`, `usage_pattern` | domain tools + `get_recent_trend` | Yes |
 | `appliance_timing`, `grid_import`, `backup`, `savings`, … | as in phase 1 | Yes |
 | `device_control`, `out_of_scope` | none (deterministic refusal) | No |
+| `small_talk` ("Hi", "Thanks!", "What can you do?") | none: a fixed friendly reply, route `direct` in v2, no model | No |
+
+`small_talk` is matched only when the **whole** message is a greeting, thanks, goodbye or a question about Suryaa
+itself (`is_small_talk` in `domain/intents.py`); "Hi, how is my battery?" is a battery question. Ranking questions
+("which device first", "in what order", "what do you prioritise when there is enough solar") are `appliance_timing`
+in v1 and go to the Optimizer in v2 (`is_priority_question`), which answers with a ranked list (`priority_order`:
+device, rated kW, window, and the spare solar it needs).
 
 ---
 
@@ -175,9 +182,31 @@ normalised to `null` at the energy-service boundary, so it never reaches the pro
 
 ### API response
 
+Every answer has a **format**, decided by code from the intents (`domain/answer_format.py`), never by the model:
+
+| format | when | what the client shows |
+|---|---|---|
+| `chat` | small talk, refusals | `summary` only |
+| `fact` | "what is / how much" | `summary`, optionally a detail line |
+| `advice` | "should I", appliance timing, bill what-if | `summary`, Why, What to do, impact chip (only with a real number) |
+| `plan` | optimise, forecast, "which device first" | `summary` and a ranked or timed list |
+| `action` | device action, remember, automation rule | `summary` and the confirmation card |
+| `document` | manuals, policies, bills | `summary` and the sources |
+
+`summary` (1-2 sentences that answer the question) is the first field of the LLM schema; a deterministic draft without
+one gets the first sentences of its observation at finalize. The four older fields stay for v1 clients and may be
+empty. Grounding checks the summary, and clock times (`HH:MM`, `3 PM`) must appear in the facts or the question.
+`evidence` lists the input values behind the answer (label, value, unit), built by code from the facts the model saw;
+it never names a tool. Answer prompt v7 (`2026-12-04.v7`) adds per-format section guidance and the corrected
+"No grid import" rule; it is registered but not the default until measured (the default gets a field note with the
+corrected rule). Thumbs on an answer: `POST /v2/assistant/conversations/{id}/feedback` with `message_id` =
+`meta.request_id`.
+
 ```json
 {
   "answer": {
+    "format": "fact | chat | advice | plan | action | document",
+    "summary": "The direct answer, first.",
     "observation": "What the data shows.",
     "explanation": "Why it is happening.",
     "recommendation": "What the user can do.",
@@ -190,6 +219,7 @@ normalised to `null` at the energy-service boundary, so it never reaches the pro
   "tools_used": ["get_live_energy_state", "get_grid_status", ...],
   "analytics_used": ["calculate_solar_surplus", ...],
   "data_freshness": { "status": "fresh|stale|missing", "age_seconds": 12 },
+  "evidence": [{ "label": "Battery charge", "value": 62, "unit": "%" }],
   "meta": { "llm_used": true, "model": "gemini-3.5-flash-lite", "classification_method": "rules", "latency_ms": 840, "usage": {...}, "request_id": "..." }
 }
 ```

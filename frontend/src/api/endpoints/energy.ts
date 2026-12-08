@@ -55,6 +55,8 @@ export type LiveEnergy = {
   }
   grid: {
     status: string
+    /** False while the grid cannot supply the home (outage-like status, or an off-grid home). Older payloads omit it. */
+    available?: boolean
     import_power_kw: number
     export_power_kw: number
     total_import_kwh: number
@@ -104,12 +106,15 @@ export type DailySummary = EnergyTotals & {
   reading_count: number
   period_start?: string | null
   period_end?: string | null
+  /** Highest 15-minute average home load of the day (maximum demand), kW. */
   peak_load_kw: number | null
+  /** False when the home has never sent a reading (every total is zero). Older payloads omit it. */
+  has_data?: boolean
   estimated_savings: number | null
   tariff_rate: number | null
   /** Why `estimated_savings` is null. */
   savings_unavailable_reason?: 'no_data' | 'off_grid' | 'no_tariff' | null
-  /** Distinct minutes of the local day that hold at least one reading. */
+  /** Minutes of the local day the readings account for (sum of tick intervals). */
   covered_minutes?: number
   /** Minutes of the local day elapsed so far (1440 for past days, 0 for future days). */
   expected_minutes?: number
@@ -118,8 +123,32 @@ export type DailySummary = EnergyTotals & {
   is_partial?: boolean
 }
 
-export type HourlyBucket = EnergyTotals & { hour_start: string; reading_count: number }
-export type HourlySummary = { household_id: string; date: string; timezone: string; buckets: HourlyBucket[] }
+export type HourlyBucket = EnergyTotals & {
+  hour_start: string
+  reading_count: number
+  /** Minutes of the hour the readings account for (sum of tick intervals). */
+  covered_minutes?: number
+  expected_minutes?: number
+  coverage_ratio?: number | null
+}
+export type HourlySummary = {
+  household_id: string
+  date: string
+  timezone: string
+  /** False when the home has never sent a reading. */
+  has_data?: boolean
+  buckets: HourlyBucket[]
+}
+
+/** One daily summary per local day of [start, end], oldest first. */
+export type DailyRange = {
+  household_id: string
+  timezone: string
+  start: string
+  end: string
+  has_data: boolean
+  days: DailySummary[]
+}
 
 export type EnergyProfile = {
   household_id: string
@@ -132,6 +161,8 @@ export type EnergyProfile = {
   battery_capacity_kwh: number
   battery_minimum_soc_percent: number
   grid_available: boolean
+  /** A "No export" meter: the inverter never sends power to the grid. */
+  zero_export_mode?: boolean
   location: string | null
   tariff_type: string | null
   tariff_rate: number | null
@@ -156,6 +187,8 @@ export const energyApi = {
   live: (householdId?: string) => request<LiveEnergy>('/energy/me/live', { query: scope(householdId) }),
   daily: (date: string, householdId?: string) =>
     request<DailySummary>('/energy/me/daily', { query: scope(householdId, { date }) }),
+  dailyRange: (from: string, to: string, householdId?: string) =>
+    request<DailyRange>('/energy/me/daily-range', { query: scope(householdId, { from, to }) }),
   hourly: (date: string, householdId?: string) =>
     request<HourlySummary>('/energy/me/hourly', { query: scope(householdId, { date }) }),
   profile: (householdId?: string) =>

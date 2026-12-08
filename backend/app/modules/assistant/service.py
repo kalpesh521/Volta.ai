@@ -16,10 +16,12 @@ from app.ai.config import AISettings, LLMRole
 from app.ai.llm.factory import ChatModelFactory
 from app.ai.llm.gateway import StructuredLLM
 from app.core.metrics import ASSISTANT_REQUESTS, ASSISTANT_SECONDS, LLM_TOKENS
+from app.modules.assistant.domain.evidence import build_evidence
 from app.modules.assistant.graph.state import AssistantRuntime, AssistantState
 from app.modules.assistant.prompts import PROMPT_VERSION
 from app.modules.assistant.schemas import (
     AssistantAnswer,
+    EvidenceOut,
     AssistantMeta,
     AssistantResponse,
     AssistantStatusOut,
@@ -161,6 +163,7 @@ def to_response(
         tools_used=[c.name for c in tool_calls if c.status == "ok"],
         analytics_used=state.get("analytics", {}).get("computed", []),
         sources=_sources(state),
+        evidence=_evidence(state),
         data_freshness=FreshnessOut(
             status=freshness.get("status", "missing"),
             data_time=freshness.get("data_time"),
@@ -215,6 +218,15 @@ def assistant_status(settings: AISettings, llm: StructuredLLM, factory: ChatMode
         ),
         prompt_version=PROMPT_VERSION,
     )
+
+
+def _evidence(state: AssistantState) -> list[EvidenceOut]:
+    """The input values behind the answer, from what the model was shown. None for a chat reply."""
+    if (state.get("answer") or {}).get("format") == "chat":
+        return []
+    facts = state.get("prompt_context") or state.get("context") or {}
+    analytics = state.get("prompt_analytics") or (state.get("analytics") or {}).get("results") or {}
+    return [EvidenceOut.model_validate(item) for item in build_evidence(facts, analytics)]
 
 
 def _sources(state: AssistantState) -> list[SourceOut]:

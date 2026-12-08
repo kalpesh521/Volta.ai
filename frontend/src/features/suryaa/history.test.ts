@@ -74,6 +74,39 @@ describe('messagesToTurns', () => {
   })
 })
 
+describe('messagesToTurns with the new answer fields', () => {
+  it('keeps summary, format, the request id for feedback, the rating, and marks the turn restored', () => {
+    const stored = {
+      id: 'n:a',
+      role: 'assistant',
+      content: 'Hi!',
+      created_at: '2026-11-29T10:00:00Z',
+      route: 'direct',
+      confidence: 'high',
+      request_id: 'req-1',
+      feedback: 'down',
+      answer: {
+        format: 'chat',
+        summary: 'Hi!',
+        observation: '',
+        explanation: '',
+        recommendation: '',
+        estimated_impact: '',
+        data_time: 'unavailable',
+      },
+    } as unknown as ConversationMessage
+    const [assistant] = messagesToTurns('c1', 'h1', [stored])
+    if (assistant?.role !== 'assistant') throw new Error('expected an answer')
+    expect(assistant.response).toMatchObject({
+      route: 'direct',
+      restored: true,
+      feedback: 'down',
+      meta: { request_id: 'req-1' },
+      answer: { format: 'chat', summary: 'Hi!' },
+    })
+  })
+})
+
 describe('relativeWhen', () => {
   const now = new Date(2026, 10, 29, 15, 0)
   it('reads naturally', () => {
