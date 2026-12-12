@@ -3,8 +3,10 @@ Storing and serving conversation history. Everything here is scoped by the owner
 
 The rules, in one place:
 
-* **Opt-in.** With `AI_HISTORY_STORE_ANSWERS=false` (the default) `record_turn` writes nothing and every read raises
-  `HistoryDisabledError` (404 `history_disabled`).
+* **On by default, two switches.** The server switch `AI_HISTORY_STORE_ANSWERS` (default true; false = `record_turn`
+  writes nothing and every read raises `HistoryDisabledError`, 404 `history_disabled`) and each user's own
+  "Save my Suryaa chats" (`users.assistant_history_enabled`, default on). A user who turns it off gets no new rows;
+  what was saved stays readable and deletable until it expires.
 * **Masked, always.** The question arrives already masked by the input guard (tokens such as `<EMAIL_1>`); the answer is
   taken *before* the service restores values from the PII vault. Both then go through `sanitize`, which turns any token
   into its `[hidden ...]` placeholder and redacts personal data that slipped into text. The vault is never touched.
@@ -45,6 +47,7 @@ from app.agents_platform.history.schemas import (
 from app.ai.config import AISettings
 from app.core.exceptions import AppError
 from app.modules.assistant.domain.answer_format import ANSWER_FORMATS, LEGACY_FORMAT
+from app.models.user import User
 from app.modules.assistant.domain.answers import ANSWER_TEXT_FIELDS
 
 logger = logging.getLogger("volta.agents.history")
@@ -128,6 +131,11 @@ class HistoryStore:
         if not self.enabled:
             raise HistoryDisabledError()
 
+    async def saves_chats(self, user_id: uuid.UUID) -> bool:
+        """The user's own switch. An unknown user id falls back to the column default (on)."""
+        value = await self._db.scalar(select(User.assistant_history_enabled).where(User.id == user_id))
+        return True if value is None else bool(value)
+
     # --- write -------------------------------------------------------------------------------
 
     async def record_turn(
@@ -150,6 +158,8 @@ class HistoryStore:
         """
         if not self.enabled or guard_decision == Decision.BLOCK.value:
             return False
+        if not await self.saves_chats(ref.user_id):
+            return False  # the user switched "Save my Suryaa chats" off
         try:
             async with self._db.begin_nested():
                 self._db.add(

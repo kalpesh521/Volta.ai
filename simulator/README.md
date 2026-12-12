@@ -483,6 +483,8 @@ See `.env.example` for the full list. Important ones:
 | `RABBITMQ_URL` | empty (disabled). Local: `amqp://volta:volta@localhost:5672/volta` |
 | `RABBITMQ_EXCHANGE` | `telemetry` |
 | `RABBITMQ_ROUTING_KEY` | `telemetry.ingest` |
+| `DEVICE_COMMAND_EXCHANGE` / `DEVICE_COMMAND_QUEUE` / `DEVICE_COMMAND_ROUTING_KEY` | `device.commands` / `simulator.device.commands` / `device.command` (confirmed device commands from the backend) |
+| `DEVICE_RESULT_ROUTING_KEY` / `DEVICE_RESULT_QUEUE` | `device.result` / `device.results`. After applying or refusing each command the simulator publishes an acknowledgement (`status` applied / rejected / failed, `reason`, `power_kw` drawn on the next tick) on the command exchange; the backend device-worker records it as the action's real outcome. |
 | `OPEN_METEO_BASE_URL` | `https://api.open-meteo.com/v1/forecast` |
 
 ## Tests

@@ -33,6 +33,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from app.agents_platform.agents.automation_rule.agent import AutomationRuleAgent
 from app.agents_platform.agents.bill_tariff.agent import BillTariffAgent
+from app.agents_platform.agents.bill_tariff.home import HomeTariff, home_tariff_from_row
 from app.agents_platform.agents.device_action.agent import ActionProposer, DeviceActionAgent
 from app.agents_platform.agents.energy_insight import EnergyInsightAgent
 from app.agents_platform.agents.insight_engine import InsightEngine
@@ -439,7 +440,7 @@ class SupervisorService:
     async def _record_history(
         self, prepared: _Prepared, response: SupervisorResponse, answer: dict[str, str], state: dict[str, Any]
     ) -> None:
-        """Store the turn when history is on (it is off by default). `answer` is the one from before vault restoration."""
+        """Store the turn when history is on (on by default; skipped for users who switched saving off). `answer` is the one from before vault restoration."""
         if self._history is None:
             return
         await self._history.record_turn(
@@ -519,6 +520,7 @@ class SupervisorService:
                 AuthorizedData(AgentName.BILL_TARIFF, planning_data),
                 now=self._clock,
                 what_if_allowed=entitlements.what_if_allowed,
+                home_tariff=lambda: _home_tariff_of(system),
             ),
         }
         if self._memory is not None:
@@ -632,3 +634,12 @@ class SupervisorService:
         for call in [*state.get("llm_calls", []), *(c for r in results_of(state) for c in r.llm_calls)]:
             LLM_TOKENS.labels(model=call["model"], direction="input").inc(call["input_tokens"])
             LLM_TOKENS.labels(model=call["model"], direction="output").inc(call["output_tokens"])
+
+
+def _home_tariff_of(system: SolarSystem) -> HomeTariff | None:
+    """The home's own tariff (the table Overview and the Bills page price on), or None when its settings can't price a bill."""
+    from app.modules.energy.insights import tariff_from_system
+
+    if not tariff_from_system(system).applicable:
+        return None
+    return home_tariff_from_row(system.grid_config)

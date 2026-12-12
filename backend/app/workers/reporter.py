@@ -6,7 +6,13 @@ Reporter (ambient batch agent, tracker 4.4): one weekly or monthly report per ho
     python -m app.workers.reporter --period weekly --as-of 2026-11-16        # as if run on that local date
     python -m app.workers.reporter --period monthly --household-id home_x    # one home (re-run after a fix)
 
-Schedule it outside the app, after the period has ended in the service's zone (`AI_AMBIENT_TIMEZONE`, Asia/Kolkata by
+`--loop` keeps it running instead (the `reporter-scheduler` compose service, started by `docker compose up`): every
+`AI_REPORTER_SCHEDULE_INTERVAL_SECONDS` it fills the last complete week and month for every home that lacks them, so a
+report goes out within the hour after Sunday ends, and a stack that was down catches up when it starts again.
+
+    python -m app.workers.reporter --loop
+
+Or schedule the one-shot form outside the app, after the period has ended in the service's zone (`AI_AMBIENT_TIMEZONE`, Asia/Kolkata by
 default): for example every Monday 01:00 for `weekly` and the 1st of the month at 02:00 for `monthly`. With compose:
 
     docker compose --profile reports run --rm reporter python -m app.workers.reporter --period weekly
@@ -112,8 +118,44 @@ async def run_report_job(
     return total
 
 
+async def run_schedule_pass(
+    runner: ReporterRunner,
+    config: AISettings,
+    *,
+    session=session_scope,
+    stop: asyncio.Event | None = None,
+    clock: Clock = utcnow,
+) -> dict[PeriodKind, PassSummary]:
+    """One scheduler tick: the last complete week, then the last complete month, for every home that lacks them."""
+    results: dict[PeriodKind, PassSummary] = {}
+    for kind in (PeriodKind.WEEKLY, PeriodKind.MONTHLY):
+        if stop is not None and stop.is_set():
+            break
+        results[kind] = await run_report_job(
+            runner, period_for(kind, config, clock=clock), config, session=session, stop=stop, clock=clock
+        )
+    return results
+
+
+async def serve_schedule(
+    runner: ReporterRunner, config: AISettings, stop: asyncio.Event, *, session=session_scope, clock: Clock = utcnow
+) -> None:
+    """Run `run_schedule_pass` now and then every `AI_REPORTER_SCHEDULE_INTERVAL_SECONDS` until `stop` is set."""
+    interval = config.AI_REPORTER_SCHEDULE_INTERVAL_SECONDS
+    logger.info("reporter scheduler started (every %ss, zone %s)", interval, config.AI_AMBIENT_TIMEZONE)
+    while not stop.is_set():
+        try:
+            await run_schedule_pass(runner, config, session=session, stop=stop, clock=clock)
+        except Exception:  # noqa: BLE001 - one failed tick (database restarting, say) must not end the scheduler
+            logger.exception("reporter scheduler pass failed; retrying next interval")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+        except asyncio.TimeoutError:
+            pass
+    logger.info("reporter scheduler stopped")
+
+
 async def _main(args: argparse.Namespace) -> int:
-    period = period_for(PeriodKind(args.period), ai_settings, as_of=args.as_of)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -122,13 +164,19 @@ async def _main(args: argparse.Namespace) -> int:
         runner = ReporterRunner(
             energy=energy, narrator=narrator_from_settings(ai_settings), settings=ai_settings, emailer=ReportEmailer()
         )
+        if args.loop:
+            await serve_schedule(runner, ai_settings, stop)
+            return 0
+        period = period_for(PeriodKind(args.period), ai_settings, as_of=args.as_of)
         summary = await run_report_job(runner, period, ai_settings, household_id=args.household_id, stop=stop)
     return 1 if summary.errors else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.workers.reporter", description=__doc__.split("\n\n")[0])
-    parser.add_argument("--period", required=True, choices=[k.value for k in PeriodKind])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--period", choices=[k.value for k in PeriodKind], help="one-shot: this period's reports, then exit")
+    mode.add_argument("--loop", action="store_true", help="keep running: weekly and monthly reports as each period ends")
     parser.add_argument("--as-of", type=date.fromisoformat, default=None, help="local date to run as of (default: today)")
     parser.add_argument("--household-id", default=None, help="only this home")
     args = parser.parse_args(argv)

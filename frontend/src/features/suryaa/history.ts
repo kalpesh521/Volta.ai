@@ -1,4 +1,4 @@
-import type { Conversation, ConversationMessage } from '@/api/endpoints/assistant'
+import type { Conversation, ConversationListResponse, ConversationMessage } from '@/api/endpoints/assistant'
 import type { FeedbackRating, SuryaaAnswer, SuryaaResponse } from './answer'
 import type { ChatTurn } from './suryaaSlice'
 
@@ -62,6 +62,14 @@ export function conversationsForHome(conversations: Conversation[], householdId:
   return conversations
     .filter((c) => !householdId || c.household_id === householdId)
     .sort((a, b) => Date.parse(b.last_active_at) - Date.parse(a.last_active_at))
+}
+
+/**
+ * True only when the server keeps history but the user switched saving off. A missing field (an older server) reads as
+ * on, so the notice never shows by mistake.
+ */
+export function savingIsOff(list: Pick<ConversationListResponse, 'save_chats'> | undefined) {
+  return list?.save_chats === false
 }
 
 const DAY_MS = 86_400_000

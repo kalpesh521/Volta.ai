@@ -1,3 +1,5 @@
+> **Out of date (Phase 1 only).** The current system, including the v2 Suryaa supervisor, RAG, memory, device actions, workers and data flows, is described in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 # Suryaa AI Assistant — System Architecture (Phase 1: read-only energy analysis)
 
 > Goal of this phase: a user asks a question, LangGraph selects the correct

@@ -182,10 +182,11 @@ def _system(version: str, answer_format: str | None = None, intents=("battery",)
     )[0].content
 
 
-def test_v7_is_registered_but_the_measured_v4_stays_the_default():
+def test_v7_is_the_default_and_v4_stays_registered_for_rollback():
     from app.agents_platform.registry.prompts import ANSWER, default_version, versions
 
-    assert prompts.PROMPT_VERSION_V7 in versions(ANSWER) and default_version(ANSWER) == prompts.PROMPT_VERSION
+    assert default_version(ANSWER) == prompts.PROMPT_VERSION_V7  # product decision 2026-12-08
+    assert prompts.PROMPT_VERSION in versions(ANSWER), "AI_PROMPT_ANSWER_VERSION=2026-10-04.v4 must still roll back"
 
 
 def test_v7_writes_the_summary_first_with_the_corrected_rule_8():

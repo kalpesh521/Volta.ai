@@ -35,7 +35,7 @@ export function ConfirmDialog({
       <div className="flex flex-col gap-4 p-5">
         <div className="text-[13px] text-ink-2">{children}</div>
         {error && (
-          <p role="alert" className="text-[12px] text-danger">
+          <p role="alert" className="text-[12px] text-danger-ink">
             {error}
           </p>
         )}

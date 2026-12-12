@@ -23,7 +23,6 @@ export const makeRegisterSchema = (m: AuthValidationCopy) =>
     name: z.string().trim().min(1, m.nameRequired).max(100, m.nameTooLong),
     email: makeEmailSchema(m),
     password: makePasswordSchema(m),
-    terms: z.literal(true, { error: m.termsRequired }),
   })
 
 export const makeForgotSchema = (m: AuthValidationCopy) => z.object({ email: makeEmailSchema(m) })

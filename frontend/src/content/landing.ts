@@ -484,7 +484,7 @@ export const faqContent: FaqCopy = {
     },
     {
       q: 'Is my data shared?',
-      a: 'Only with people you allow. Installers see system health, never your chats, preferences or bills. You can download or delete all of your data any time.',
+      a: 'Only with people you allow. Installers see system health, never your chats, preferences or bills. Suryaa chats are saved for 30 days with personal details hidden, and you can turn saving off or delete them any time. You can download or delete all of your data any time.',
     },
     {
       q: 'Does it work without a battery?',
@@ -510,8 +510,8 @@ export const finalCtaContent: FinalCtaCopy = {
   secondary: 'Talk to us',
 }
 
-/** A footer entry. Entries without `href` are placeholders until their pages exist. */
-export type FooterLink = { label: string; href?: string }
+/** A footer entry. Every entry must point at a real page: no placeholders. */
+export type FooterLink = { label: string; href: string }
 
 type FooterCopy = {
   tagline: string
@@ -535,19 +535,14 @@ export const footerContent: FooterCopy = {
     {
       title: 'Company',
       links: [
-        { label: 'About' },
         { label: 'Installers', href: '/installers' },
-        { label: 'Careers' },
         { label: 'Contact and support', href: '/contact' },
       ],
     },
     {
-      title: 'Legal',
+      title: 'Your data',
       links: [
-        { label: 'Privacy' },
-        { label: 'Terms' },
         { label: 'Data deletion', href: '/contact?topic=privacy' },
-        { label: 'Security' },
       ],
     },
   ],

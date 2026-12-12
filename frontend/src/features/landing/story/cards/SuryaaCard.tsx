@@ -11,7 +11,7 @@ export function SuryaaCard() {
       </div>
       <CardShell>
         <p className="mb-1 flex items-center gap-2 text-[11px] text-mute">
-          <ChatIcon size={14} className="text-volta" /> Suryaa
+          <ChatIcon size={14} className="text-volta-ink" /> Suryaa
         </p>
         <p className="font-display text-[19px] leading-tight font-medium text-ink">{t.headline}</p>
         <dl className="mt-3 space-y-1.5 text-[13px]">

@@ -14,10 +14,10 @@ type StatTileProps = {
 }
 
 const footerTones = {
-  green: 'text-success',
+  green: 'text-success-ink',
   muted: 'text-mute',
   orange: 'text-accent-ink',
-  red: 'text-danger',
+  red: 'text-danger-ink',
 }
 
 export function StatTile({

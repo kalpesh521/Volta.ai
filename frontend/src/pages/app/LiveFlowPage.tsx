@@ -132,7 +132,7 @@ export default function LiveFlowPage() {
                 ratedKw={ratedKw}
               />
               {model.grid?.state === 'outage' && (
-                <p role="status" className="text-center text-[12px] text-danger">
+                <p role="status" className="text-center text-[12px] text-danger-ink">
                   Grid outage — no power is coming from the grid
                   {showBattery
                     ? '; your home runs on solar and the battery'

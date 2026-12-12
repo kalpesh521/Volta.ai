@@ -94,7 +94,7 @@ function KillSwitchDemo() {
             aria-live="polite"
             className={cn(
               'font-mono text-[15px] font-medium tracking-[0.02em] sm:text-[17px]',
-              running ? 'text-ink' : 'text-danger',
+              running ? 'text-ink' : 'text-danger-ink',
             )}
           >
             {running ? t.killSwitch.on : t.killSwitch.stopped}
@@ -131,7 +131,7 @@ function KillSwitchDemo() {
       </ul>
 
       <p className="mt-4 flex items-start gap-2 text-[12.5px] leading-snug text-mute">
-        <ShieldCheckIcon size={15} className="mt-px shrink-0 text-success" />
+        <ShieldCheckIcon size={15} className="mt-px shrink-0 text-success-ink" />
         {t.killSwitch.badge}
       </p>
     </div>
@@ -222,7 +222,7 @@ function ConfirmationCardMock() {
       <ul className="mt-4 space-y-2">
         {t.confirmationCard.checklist.map((item) => (
           <li key={item} className="flex items-center gap-2 text-[13px] text-ink-2">
-            <CheckIcon size={14} className="shrink-0 text-success" />
+            <CheckIcon size={14} className="shrink-0 text-success-ink" />
             {item}
           </li>
         ))}
@@ -603,7 +603,7 @@ function SafetyFaq() {
                     size={18}
                     className={cn(
                       'shrink-0 text-mute transition-transform duration-300',
-                      expanded && 'rotate-45 text-volta',
+                      expanded && 'rotate-45 text-volta-ink',
                     )}
                   />
                 </button>
@@ -630,7 +630,7 @@ function SafetyFaq() {
 export default function SafetyPage() {
   const t = safetyContent
   return (
-    <MarketingLayout>
+    <MarketingLayout title="Safety & privacy">
       <PageHero
         eyebrow={t.hero.eyebrow}
         title={t.hero.title}

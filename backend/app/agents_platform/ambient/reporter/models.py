@@ -66,6 +66,15 @@ class BillOut(_Frozen):
     # Zero on a weekly report (a week is not a billing period) and on a tariff that does not bank.
     banked_units_in_kwh: float = 0.0
     banked_units_out_kwh: float = 0.0
+    # How exports were settled on the table used: net_metering | net_billing | gross_metering | none. None on reports
+    # stored before the report was priced on the home's own table.
+    settlement: str | None = None
+    export_payout_inr: float = 0.0  # gross metering: paid by the DISCOM outside the bill (not subtracted from it)
+    duty_inr: float = 0.0
+    fuel_adjustment_inr: float = 0.0
+    tod_adjustment_inr: float = 0.0
+    own_tariff: bool = False  # priced on the home's own tariff settings (what Overview and the Bills page use)
+    notes: list[str] = Field(default_factory=list)  # assumptions behind the figure, shown with the report's warnings
 
 
 def bill_title(kind: str) -> str:

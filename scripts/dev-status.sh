@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Print whether Docker, ingest, API, and simulator are up.
+# Print whether the dev-up.sh stack (Docker infra, local ingest, API, simulator) is up,
+# and warn when the compose app stack is running instead.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,7 +47,13 @@ curl -fsS -m 3 "http://${DASH_HOST}:${DASH_PORT}/" >/dev/null 2>&1 \
 echo
 echo "Docker"
 if command -v docker >/dev/null 2>&1; then
-  docker compose -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" ps || true
+  compose ps || true
+  clashing="$(compose_clashing_services)"
+  if [[ -n "$clashing" ]]; then
+    echo
+    echo "  Compose app stack is running ($clashing): :${API_PORT} and the simulator belong"
+    echo "  to Docker, not dev-up.sh. dev-up.sh will refuse to start until they are stopped."
+  fi
 else
   echo "  docker not on PATH"
 fi

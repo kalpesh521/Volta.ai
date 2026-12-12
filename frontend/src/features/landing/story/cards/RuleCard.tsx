@@ -33,7 +33,7 @@ export function RuleCard() {
           </li>
         ))}
       </ol>
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-success">
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-success-ink">
         {t.checks.map((check) => (
           <span key={check} className="flex items-center gap-1">
             <CheckIcon size={13} className="shrink-0" /> {check}

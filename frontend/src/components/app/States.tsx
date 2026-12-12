@@ -48,7 +48,7 @@ export function ErrorState({
       role="alert"
       className={cn('flex flex-col items-center justify-center gap-2 px-4 py-6 text-center', className)}
     >
-      <span className="grid size-9 place-items-center rounded-full bg-danger/12 text-danger [&_svg]:size-4">
+      <span className="grid size-9 place-items-center rounded-full bg-danger/12 text-danger-ink [&_svg]:size-4">
         <AlertIcon />
       </span>
       <p className="max-w-[320px] text-[12px] text-ink-2">{message}</p>

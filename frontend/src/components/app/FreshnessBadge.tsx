@@ -2,9 +2,9 @@ import { useLiveFreshness } from '@/features/energy/useLiveFreshness'
 import { cn } from '@/lib/cn'
 
 const TONE = {
-  live: 'text-success',
+  live: 'text-success-ink',
   stale: 'text-accent-ink',
-  offline: 'text-danger',
+  offline: 'text-danger-ink',
   waiting: 'text-mute',
 } as const
 

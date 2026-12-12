@@ -87,6 +87,53 @@ export type TariffPreset = {
   values: TariffDetail & { discom: string; energy_charge_inr_per_kwh: number; export_credit_inr_per_kwh: number }
 }
 
+export type SettlementMode = 'net_metering' | 'net_billing' | 'gross_metering' | 'no_export'
+
+/** One billing cycle (or the part of it Volta has meter history for). kWh = units. */
+export type NetMeteringCycle = {
+  start: string
+  end: string
+  import_kwh: number
+  export_kwh: number
+  /** Import minus export: positive means the home drew more than it sent. */
+  net_kwh: number
+  banked_kwh_in: number
+  banked_kwh_out: number
+  billed_kwh: number
+  days: number
+  days_with_data: number
+}
+
+/** Banked units (credit carried forward) for a net-metering home. Not applicable for other settlement modes. */
+export type NetMetering = {
+  household_id: string
+  applicable: boolean
+  reason: string | null
+  settlement_mode: SettlementMode | null
+  billing_cycle: 'monthly' | 'bimonthly' | null
+  cycle: { start: string; end: string } | null
+  this_cycle: NetMeteringCycle | null
+  past_cycles: NetMeteringCycle[]
+  banked_kwh_carried_in: number | null
+  /** Banked units if this cycle's bill were made today. */
+  banked_kwh_now: number | null
+  settlement_rate_inr_per_kwh: number | null
+  /** Estimate: banked units now x settlement rate. */
+  value_at_settlement_inr: number | null
+  value_is_estimate: boolean
+  settlement_month: number | null
+  settlement_year_start: string | null
+  settlement_date: string | null
+  /** The bank is counted from this day. */
+  since: string | null
+  /** False when units banked before `since` are unknown (meter history is limited). */
+  opening_known: boolean | null
+  coverage: { days_with_data: number; days: number } | null
+  notes: string[]
+  tariff_verified: boolean
+  as_of: string
+}
+
 export const billingApi = {
   whatIf: (body: WhatIfIn, householdId?: string | null) =>
     request<WhatIfResult>('/energy/me/what-if', {
@@ -96,4 +143,8 @@ export const billingApi = {
     }),
   billCheck: (documentId: string) => request<BillCheck>(`/bills/${encodeURIComponent(documentId)}/check`),
   presets: () => request<TariffPreset[]>('/tariffs/presets'),
+  netMetering: (householdId?: string | null) =>
+    request<NetMetering>('/energy/me/net-metering', {
+      query: householdId ? { household_id: householdId } : undefined,
+    }),
 }

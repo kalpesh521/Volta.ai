@@ -17,6 +17,7 @@ import logging
 import os
 import sys
 from datetime import datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from simulator.config import (
@@ -204,6 +205,41 @@ def _ingest_token(config: SimulatorConfig) -> str:
     )
 
 
+def _publishing(config: SimulatorConfig) -> bool:
+    return bool(config.rabbitmq_url.strip() or config.ingest_url.strip())
+
+
+async def fetch_onboarding_profiles(
+    config: SimulatorConfig,
+    *,
+    household_from_cli: bool,
+) -> tuple[list[dict] | None, str, Exception | None]:
+    """
+    Raw profiles from the first API base that answers.
+
+    Returns (profiles, base, last_error). profiles is None when no base
+    answered, so callers can tell "API down" apart from "no homes".
+    """
+    from simulator.clients.profile import ProfileClient
+
+    token = _ingest_token(config)
+    last_error: Exception | None = None
+    for base in _candidate_api_urls(config):
+        client = ProfileClient(base, token)
+        try:
+            if household_from_cli:
+                profiles = [await client.fetch(config.household_id)]
+            else:
+                profiles = await client.fetch_all()
+            return profiles, base, None
+        except Exception as exc:
+            last_error = exc
+            logger.warning("onboarding profiles unavailable at %s: %s", base, exc)
+        finally:
+            await client.aclose()
+    return None, "", last_error
+
+
 async def load_onboarding_configs(
     config: SimulatorConfig,
     *,
@@ -217,31 +253,14 @@ async def load_onboarding_configs(
     --household-id  → that home only
     otherwise        → every completed home
     """
-    publishing = bool(config.rabbitmq_url.strip() or config.ingest_url.strip())
-    if not config.from_onboarding and not publishing:
+    if not config.from_onboarding and not _publishing(config):
         return [config]
 
-    from simulator.clients.profile import ProfileClient
     from simulator.profile import apply_onboarding_profile
 
-    token = _ingest_token(config)
-    last_error: Exception | None = None
-    profiles: list[dict] = []
-    used_base = ""
-    for base in _candidate_api_urls(config):
-        client = ProfileClient(base, token)
-        try:
-            if household_from_cli:
-                profiles = [await client.fetch(config.household_id)]
-            else:
-                profiles = await client.fetch_all()
-            used_base = base
-            break
-        except Exception as exc:
-            last_error = exc
-            logger.warning("onboarding profiles unavailable at %s: %s", base, exc)
-        finally:
-            await client.aclose()
+    profiles, used_base, last_error = await fetch_onboarding_profiles(
+        config, household_from_cli=household_from_cli
+    )
 
     if not profiles:
         if config.from_onboarding and last_error is not None:
@@ -258,16 +277,20 @@ async def load_onboarding_configs(
             used_base,
         )
         for item in configs:
-            logger.info(
-                "Onboarding profile household=%s solar_kwp=%s inverter_kw=%s "
-                "battery_kwh=%s devices=%s",
-                item.household_id,
-                item.solar_capacity_kwp,
-                item.inverter_capacity_kw,
-                item.battery_capacity_kwh,
-                len(item.device_catalog()),
-            )
+            _log_profile("Onboarding profile", item)
     return configs
+
+
+def _log_profile(prefix: str, item: SimulatorConfig) -> None:
+    logger.info(
+        "%s household=%s solar_kwp=%s inverter_kw=%s battery_kwh=%s devices=%s",
+        prefix,
+        item.household_id,
+        item.solar_capacity_kwp,
+        item.inverter_capacity_kw,
+        item.battery_capacity_kwh,
+        len(item.device_catalog()),
+    )
 
 
 async def prepare_home_config(item: SimulatorConfig):
@@ -284,63 +307,186 @@ async def prepare_home_config(item: SimulatorConfig):
     return item
 
 
-async def add_new_homes(
+# (household_id, profile fingerprint) pairs already warned about, so a bad
+# profile is logged once, not every 15 s.
+_refresh_warned: set[tuple[str, str]] = set()
+
+
+def _warn_once(household_id: str, fingerprint: str, message: str, *args: object) -> None:
+    key = (household_id, fingerprint)
+    if key in _refresh_warned:
+        return
+    _refresh_warned.add(key)
+    logger.warning(message, *args)
+
+
+def _stop_generator(generator: TelemetryGenerator, generators: list, *, persist: bool) -> None:
+    from simulator.dashboard import location_state
+
+    if persist:
+        try:
+            generator.save_state()
+        except OSError as exc:
+            logger.warning("could not save state for %s: %s", generator.config.household_id, exc)
+    generator.close_output()
+    generators.remove(generator)
+    if location_state.active_generator is generator:
+        location_state.active_generator = generators[0] if generators else None
+
+
+async def refresh_homes(
     config: SimulatorConfig,
     generators: list,
     *,
     household_from_cli: bool,
     sim_ts: datetime,
+    persist: bool = False,
 ) -> None:
-    """Pick up homes completed after the simulator started (e.g. a new primary)."""
-    from simulator.dashboard import location_state
+    """
+    Sync running generators with the API's completed homes (live clock, every 15 s).
 
-    latest = await load_onboarding_configs(
-        config, household_from_cli=household_from_cli, log=False
+    - new home        → start a generator
+    - edited profile  → rebuild that generator, carrying its running state over
+    - home gone       → stop its generator (state saved first)
+
+    If the API cannot be reached nothing changes. Generators that did not
+    come from a profile (CLI/env home) are never stopped.
+    """
+    from simulator.dashboard import location_state
+    from simulator.profile import apply_onboarding_profile, profile_fingerprint
+
+    if not config.from_onboarding and not _publishing(config):
+        return
+    profiles, _, _ = await fetch_onboarding_profiles(
+        config, household_from_cli=household_from_cli
     )
+    if profiles is None:
+        return
+
+    seen: set[str] = set()
+    latest: dict[str, SimulatorConfig] = {}
+    for profile in profiles:
+        household_id = str(profile.get("household_id"))
+        seen.add(household_id)
+        try:
+            latest[household_id] = apply_onboarding_profile(config, profile)
+        except (KeyError, TypeError, ValueError) as exc:
+            _warn_once(
+                household_id,
+                profile_fingerprint(profile),
+                "skipping invalid onboarding profile household=%s: %s",
+                household_id,
+                exc,
+            )
+
+    for generator in list(generators):
+        household_id = generator.config.household_id
+        if generator.config.profile_fingerprint and household_id not in seen:
+            _stop_generator(generator, generators, persist=persist)
+            logger.info("Stopped generator for removed household=%s", household_id)
+
+    for index, generator in enumerate(list(generators)):
+        item = latest.get(generator.config.household_id)
+        if item is None or item.profile_fingerprint == generator.config.profile_fingerprint:
+            continue
+        try:
+            item = await prepare_home_config(item)
+            replacement = TelemetryGenerator(item)
+            replacement.carry_over_from(generator)
+            await replacement.warmup(sim_ts)
+        except Exception as exc:  # keep the old generator running
+            _warn_once(
+                item.household_id,
+                item.profile_fingerprint,
+                "could not reload edited profile household=%s: %s",
+                item.household_id,
+                exc,
+            )
+            continue
+        generator.close_output()
+        generators[index] = replacement
+        if location_state.active_generator is generator:
+            location_state.active_generator = replacement
+        _log_profile("Reloaded edited profile", item)
+
     known = {generator.config.household_id for generator in generators}
-    for item in latest:
-        if item.household_id in known:
+    for household_id, item in latest.items():
+        if household_id in known:
             continue
         item = await prepare_home_config(item)
         generator = TelemetryGenerator(item)
         await generator.warmup(sim_ts)
         generators.append(generator)
-        logger.info("Started generator for new household=%s", item.household_id)
+        _log_profile("Started generator for new", item)
         location_state.active_generator = generator
 
+    # The first home writes the JSONL file; hand it on if that home changed.
+    if generators and not any(generator.has_output for generator in generators):
+        generators[0].open_output()
 
-async def _apply_device_commands(listener, generators: list[TelemetryGenerator], now: datetime) -> None:
-    from simulator.clients.device_commands import command_deadline
+
+async def _apply_device_commands(listener, generators: list[TelemetryGenerator], now: datetime) -> list[dict]:
+    """
+    Apply the commands waiting on the broker and return one result per command (see `clients/device_commands.py`).
+    An applied result's `power_kw` is filled in after the next tick by `_observe_and_publish_results`.
+    """
+    from simulator.clients.device_commands import APPLIED, FAILED, REJECTED, command_deadline, command_result
 
     try:
         payloads = await listener.poll()
     except Exception:
         logger.exception("device command poll failed")
-        return
+        return []
+    results: list[dict] = []
     for payload in payloads:
         household_id = payload.get("household_id")
         device = payload.get("device")
         command = payload.get("command")
         if not household_id or not device or not command:
+            if payload.get("command_id"):
+                results.append(command_result(payload, REJECTED, reason="invalid_command"))
             continue
         until = command_deadline(payload, now)
         power = payload.get("power_kw")
-        for generator in generators:
-            if generator.config.household_id != household_id:
-                continue
-            applied = generator.devices.apply_command(
-                device,
-                command,
-                until=until,
-                power_kw=float(power) if power is not None else None,
-            )
-            logger.info(
-                "device command household=%s device=%s command=%s applied=%s",
-                household_id,
-                device,
-                command,
-                applied,
-            )
+        try:
+            power_kw = float(power) if power is not None else None
+        except (TypeError, ValueError):
+            results.append(command_result(payload, REJECTED, reason="invalid_command"))
+            continue
+        targets = [generator for generator in generators if generator.config.household_id == household_id]
+        if not targets:
+            # No device here can act on it: say so now rather than leave the backend to time out.
+            logger.warning("device command for a home not simulated household=%s device=%s", household_id, device)
+            results.append(command_result(payload, FAILED, reason="home_not_simulated"))
+            continue
+        reason = targets[0].devices.command_refusal(device, command, power_kw=power_kw)
+        if reason is None:
+            for generator in targets:
+                generator.devices.apply_command(device, command, until=until, power_kw=power_kw)
+        results.append(command_result(payload, APPLIED if reason is None else REJECTED, reason=reason))
+        logger.info(
+            "device command household=%s device=%s command=%s applied=%s reason=%s",
+            household_id,
+            device,
+            command,
+            reason is None,
+            reason,
+        )
+    return results
+
+
+async def _observe_and_publish_results(listener, results: list[dict], records: dict[str, Any]) -> None:
+    """Report each applied command with the draw the tick after it actually recorded, then publish all results."""
+    from simulator.engines.device import device_power_kw
+
+    for result in results:
+        record = records.get(str(result.get("household_id")))
+        if result["status"] == "applied" and record is not None:
+            result["power_kw"] = device_power_kw(record.devices, str(result.get("device") or ""))
+    try:
+        await listener.publish_results(results)
+    except Exception:
+        logger.exception("device result publish failed")
 
 
 async def run(
@@ -422,6 +568,8 @@ async def run(
             config.device_command_exchange,
             config.device_command_queue,
             config.device_command_routing_key,
+            result_routing_key=config.device_result_routing_key,
+            result_queue=config.device_result_queue,
         )
         logger.info(
             "Listening for device commands on queue=%s",
@@ -457,21 +605,25 @@ async def run(
         for generator in generators:
             await generator.warmup(first_ts)
         while not location_state.stop_requested.is_set() and (ticks <= 0 or count < ticks):
-            tz = ZoneInfo(generators[0].config.timezone)
+            tz = ZoneInfo(generators[0].config.timezone if generators else config.timezone)
             if live_clock:
                 sim_ts = datetime.now(tz=tz)
             if live_clock and (sim_ts - last_profile_refresh).total_seconds() >= 15:
-                await add_new_homes(
+                await refresh_homes(
                     config,
                     generators,
                     household_from_cli=household_from_cli,
                     sim_ts=sim_ts,
+                    persist=persist,
                 )
                 last_profile_refresh = sim_ts
+            command_results: list[dict] = []
             if command_listener is not None:
-                await _apply_device_commands(command_listener, generators, sim_ts)
+                command_results = await _apply_device_commands(command_listener, generators, sim_ts)
+            records: dict[str, Any] = {}
             for generator in generators:
                 record = await generator.step(sim_ts)
+                records[generator.config.household_id] = record
                 if ingest_client is not None:
                     await ingest_client.publish(record)
                 if rabbitmq_publisher is not None:
@@ -481,6 +633,9 @@ async def run(
                         print(json.dumps(record.model_dump(mode="json"), indent=2, ensure_ascii=False), flush=True)
                     else:
                         print(record.model_dump_json(), flush=True)
+            if command_listener is not None:
+                # Every tick, so results that could not be sent earlier are retried even when no command arrived.
+                await _observe_and_publish_results(command_listener, command_results, records)
             count += 1
             if persist and (datetime.now(tz=tz) - last_state_save).total_seconds() >= 30:
                 save_states()

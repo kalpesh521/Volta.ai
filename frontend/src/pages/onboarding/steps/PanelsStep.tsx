@@ -91,7 +91,7 @@ export function PanelsStep() {
         />
         <p className="text-[12px] text-mute">{SYSTEM_HELP[systemType]}</p>
       </div>
-      <Field label="Location" error={errors.location?.message}>
+      <Field label="Location · optional" error={errors.location?.message}>
         {(id, d) => (
           <Input
             id={id}

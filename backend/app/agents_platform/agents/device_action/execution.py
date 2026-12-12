@@ -1,4 +1,7 @@
-"""Persist a virtual-device result after the command has been queued."""
+"""
+Persist a virtual-device result after the command has been queued: only with DEVICE_COMMAND_RESULT_MODE=virtual, where no
+device answers. Normally the device's own acknowledgement decides (`results.py`); the helpers below are shared by both.
+"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

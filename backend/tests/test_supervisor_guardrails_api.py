@@ -359,7 +359,7 @@ async def test_the_platform_status_shows_what_is_on(client, db_session, fake_llm
         "ai.llm.enabled", "ai.memory.read.enabled", "ai.cache.semantic.enabled",
         *(f"ai.agent.{a}.enabled" for a in (x.value for x in AgentName)),
     }
-    assert status["prompts"]["answer"]["active"] == prompts.PROMPT_VERSION
+    assert status["prompts"]["answer"]["active"] == prompts.PROMPT_VERSION_V7
     assert prompts.PROMPT_VERSION_V5 in status["prompts"]["answer"]["registered"]
     assert {m["role"] for m in status["models"]} == {r.value for r in LLMRole}
     assert status["guard"]["mode"] == "enforce" and status["guard"]["classifier_enabled"] is False
@@ -378,12 +378,12 @@ async def test_the_prompt_version_comes_from_the_registry_and_is_reported_on_eve
     assert "untrusted data" in fake_llm.calls[-1][2][0].content  # the model really received v5
 
 
-async def test_the_default_prompt_is_the_measured_one(client, fake_llm):
+async def test_the_default_prompt_is_v7(client, fake_llm):
     headers, _, _ = await _home(client, "prompt-default@example.com")
     body = await ask_v2(client, headers, BATTERY_Q)
 
-    assert body["meta"]["prompt_version"] == prompts.PROMPT_VERSION
-    assert "untrusted data" not in fake_llm.calls[-1][2][0].content
+    assert body["meta"]["prompt_version"] == prompts.PROMPT_VERSION_V7
+    assert "untrusted data" in fake_llm.calls[-1][2][0].content, "v7 keeps v5's rule against instructions inside documents"
 
 
 # --- tool authorisation ---------------------------------------------------------------------------

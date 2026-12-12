@@ -24,7 +24,7 @@ export default function ForgotPasswordPage() {
   } = useForm<ForgotValues>({ resolver: zodResolver(forgotSchema), defaultValues: { email: '' } })
 
   return (
-    <AuthLayout>
+    <AuthLayout title="Reset your password">
       <AuthPanel
         eyebrow={t.eyebrow}
         title={reset.isSuccess ? copy.common.checkInbox : t.title}
@@ -33,7 +33,7 @@ export default function ForgotPasswordPage() {
         {reset.isSuccess ? (
           <div className="flex flex-col gap-5">
             <p className="flex items-start gap-3 rounded-[12px] border border-success/30 bg-success/10 p-4 text-[13px] text-ink-2">
-              <CheckIcon size={18} className="mt-0.5 shrink-0 text-success" />
+              <CheckIcon size={18} className="mt-0.5 shrink-0 text-success-ink" />
               <span>
                 {t.sentBefore}
                 <strong className="text-ink">{getValues('email')}</strong>
@@ -55,7 +55,7 @@ export default function ForgotPasswordPage() {
             className="flex flex-col gap-5"
           >
             {reset.isError && (
-              <p role="alert" className="text-[13px] text-danger">
+              <p role="alert" className="text-[13px] text-danger-ink">
                 {errorMessage(reset.error)}
               </p>
             )}

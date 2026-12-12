@@ -4,8 +4,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
+
+from app.agents_platform.agents.bill_tariff.models import TariffTable
 
 MAX_RECOMMENDATIONS = 3  # the hard cap per home and run; settings can only lower it
 MAX_TITLE_CHARS = 120
@@ -114,6 +117,10 @@ class HomeTraits:
     battery_present: bool = False
     tod_tariff: bool = False  # the tariff prices hours differently (time-of-day bands)
     export: ExportSettlement = ExportSettlement.UNKNOWN
+    # The table the home is priced on (its own tariff settings, else the flagged fallback), so advice that claims rupees
+    # is valued by the shared Bill & Tariff engine. None: no tariff known, so no rupee value is claimed.
+    tariff: TariffTable | None = None
+    sanctioned_load_kw: Decimal | None = None
 
     @property
     def evening_use_matters(self) -> bool:

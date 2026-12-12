@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { assistantApi, type Conversation } from '@/api/endpoints/assistant'
 import { errorMessage } from '@/api/errors'
 import { qk } from '@/api/queryKeys'
@@ -10,7 +11,7 @@ import { Skeleton } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
 import { TrashIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/cn'
-import { conversationsForHome, messagesToTurns, relativeWhen } from '../history'
+import { conversationsForHome, messagesToTurns, relativeWhen, savingIsOff } from '../history'
 import { isHistoryDisabled, useConversations, useDeleteConversation } from '../queries'
 import { abortInFlightAsks, conversationLoaded, newConversation, selectConversationId } from '../suryaaSlice'
 
@@ -120,7 +121,7 @@ export function ConversationList({ householdId }: { householdId: string | null }
               type="button"
               onClick={() => setConfirm(c)}
               aria-label={`Delete conversation “${c.title}”`}
-              className="absolute top-1.5 right-1 grid size-8 place-items-center rounded-full text-mute opacity-100 hover:bg-danger/10 hover:text-danger focus-visible:opacity-100 lg:opacity-0 lg:group-focus-within:opacity-100 lg:group-hover:opacity-100"
+              className="absolute top-1.5 right-1 grid size-8 place-items-center rounded-full text-mute opacity-100 hover:bg-danger/10 hover:text-danger-ink focus-visible:opacity-100 lg:opacity-0 lg:group-focus-within:opacity-100 lg:group-hover:opacity-100"
             >
               <TrashIcon size={13} />
             </button>
@@ -134,19 +135,27 @@ export function ConversationList({ householdId }: { householdId: string | null }
     <Card title="Conversations">
       {body}
       {openError && (
-        <p role="alert" className="mt-2 text-[11px] text-danger">
+        <p role="alert" className="mt-2 text-[11px] text-danger-ink">
           {openError}
         </p>
       )}
       {data && !disabled && conversations.length > 0 && (
         <p className="mt-3 text-[10px] text-mute">Kept for {data.retention_days} days, then deleted.</p>
       )}
+      {!disabled && savingIsOff(data) && (
+        <p className="mt-2 text-[11px] text-ink-2">
+          Saving is off, so new chats aren’t added here.{' '}
+          <Link to="/app/settings/access" className="text-accent-ink underline-offset-2 hover:underline">
+            Turn on
+          </Link>
+        </p>
+      )}
       <Modal open={confirm !== null} onClose={() => setConfirm(null)} title="Delete conversation">
         <div className="flex flex-col gap-4 p-5">
           <p className="text-[13px] text-ink-2">
             Delete “<span className="text-ink">{confirm?.title}</span>”? This removes it for good.
           </p>
-          {remove.isError && <p className="text-[12px] text-danger">{errorMessage(remove.error)}</p>}
+          {remove.isError && <p className="text-[12px] text-danger-ink">{errorMessage(remove.error)}</p>}
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="subtle" onClick={() => setConfirm(null)}>
               Cancel

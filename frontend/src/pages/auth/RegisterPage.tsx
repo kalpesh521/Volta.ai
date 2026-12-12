@@ -53,7 +53,7 @@ export default function RegisterPage() {
   })
 
   return (
-    <AuthLayout aside={t.aside}>
+    <AuthLayout aside={t.aside} title="Create your account">
       <AuthPanel eyebrow={t.eyebrow} title={t.title}>
         <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4 short:gap-3">
           <AuthFormError message={errors.root?.message} />
@@ -120,28 +120,6 @@ export default function RegisterPage() {
               />
             )}
           </Field>
-          <div>
-            <label className="flex cursor-pointer items-start gap-2.5 text-[13px] leading-snug text-ink-2">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4 shrink-0 accent-volta"
-                aria-invalid={!!errors.terms}
-                {...register('terms')}
-              />
-              <span>
-                {t.termsBefore}
-                <span className="text-ink">{t.terms}</span>
-                {t.termsJoin}
-                <span className="text-ink">{t.privacy}</span>
-                {t.termsAfter}
-              </span>
-            </label>
-            {errors.terms && (
-              <p role="alert" className="mt-1.5 text-[12px] text-danger">
-                {errors.terms.message}
-              </p>
-            )}
-          </div>
           <Button
             type="submit"
             className="mt-1 h-11 w-full rounded-[10px]"

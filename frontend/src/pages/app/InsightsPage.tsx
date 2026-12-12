@@ -74,7 +74,7 @@ function BestTimesCard({ data }: SectionProps) {
                     {item.window} · usually {item.usual_start}
                   </p>
                 </div>
-                <span className="font-mono text-[13px] text-success">{savingLabel(item)}</span>
+                <span className="font-mono text-[13px] text-success-ink">{savingLabel(item)}</span>
               </div>
               {item.unverified && (item.saving_inr ?? 0) >= 0.5 && (
                 <Badge className="mt-2" tone="neutral">

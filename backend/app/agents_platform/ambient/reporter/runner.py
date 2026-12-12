@@ -4,7 +4,7 @@ One report for one household and one period.
     already stored for (home, kind, period start)?  -> skip (idempotent)
     read the period's days and the previous period's days (day by day, gaps are gaps)
     no day with readings?  -> `no_data`, nothing stored (a later run, with data, will store it)
-    bill estimate from the Bill & Tariff engine; the engine builds the body and the deterministic narrative
+    bill estimate from the Bill & Tariff engine, on the home's own tariff settings (`home_tariff`); the engine builds the body and the deterministic narrative
     wording: deterministic, or polished by the Narrator (every number grounded, else the deterministic text)
     render HTML and text from the final body, store all of it once
 
@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.ambient.common import Clock, HouseholdTarget, service_zone, utcnow
 from app.agents_platform.ambient.history import load_days, sum_days
+from app.agents_platform.ambient.home_tariff import HomeTariffLoader, load_home_tariff, profile_meter_type
 from app.agents_platform.ambient.narration import NarrationItem, Narrator, NarrationSource
 from app.agents_platform.ambient.reporter.bill import estimate_bill
 from app.agents_platform.ambient.reporter.engine import build_report
@@ -55,8 +56,10 @@ class ReporterRunner:
         clock: Clock = utcnow,
         gateway_factory: GatewayFactory | None = None,
         emailer: ReportEmailer | None = None,
+        tariff_loader: HomeTariffLoader = load_home_tariff,
     ) -> None:
         self._emailer = emailer
+        self._tariff_loader = tariff_loader
         self._narrator = narrator
         self._settings = settings
         self._clock = clock
@@ -99,6 +102,8 @@ class ReporterRunner:
                 export_credit=profile.export_credit_inr_per_kwh,
                 sanctioned_load_kw=onboarding.sanctioned_load_kw,
                 banked_units_in=banked_in,
+                home=await self._tariff_loader(db, target),
+                meter_type=profile_meter_type(profile),
             )
             if profile.grid_available
             else None

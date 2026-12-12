@@ -332,7 +332,7 @@ export default function TariffSettings() {
           </div>
         </Card>
         {[...problems, ...(errors.root?.message ? [errors.root.message] : [])].map((p) => (
-          <p key={p} role="alert" className="text-[12px] text-danger">
+          <p key={p} role="alert" className="text-[12px] text-danger-ink">
             {p}
           </p>
         ))}
@@ -342,12 +342,12 @@ export default function TariffSettings() {
           </p>
         ))}
         {saveGrid.isError && (
-          <p role="alert" className="text-[12px] text-danger">
+          <p role="alert" className="text-[12px] text-danger-ink">
             {errorMessage(saveGrid.error)}
           </p>
         )}
         {saveGrid.isSuccess && !formState.isDirty && (
-          <p role="status" className="text-[12px] text-success">
+          <p role="status" className="text-[12px] text-success-ink">
             Tariff saved. Savings, bill checks and the what-if now use these rates.
           </p>
         )}

@@ -1,8 +1,8 @@
 """
-Virtual-device command result.
+Virtual-device command result: a static rule, used only with DEVICE_COMMAND_RESULT_MODE=virtual (no device to answer).
 
-The HTTP API only queues a command. This function decides whether the
-simulator can apply it. A separate consumer records the audit row.
+In the normal `device` mode the simulator acknowledges each command with what it really did and `results.py` records
+that instead; nothing here is consulted.
 """
 from __future__ import annotations
 

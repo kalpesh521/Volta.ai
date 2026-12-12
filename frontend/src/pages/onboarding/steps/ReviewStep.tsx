@@ -14,6 +14,7 @@ function Section({ title, rows, onEdit }: { title: string; rows: Row[]; onEdit: 
         <button
           type="button"
           onClick={onEdit}
+          aria-label={`Edit ${title.toLowerCase()}`}
           className="min-h-9 px-2 text-[12px] text-accent-ink hover:underline"
         >
           Edit
@@ -61,7 +62,7 @@ export function ReviewStep({ onEdit }: { onEdit: (step: WizardStep) => void }) {
           onEdit={() => onEdit('battery')}
           rows={[
             { label: 'Capacity', value: `${v.battery_capacity_kwh} kWh` },
-            { label: 'Backup', value: `~${v.backup_hours} h` },
+            { label: 'Backup', value: v.backup_hours === 8 ? '8 h+' : `~${v.backup_hours} h` },
             { label: 'Reserve', value: `${v.reserve_pct}%` },
           ]}
         />

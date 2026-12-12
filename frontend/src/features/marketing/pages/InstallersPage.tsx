@@ -39,8 +39,8 @@ const SEVERITY_DOT: Record<Severity, string> = {
 }
 
 const SEVERITY_TEXT: Record<Severity, string> = {
-  high: 'text-danger',
-  medium: 'text-volta',
+  high: 'text-danger-ink',
+  medium: 'text-volta-ink',
   low: 'text-mute',
 }
 
@@ -99,7 +99,7 @@ export default function InstallersPage() {
   }
 
   return (
-    <MarketingLayout cta={false}>
+    <MarketingLayout cta={false} title="For installers">
       <PageHero
         eyebrow={t.hero.eyebrow}
         title={t.hero.title}
@@ -146,7 +146,7 @@ function HeroPreview() {
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-[12px] bg-volta/10 text-volta">
+          <span className="grid size-10 shrink-0 place-items-center rounded-[12px] bg-volta/10 text-volta-ink">
             <GridIcon size={20} />
           </span>
           <div>
@@ -219,7 +219,7 @@ function ScopeSection() {
       </div>
       <Reveal delay={0.12}>
         <p className="mt-6 flex items-start gap-3 rounded-[18px] border border-line bg-surface/60 p-5 text-[14px] leading-relaxed text-ink-2">
-          <GearIcon size={18} className="mt-0.5 shrink-0 text-volta" />
+          <GearIcon size={18} className="mt-0.5 shrink-0 text-volta-ink" />
           <span>
             <span className="font-medium text-ink">{t.accessScope.role.title}: </span>
             {t.accessScope.role.body}
@@ -242,7 +242,7 @@ function ScopeCard({ title, items, allowed }: { title: string; items: readonly s
               aria-hidden
               className={cn(
                 'grid size-7 shrink-0 place-items-center rounded-full',
-                allowed ? 'bg-success/12 text-success' : 'bg-danger/12 text-danger',
+                allowed ? 'bg-success/12 text-success-ink' : 'bg-danger/12 text-danger-ink',
               )}
             >
               <Icon size={15} />
@@ -272,7 +272,7 @@ function AccessFlowSection() {
                   <div className="flex items-center justify-between">
                     <span
                       aria-hidden
-                      className="grid size-11 place-items-center rounded-[12px] bg-volta/10 text-volta"
+                      className="grid size-11 place-items-center rounded-[12px] bg-volta/10 text-volta-ink"
                     >
                       <Icon size={20} />
                     </span>
@@ -308,7 +308,7 @@ function MaintainSection() {
                 <div className="flex h-full gap-4 rounded-[18px] border border-line bg-surface/60 p-5">
                   <span
                     aria-hidden
-                    className="grid size-10 shrink-0 place-items-center rounded-[12px] bg-volta/10 text-volta"
+                    className="grid size-10 shrink-0 place-items-center rounded-[12px] bg-volta/10 text-volta-ink"
                   >
                     <Icon size={20} />
                   </span>
@@ -348,7 +348,7 @@ function ComingSoonSection() {
             </div>
             <span
               aria-hidden
-              className="hidden size-16 shrink-0 place-items-center rounded-[18px] bg-volta/10 text-volta sm:grid"
+              className="hidden size-16 shrink-0 place-items-center rounded-[18px] bg-volta/10 text-volta-ink sm:grid"
             >
               <GridIcon size={28} />
             </span>

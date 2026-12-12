@@ -23,7 +23,7 @@ export function TwinCard() {
             <span
               className={cn(
                 'flex shrink-0 items-center gap-1.5 font-mono text-[11px]',
-                ok ? 'text-success' : 'text-volta',
+                ok ? 'text-success-ink' : 'text-volta-ink',
               )}
             >
               <span className={cn('size-1.5 rounded-full', ok ? 'bg-success' : 'bg-volta')} />

@@ -27,7 +27,13 @@ from app.agents_platform.agents.bill_tariff.models import (
     TariffTable,
     TodBand,
 )
-from app.agents_platform.agents.bill_tariff.tables import default_registry
+from app.agents_platform.agents.bill_tariff.tables import (
+    FLAT_TABLE_ID,
+    TariffRegistry,
+    TariffSelection,
+    default_registry,
+    table_for,
+)
 
 SettlementMode = Literal["net_metering", "net_billing", "gross_metering", "no_export"]
 FixedChargeBasis = Literal["per_kw_month", "per_month"]
@@ -310,6 +316,54 @@ def home_tariff_from_row(row: object) -> HomeTariff:
         return home
     except (ValidationError, TariffConfigError):
         return HomeTariff(**base)
+
+
+# --------------------------------------------------------------------------- picking the table to price a home on
+
+HOME_SETTINGS_REASON = "using your own tariff settings (slabs, fixed charge, duty, time-of-day and export settlement)"
+
+
+def select_home_table(
+    home: HomeTariff | None,
+    *,
+    discom: str | None,
+    category: str,
+    on_date: date,
+    flat_rate: Decimal | float | None = None,
+    flat_export_credit: Decimal | float | None = 0,
+    meter_type: str | None = None,
+    registry: TariffRegistry | None = None,
+) -> TariffSelection:
+    """
+    The table every agent and report prices a home on, so their rupees agree with Overview and the Bills page.
+
+    1. The home's own tariff settings (its grid-config row, `home_tariff_from_row`): the same table Overview's savings
+       use. Not a fallback.
+    2. Otherwise `table_for` (the DISCOM's table, else the profile's flat rate, else the generic table), flagged as a
+       fallback. When that is the flat profile table and the meter type is known, exports are settled the way the
+       home's meter settles them (net metering offsets 1:1 and banks the rest, no export earns nothing) instead of the
+       flat table's net-billing assumption.
+    """
+    if home is not None:
+        try:
+            return TariffSelection(table_from_home(home, on_date=on_date), False, HOME_SETTINGS_REASON)
+        except TariffConfigError:
+            pass  # a stored tariff that no longer validates falls through to the fallbacks below, flagged as such
+    selection = table_for(
+        discom, category, on_date, registry=registry, flat_rate=flat_rate, flat_export_credit=flat_export_credit or 0
+    )
+    if selection.table.id != FLAT_TABLE_ID or meter_type is None or flat_rate is None:
+        return selection
+    try:
+        headline = HomeTariff(
+            energy_charge_inr_per_kwh=Decimal(str(flat_rate)),
+            export_credit_inr_per_kwh=Decimal(str(flat_export_credit or 0)),
+            meter_type=meter_type,
+        )
+    except ValidationError:
+        return selection
+    table = selection.table.model_copy(update={"export": _export(headline)})
+    return TariffSelection(table, selection.is_fallback, selection.reason)
 
 
 def detail_to_columns(detail: TariffDetail) -> dict[str, object]:

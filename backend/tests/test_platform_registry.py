@@ -117,10 +117,11 @@ async def test_when_redis_is_down_the_environment_baseline_applies():
 # --- prompt registry ------------------------------------------------------------------------------
 
 
-def test_the_default_answer_prompt_is_the_measured_one():
-    assert registry.default_version(registry.ANSWER) == prompts.PROMPT_VERSION
-    assert registry.resolve(registry.ANSWER) == prompts.PROMPT_VERSION
-    assert registry.resolve(registry.ANSWER, "  ") == prompts.PROMPT_VERSION
+def test_the_default_answer_prompt_is_v7():
+    assert registry.default_version(registry.ANSWER) == prompts.PROMPT_VERSION_V7
+    assert registry.resolve(registry.ANSWER) == prompts.PROMPT_VERSION_V7
+    assert registry.resolve(registry.ANSWER, "  ") == prompts.PROMPT_VERSION_V7
+    assert registry.resolve(registry.ANSWER, prompts.PROMPT_VERSION) == prompts.PROMPT_VERSION, "v4 rollback still works"
 
 
 def test_a_registered_version_can_be_selected_and_an_unknown_one_fails_loudly():
@@ -150,7 +151,7 @@ def test_the_active_version_reaches_the_messages_the_model_sees():
 
 def test_the_resolved_prompts_report_what_is_registered():
     resolved = build_platform(settings()).prompts.as_dict()
-    assert resolved["answer"]["active"] == prompts.PROMPT_VERSION
+    assert resolved["answer"]["active"] == prompts.PROMPT_VERSION_V7
     assert set(resolved["answer"]["registered"]) == {
         prompts.PROMPT_VERSION,
         prompts.PROMPT_VERSION_V5,
@@ -166,9 +167,9 @@ def test_v6_is_v5_plus_exactly_one_rule_that_the_observation_answers_first():
     assert v6.replace(prompts._ANSWER_FIRST_RULE_V6, "") == v5  # nothing else changed
 
 
-def test_v6_is_registered_but_not_the_default_until_it_has_been_measured():
+def test_v6_is_registered_but_not_the_default():
     assert prompts.PROMPT_VERSION_V6 in registry.versions(registry.ANSWER)
-    assert registry.default_version(registry.ANSWER) == prompts.PROMPT_VERSION
+    assert registry.default_version(registry.ANSWER) != prompts.PROMPT_VERSION_V6
     assert registry.resolve(registry.ANSWER, prompts.PROMPT_VERSION_V6) == prompts.PROMPT_VERSION_V6
 
 

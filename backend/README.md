@@ -1,18 +1,24 @@
-# Volta Auth Service
+# Volta backend
 
-Production-style authentication API built with FastAPI, async SQLAlchemy 2.0,
-PostgreSQL, and JWT-based auth (password + Google OAuth2/OIDC).
+FastAPI service for Volta.ai: auth (password + Google OAuth2/OIDC), onboarding,
+energy reads and live WebSocket, the Suryaa assistant, alerts, reports, billing,
+and the background workers. Async SQLAlchemy 2.0 on PostgreSQL, TimescaleDB for
+telemetry, Redis, RabbitMQ.
+
+System overview: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md). Auth details: [docs/auth.md](../docs/auth.md).
 
 ## Stack
 
 - **Python 3.12**, **FastAPI**
 - **PostgreSQL** + **SQLAlchemy 2.0 (async)** + **Alembic** migrations
 - **Pydantic v2** / **pydantic-settings**
-- **PyJWT** (HS256) for access/refresh tokens, **passlib[bcrypt]** for password hashing
+- **PyJWT** (HS256) for short-lived access tokens, **passlib[bcrypt]** for password hashing
+- Refresh tokens are **not JWTs**: they are opaque random strings (`secrets.token_urlsafe(64)`); only their SHA-256 hash is stored, and each one is rotated on use
 - **httpx** + **PyJWT's JWKS client** for Google OAuth2 / OIDC verification
 - **slowapi** for rate limiting
 - **pytest** + **httpx.AsyncClient** for integration tests (SQLite in-memory)
-- **LangChain** + **LangGraph** for the read-only AI assistant (any LLM provider)
+- **LangChain** + **LangGraph** for the Suryaa assistant (any LLM provider). It reads energy data and can
+  propose device actions, but a device command is sent only after the user confirms it
 
 ## Project layout
 
@@ -229,7 +235,7 @@ Postgres in production and SQLite in tests. Google OAuth tests use a fake
 | GET/PUT | `/auth/me/email-preferences` | Bearer      | whether the weekly and monthly report is emailed |
 | POST   | `/auth/email/unsubscribe?token=` | signed token | one-click unsubscribe from report emails (204) |
 | POST   | `/auth/login`                 | -           | rate-limited; generic 401 on any failure |
-| POST   | `/auth/refresh`               | -           | rotates refresh token |
+| POST   | `/auth/refresh`               | refresh cookie or body | rotates the opaque refresh token; reusing an old one revokes every session |
 | POST   | `/auth/logout`                | -           | revokes a refresh token |
 | GET    | `/auth/me`                    | Bearer JWT  | current user |
 | POST   | `/auth/password-reset/request`| -           | rate-limited; always 204 |
@@ -256,13 +262,18 @@ Postgres in production and SQLite in tests. Google OAuth tests use a fake
 | GET    | `/energy/{id}/hourly`         | Bearer JWT  | 24 hourly kWh buckets for one date |
 | GET    | `/energy/{id}/profile`        | JWT or X-Ingest-Token | onboarding → simulator knobs |
 | GET    | `/assistant/status`           | Bearer JWT  | AI mode (`llm` / `deterministic`) and configured models |
-| POST   | `/assistant/me/ask`           | Bearer JWT  | read-only energy Q&A for the primary home; rate-limited |
+| POST   | `/assistant/me/ask`           | Bearer JWT  | v1 energy Q&A for the primary home (answers only, no actions); rate-limited |
 | POST   | `/assistant/{id}/ask`         | Bearer JWT  | same, for a home the caller owns |
 | POST   | `/v2/assistant/me/ask`        | Bearer JWT  | supervisor + specialist agents, conversation memory (`conversation_id`); a device action returns a `proposal` |
 | POST   | `/v2/assistant/me/ask/stream` | Bearer JWT  | same, as server-sent events (`status`, then `final`) |
 | POST   | `/v2/assistant/{id}/ask[/stream]` | Bearer JWT | same, for a home the caller owns |
+| POST   | `/assistant/actions/{id}/confirm` | Bearer JWT | user confirms (or declines) a proposed device action; only then is a command queued. Also `/reject`, `/cancel`, `GET /assistant/actions` |
 
 ### AI assistant
+
+The assistant is not read-only. The Device Action agent can propose turning a device on or off; the proposal is checked
+(owner, kill switch, critical device, battery reserve) and nothing is sent until the user confirms it
+([ARCHITECTURE.md §4.4](../docs/ARCHITECTURE.md#44-device-action-always-user-confirmed)).
 
 `/v2/assistant/...` runs a supervisor over Energy Insight, Knowledge and Device Action agents, with follow-up memory,
 one regeneration when an answer's numbers are not in the facts, and streaming progress. `/assistant/...` (v1) stays live.

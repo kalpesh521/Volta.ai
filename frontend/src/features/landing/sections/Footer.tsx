@@ -20,16 +20,9 @@ export function Footer() {
             <ul className="mt-4 space-y-2.5">
               {column.links.map((link) => (
                 <li key={link.label}>
-                  {/* Entries without a page yet stay as placeholders pointing back to the top of the landing page. */}
-                  {link.href ? (
-                    <Link to={link.href} className={linkClass}>
-                      {link.label}
-                    </Link>
-                  ) : (
-                    <a href="/#top" className={linkClass}>
-                      {link.label}
-                    </a>
-                  )}
+                  <Link to={link.href} className={linkClass}>
+                    {link.label}
+                  </Link>
                 </li>
               ))}
             </ul>

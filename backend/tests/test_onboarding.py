@@ -65,3 +65,20 @@ async def test_household_ids_are_unique_per_user(client: AsyncClient):
     home_a = await complete_hybrid_onboarding(client, headers_a)
     home_b = await complete_hybrid_onboarding(client, headers_b)
     assert home_a != home_b
+
+
+async def test_grid_sanctioned_load_below_db_minimum_is_a_validation_error(client: AsyncClient):
+    """The grid_configs table requires sanctioned_load_kw >= 1; the API must reject smaller values with a 400, not a 500."""
+    headers = await _auth(client, "grid-load@example.com")
+    await complete_hybrid_onboarding(client, headers)
+    base = {"meter_type": "Net metering", "tariff_type": "Flat rate", "discom": "MSEDCL"}
+
+    too_small = await client.put("/onboarding/grid", json={**base, "sanctioned_load_kw": 0.5}, headers=headers)
+    assert too_small.status_code == 400, too_small.text
+    assert too_small.json()["error"]["code"] == "validation_error"
+
+    too_big = await client.put("/onboarding/grid", json={**base, "sanctioned_load_kw": 101}, headers=headers)
+    assert too_big.status_code == 400, too_big.text
+
+    smallest = await client.put("/onboarding/grid", json={**base, "sanctioned_load_kw": 1}, headers=headers)
+    assert smallest.status_code == 200, smallest.text

@@ -104,7 +104,7 @@ function BatteryBackup({
           </p>
         )}
         {plan.overRating && plan.ratingKw !== null && (
-          <p className="mt-2 text-[12px] text-danger">
+          <p className="mt-2 text-[12px] text-danger-ink">
             Your essential loads ({formatNumber(plan.loadKw, 1)} kW) are more than the inverter's{' '}
             {formatNumber(plan.ratingKw, 1)} kW backup rating. It may trip during a cut — mark fewer essentials.
           </p>
@@ -129,7 +129,7 @@ function BatteryBackup({
               {plan.essentials.map((d) => (
                 <li key={d.device_id} className="flex items-center justify-between">
                   <span className="flex items-center gap-2 text-ink">
-                    <LockIcon size={13} className="text-volta" /> {d.device_name}
+                    <LockIcon size={13} className="text-volta-ink" /> {d.device_name}
                   </span>
                   <span className="font-mono text-mute">{formatNumber(d.rated_power_kw, 2)} kW</span>
                 </li>

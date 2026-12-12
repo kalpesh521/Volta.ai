@@ -8,6 +8,7 @@ export const billingKeys = {
   presets: ['billing', 'presets'] as const,
   whatIf: (h: string | null, input: WhatIfIn) => ['billing', h, 'what-if', input] as const,
   billCheck: (id: string) => ['billing', 'bill-check', id] as const,
+  netMetering: (h: string | null) => ['billing', h, 'net-metering'] as const,
 }
 
 export function useTariffPresets() {
@@ -31,6 +32,17 @@ export function useBillCheck(documentId: string | undefined) {
     queryKey: billingKeys.billCheck(documentId ?? ''),
     queryFn: () => billingApi.billCheck(documentId as string),
     enabled: Boolean(documentId),
+    retry: false,
+  })
+}
+
+/** Banked units for the active home (net metering only; the server says when it does not apply). */
+export function useNetMetering() {
+  const householdId = useHousehold()
+  return useQuery({
+    queryKey: billingKeys.netMetering(householdId),
+    queryFn: () => billingApi.netMetering(householdId),
+    staleTime: 10 * 60_000,
     retry: false,
   })
 }

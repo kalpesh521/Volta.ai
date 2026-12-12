@@ -13,7 +13,7 @@ invisible to every read; this removes the rows for good. It also applies the ret
 reports (`AI_RECOMMENDER_RETENTION_DAYS`, `AI_REPORTS_RETENTION_DAYS`), so the sweep is the one place that bounds every
 store, whether or not the ambient workers run.
 
-Stored conversation history (`history/service.py`, off by default) is swept here too: messages older than
+Stored conversation history (`history/service.py`, on by default) is swept here too: messages older than
 `AI_HISTORY_RETENTION_DAYS`, orphans of a deleted conversation, and every leftover message when the feature is off.
 """
 from __future__ import annotations

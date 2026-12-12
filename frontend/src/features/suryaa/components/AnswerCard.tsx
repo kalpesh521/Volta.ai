@@ -51,8 +51,8 @@ function Feedback({ response }: { response: SuryaaResponse }) {
       'grid size-8 place-items-center rounded-full transition-colors disabled:opacity-40',
       feedback.rating === rating
         ? rating === 'up'
-          ? 'text-success'
-          : 'text-danger'
+          ? 'text-success-ink'
+          : 'text-danger-ink'
         : 'text-mute hover:text-ink',
     )
   return (
@@ -100,7 +100,7 @@ function Feedback({ response }: { response: SuryaaResponse }) {
         </div>
       )}
       {feedback.error && (
-        <p role="alert" className="w-full text-danger">
+        <p role="alert" className="w-full text-danger-ink">
           {feedback.error}
         </p>
       )}

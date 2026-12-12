@@ -62,7 +62,7 @@ export function AppliancesStep() {
               {selected && (
                 <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
                   <span className="flex items-center gap-2 text-[12px] text-ink-2">
-                    <LockIcon size={14} className={critical ? 'text-volta' : 'text-mute'} />
+                    <LockIcon size={14} className={critical ? 'text-volta-ink' : 'text-mute'} />
                     Critical · never auto-off
                   </span>
                   <Toggle

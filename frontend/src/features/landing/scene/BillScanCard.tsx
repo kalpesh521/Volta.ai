@@ -8,14 +8,14 @@ export function BillScanCard() {
   return (
     <div className="w-[236px] rounded-[16px] border border-line bg-surface/90 p-3 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.75),0_0_0_1px_rgba(255,199,44,0.08)] backdrop-blur-md">
       <div className="flex items-center gap-2.5">
-        <span className="grid size-8 place-items-center rounded-[9px] bg-danger/15 font-mono text-[9px] font-bold text-danger">
+        <span className="grid size-8 place-items-center rounded-[9px] bg-danger/15 font-mono text-[9px] font-bold text-danger-ink">
           PDF
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-mono text-[11px] text-ink">electricity-bill-nov.pdf</p>
           <p className="text-[10px] text-mute">{t.meta}</p>
         </div>
-        <span className="flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[9px] font-medium text-success">
+        <span className="flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[9px] font-medium text-success-ink">
           <span className="size-1 animate-pulse rounded-full bg-success" />
           {t.reading}
         </span>

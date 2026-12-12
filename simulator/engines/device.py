@@ -226,6 +226,29 @@ class DeviceEngine:
             )
         return updated
 
+    def command_refusal(self, device_type: str, command: str, *, power_kw: float | None = None) -> str | None:
+        """
+        Why this home's devices would refuse a command, or None if it can run. The reason codes match the backend's
+        (`device_action/safety.py` labels), so the acknowledgement the simulator sends back reads the same to the user.
+        """
+        kind = _TYPE_ALIASES.get(device_type, device_type)
+        if command == "set_level" and (power_kw is None or power_kw <= 0):
+            return "invalid_command"
+        action = "on" if command in {"schedule", "set_level"} else command
+        if action not in {"on", "off"}:
+            return "invalid_command"
+        spec = self._spec(kind)
+        if spec is None:
+            return "unknown_device"
+        if not bool(spec.get("controllable", True)):
+            return "not_controllable"
+        if action == "on":
+            rated = float(spec["rated_power_kw"])
+            draw = rated if power_kw is None else min(float(power_kw), rated)
+            if draw > float(self.config.inverter_capacity_kw):
+                return "exceeds_inverter_capacity"
+        return None
+
     def apply_command(
         self,
         device_type: str,
@@ -235,25 +258,27 @@ class DeviceEngine:
         power_kw: float | None = None,
     ) -> bool:
         """
-        Hold a virtual device on or off until `until`. Unknown types are ignored.
+        Hold a virtual device on or off until `until`. Returns False (and changes nothing) when `command_refusal` gives a
+        reason: unknown or non-controllable device, a command it does not know, or a draw above the inverter's capacity.
 
         `set_level` runs the device at `power_kw` (its rating times the level the backend checked); it is refused without a
         power, so a level can never be read as "full power" by accident. `_forced` already caps the draw at the rating.
         """
+        if self.command_refusal(device_type, command, power_kw=power_kw) is not None:
+            return False
         kind = _TYPE_ALIASES.get(device_type, device_type)
-        if command == "set_level" and (power_kw is None or power_kw <= 0):
-            return False
         action = "on" if command in {"schedule", "set_level"} else command
-        if action not in {"on", "off"}:
-            return False
-        if not any(_TYPE_ALIASES.get(spec["device_type"], spec["device_type"]) == kind for spec in self.catalog):
-            return False
         if action == "off":
-            self._commands.pop(kind, None)
             self._commands[kind] = {"command": "off", "until": until, "power_kw": None}
             return True
         self._commands[kind] = {"command": "on", "until": until, "power_kw": power_kw}
         return True
+
+    def _spec(self, kind: str) -> dict[str, Any] | None:
+        for spec in self.catalog:
+            if _TYPE_ALIASES.get(spec["device_type"], spec["device_type"]) == kind:
+                return spec
+        return None
 
     def _forced(self, spec: dict[str, Any], local: datetime) -> tuple[float, str] | None:
         kind = _TYPE_ALIASES.get(spec["device_type"], spec["device_type"])
@@ -658,3 +683,20 @@ class DeviceEngine:
             window_on = any(_in_window(local, w["start"], w["end"]) for w in schedule.get("windows", []))
             on = window_on or weather.temperature_c >= float(schedule.get("on_above_c", 29.0))
         return (rated, "on") if on else (0.0, "off")
+
+
+def device_power_kw(readings: list[dict[str, Any]] | list[DeviceReading], device_type: str) -> float | None:
+    """
+    The draw a tick recorded for this device type (summed over units of that type), or None if the home has none.
+    Takes `TelemetryRecord.devices` (dicts) or `DeviceReading`s.
+    """
+    kind = _TYPE_ALIASES.get(device_type, device_type)
+    total, found = 0.0, False
+    for reading in readings:
+        item = reading if isinstance(reading, dict) else reading.model_dump()
+        reading_type = str(item.get("device_type") or "")
+        if _TYPE_ALIASES.get(reading_type, reading_type) != kind:
+            continue
+        found = True
+        total += float(item.get("current_power_kw") or 0.0)
+    return round(total, 4) if found else None

@@ -23,7 +23,7 @@ export default function ContactPage() {
   const t = copy.page
 
   return (
-    <MarketingLayout cta={false}>
+    <MarketingLayout cta={false} title="Help & support">
       <div className="relative">
         <div
           aria-hidden
@@ -114,7 +114,7 @@ export default function ContactPage() {
                         {item.title}
                         <ArrowRightIcon
                           size={14}
-                          className="shrink-0 text-mute transition-transform group-hover:translate-x-0.5 group-hover:text-volta"
+                          className="shrink-0 text-mute transition-transform group-hover:translate-x-0.5 group-hover:text-volta-ink"
                         />
                       </span>
                       <span className="mt-1.5 text-[13px] leading-relaxed text-ink-2">{item.body}</span>
@@ -164,7 +164,7 @@ function ChannelCard({
 }) {
   return (
     <li className="flex gap-4 rounded-[18px] border border-line bg-surface/60 p-5">
-      <span className="grid size-10 shrink-0 place-items-center rounded-[12px] bg-volta/10 text-volta">
+      <span className="grid size-10 shrink-0 place-items-center rounded-[12px] bg-volta/10 text-volta-ink">
         <Icon size={20} />
       </span>
       <div className="min-w-0">

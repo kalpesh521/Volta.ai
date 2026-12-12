@@ -4,6 +4,7 @@
 @import '@fontsource-variable/jetbrains-mono';
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+@custom-variant light (&:where([data-theme='light'], [data-theme='light'] *));
 /* Short viewports (laptops at 768px and below): tighten vertical rhythm so forms fit without scrolling. */
 @custom-variant short (@media (max-height: 820px));
 
@@ -41,6 +42,12 @@
   --color-sidebar: var(--t-sidebar);
   --color-field: var(--t-field);
   --color-eyebrow: var(--t-eyebrow);
+  /* Text-only versions of the brand and status colours. In dark they equal the brand colours; in light they are
+     deepened to reach 4.5:1 on white, the page and tinted chips (fills, borders and charts keep the brand colours). */
+  --color-volta-ink: var(--t-volta-ink);
+  --color-solar-ink: var(--t-solar-ink);
+  --color-success-ink: var(--t-success-ink);
+  --color-danger-ink: var(--t-danger-ink);
 
   --radius-card: 20px;
   --radius-input: 14px;
@@ -68,6 +75,11 @@
   --t-sidebar: #101114;
   --t-field: #101114;
   --t-eyebrow: #ff9a37;
+  --t-volta-ink: #ff6a13;
+  --t-solar-ink: #ffc72c;
+  --t-success-ink: #3dbe8b;
+  --t-danger-ink: #e5484d;
+  --t-sunrise-text: linear-gradient(135deg, #ffc72c, #ff6a13);
   --t-card-bg: linear-gradient(145deg, rgba(27, 28, 32, 0.96), rgba(19, 20, 23, 0.98));
   --t-app-glow: radial-gradient(ellipse at 84% 0%, rgba(255, 106, 19, 0.08), transparent 27%);
 }
@@ -85,11 +97,16 @@
   --t-border: #e6e8eb;
   --t-border2: #c7cbd1;
   --t-chip: rgba(255, 255, 255, 0.92);
-  --t-accent-ink: #e85500;
+  --t-accent-ink: #a83500; /* was #e85500 (3.7:1 on white): 6.6:1 on white, 4.8:1 on the orange tints */
   --t-shadow: 0 16px 40px rgba(10, 10, 11, 0.1);
   --t-sidebar: #ffffff;
   --t-field: #f7f7f5;
-  --t-eyebrow: #e85500;
+  --t-eyebrow: #a83500;
+  --t-volta-ink: #b93a00;
+  --t-sunrise-text: linear-gradient(135deg, #c2620a, #b93a00); /* large figures: >= 3:1 on every light surface */
+  --t-solar-ink: #8a5a00;
+  --t-success-ink: #137a52;
+  --t-danger-ink: #b42328;
   --t-card-bg: linear-gradient(145deg, #ffffff, #fbfbfa);
   --t-app-glow: radial-gradient(ellipse at 84% 0%, rgba(255, 106, 19, 0.07), transparent 30%);
 }
@@ -123,7 +140,7 @@
 }
 
 @utility text-sunrise {
-  background: linear-gradient(135deg, #ffc72c, #ff6a13);
+  background: var(--t-sunrise-text);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;

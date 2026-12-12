@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deletionPayload, nameError, passwordChangeError } from './account'
+import { chatSavingSwitch, deletionPayload, nameError, passwordChangeError } from './account'
 
 describe('nameError', () => {
   it('needs a non-blank name under the limit', () => {
@@ -35,5 +35,29 @@ describe('deletionPayload', () => {
     const user = { email: 'Meera@Example.com', has_password: false }
     expect(deletionPayload(user, 'meera@example')).toBeNull()
     expect(deletionPayload(user, ' meera@example.com ')).toEqual({ confirm_email: 'meera@example.com' })
+  })
+})
+
+describe('chatSavingSwitch', () => {
+  it('follows the saved choice when the server keeps history', () => {
+    expect(chatSavingSwitch({ save_chats: true, available: true }, false)).toEqual({
+      checked: true,
+      locked: false,
+      serverOff: false,
+    })
+    expect(chatSavingSwitch({ save_chats: false, available: true }, false).checked).toBe(false)
+  })
+
+  it('locks while saving or before settings load', () => {
+    expect(chatSavingSwitch({ save_chats: true, available: true }, true).locked).toBe(true)
+    expect(chatSavingSwitch(undefined, false)).toEqual({ checked: false, locked: true, serverOff: false })
+  })
+
+  it('shows off and locked when the server keeps no history', () => {
+    expect(chatSavingSwitch({ save_chats: true, available: false }, false)).toEqual({
+      checked: false,
+      locked: true,
+      serverOff: true,
+    })
   })
 })

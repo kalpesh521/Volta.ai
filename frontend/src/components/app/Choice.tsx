@@ -1,5 +1,37 @@
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+
+const NEXT_KEYS = ['ArrowRight', 'ArrowDown']
+const PREV_KEYS = ['ArrowLeft', 'ArrowUp']
+
+/**
+ * ARIA radio-group keyboard pattern: the group is one Tab stop (the checked option, or the first
+ * enabled one), and the arrow keys move the selection and focus to the next or previous enabled option.
+ */
+function onRadioKeyDown<T extends string | number>(
+  event: KeyboardEvent<HTMLElement>,
+  options: readonly { value: T; disabled?: boolean }[],
+  current: T | undefined,
+  onChange: (value: T) => void,
+) {
+  const step = NEXT_KEYS.includes(event.key) ? 1 : PREV_KEYS.includes(event.key) ? -1 : 0
+  if (!step) return
+  const enabled = options.filter((option) => !option.disabled)
+  if (!enabled.length) return
+  event.preventDefault()
+  const index = enabled.findIndex((option) => option.value === current)
+  const next = enabled[(index + step + enabled.length) % enabled.length]!
+  onChange(next.value)
+  const group = event.currentTarget
+  const position = options.indexOf(next)
+  requestAnimationFrame(() => group.querySelectorAll<HTMLElement>('[role="radio"]')[position]?.focus())
+}
+
+/** The option that takes the group's single Tab stop. */
+const tabStop = <T,>(options: readonly { value: T; disabled?: boolean }[], value: T | undefined) =>
+  options.some((option) => option.value === value && !option.disabled)
+    ? value
+    : options.find((option) => !option.disabled)?.value
 
 type Option<T extends string | number> = {
   value: T
@@ -27,7 +59,12 @@ export function ChoiceCards<T extends string | number>({
   label,
 }: ChoiceGroupProps<T>) {
   return (
-    <div role="radiogroup" aria-label={label ?? name} className={cn('grid gap-3', columns)}>
+    <div
+      role="radiogroup"
+      aria-label={label ?? name}
+      className={cn('grid gap-3', columns)}
+      onKeyDown={(event) => onRadioKeyDown(event, options, value, onChange)}
+    >
       {options.map((option) => {
         const selected = option.value === value
         return (
@@ -36,6 +73,7 @@ export function ChoiceCards<T extends string | number>({
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={option.value === tabStop(options, value) ? 0 : -1}
             disabled={option.disabled}
             onClick={() => onChange(option.value)}
             className={cn(
@@ -73,6 +111,7 @@ export function Segmented<T extends string>({
       role="radiogroup"
       aria-label={label}
       className="inline-flex rounded-[10px] border border-line bg-field p-1"
+      onKeyDown={(event) => onRadioKeyDown(event, options, value, onChange)}
     >
       {options.map((option) => (
         <button
@@ -80,6 +119,7 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={option.value === value}
+          tabIndex={option.value === tabStop(options, value) ? 0 : -1}
           onClick={() => onChange(option.value)}
           className={cn(
             'min-h-9 rounded-[8px] px-3.5 text-[12px] font-medium transition-colors',

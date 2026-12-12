@@ -1,11 +1,17 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { BrandMark, SunCore } from '@/components/app/Brand'
+import { DocumentTitle } from '@/components/app/DocumentTitle'
 import { BatteryIcon, LockIcon, RupeeIcon, ShieldCheckIcon, SunIcon } from '@/components/ui/icons'
 import { authContent, type AuthAsideCopy, type AuthCopy } from '@/content/auth'
 import { cn } from '@/lib/cn'
 
-type AuthLayoutProps = { children: ReactNode; aside?: AuthAsideCopy }
+type AuthLayoutProps = {
+  children: ReactNode
+  aside?: AuthAsideCopy
+  /** Browser tab title, e.g. "Sign in" becomes "Sign in · Volta.ai". */
+  title?: string
+}
 
 /** Illustrative figures for the brand showcase (brief Part H sample system). Labels come from `authContent`. */
 const SHOWCASE_STATS = [
@@ -44,10 +50,11 @@ const PRINCIPLES = [
  * Split-screen auth shell: the form column always fits a single viewport
  * (≥ 680px tall) and the brand showcase stays pinned on large screens.
  */
-export function AuthLayout({ children, aside }: AuthLayoutProps) {
+export function AuthLayout({ children, aside, title }: AuthLayoutProps) {
   const t = authContent.layout
   return (
     <div className="grid min-h-dvh bg-bg lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+      <DocumentTitle page={title} />
       <div className="relative flex min-h-dvh flex-col px-5 py-5 sm:px-10 sm:py-7 short:sm:py-4">
         <div
           aria-hidden

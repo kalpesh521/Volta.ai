@@ -6,8 +6,8 @@ export type BadgeTone = 'neutral' | 'orange' | 'green' | 'red' | 'yellow'
 const tones: Record<BadgeTone, string> = {
   neutral: 'border-line bg-surface-2/70 text-ink-2',
   orange: 'border-volta/35 bg-volta/12 text-accent-ink',
-  green: 'border-success/35 bg-success/12 text-success',
-  red: 'border-danger/40 bg-danger/12 text-danger',
+  green: 'border-success/35 bg-success/12 text-success-ink',
+  red: 'border-danger/40 bg-danger/12 text-danger-ink',
   yellow: 'border-solar/40 bg-solar/12 text-accent-ink',
 }
 

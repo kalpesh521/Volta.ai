@@ -61,12 +61,12 @@ export function UploadDropzone({ docType, label, hint }: { docType: DocType; lab
         {upload.isPending ? 'Uploading…' : 'Choose file'}
       </Button>
       {(localError || upload.isError) && (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="text-[12px] text-danger-ink">
           {localError ?? errorMessage(upload.error)}
         </p>
       )}
       {upload.isSuccess && (
-        <p role="status" className="text-[12px] text-success">
+        <p role="status" className="text-[12px] text-success-ink">
           Uploaded. Suryaa can answer from it now.
         </p>
       )}

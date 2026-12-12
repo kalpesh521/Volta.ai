@@ -1,7 +1,7 @@
 """
 Conversation history (tracker 3.7, decision Y10): stored masked turns, owner-scoped, with retention and hard delete.
 
-Ships OFF (`AI_HISTORY_STORE_ANSWERS=false`). Real onboarding, ingest, checkpointer and graph; only the LLM is faked.
+Ships ON (decision Y10, 2026-12-12) with a per-user "Save my Suryaa chats" switch. Real onboarding, ingest, checkpointer and graph; only the LLM is faked.
 """
 from __future__ import annotations
 
@@ -53,14 +53,19 @@ async def stored(db_session) -> list[AssistantMessage]:
 # --- the flag ----------------------------------------------------------------------------------------
 
 
-async def test_the_flag_defaults_to_off_with_a_30_day_retention():
+async def test_the_flag_defaults_to_on_with_a_30_day_retention_inside_the_conversation_retention(monkeypatch):
+    for name in ("AI_HISTORY_STORE_ANSWERS", "AI_HISTORY_RETENTION_DAYS", "AI_CONVERSATION_RETENTION_DAYS"):
+        monkeypatch.delenv(name, raising=False)  # the suite is often run with AI_HISTORY_STORE_ANSWERS=false exported
     default = AISettings(_env_file=None)
-    assert default.AI_HISTORY_STORE_ANSWERS is False and default.AI_HISTORY_RETENTION_DAYS == 30
+    assert default.AI_HISTORY_STORE_ANSWERS is True and default.AI_HISTORY_RETENTION_DAYS == 30
+    # An expired conversation takes its stored messages with it, so history can never outlive it.
+    assert default.AI_HISTORY_RETENTION_DAYS <= default.AI_CONVERSATION_RETENTION_DAYS
 
 
 async def test_with_the_flag_off_nothing_is_stored_and_every_endpoint_says_history_disabled(
     client, db_session, fake_llm
 ):
+    app.dependency_overrides[get_assistant_settings] = lambda: history_settings(AI_HISTORY_STORE_ANSWERS=False)
     headers, _, _ = await _home(client, "history-off@example.com")
     body = await ask_v2(client, headers, BATTERY_Q)  # the answer itself is unaffected
 
@@ -481,3 +486,65 @@ async def test_the_export_and_the_deletes_are_rate_limited_like_other_writes_and
     # Reads of the list are not limited by this decorator: the 21st call still answers.
     for _ in range(limit + 1):
         assert (await client.get(CONVERSATIONS, headers=other)).status_code == 200
+
+
+# --- the user's own switch ("Save my Suryaa chats") -------------------------------------------------
+
+
+async def test_saving_is_on_for_a_new_user_and_the_switch_stops_new_saves_only(client, db_session, fake_llm, history_on):
+    headers, _, _ = await _home(client, "history-switch@example.com")
+    settings_path = f"{CONVERSATIONS}/settings"
+    assert (await client.get(settings_path, headers=headers)).json() == {
+        "save_chats": True, "available": True, "retention_days": 30
+    }
+    kept = await ask_v2(client, headers, BATTERY_Q)
+    assert len(await stored(db_session)) == 1
+
+    off = await client.put(settings_path, json={"save_chats": False}, headers=headers)
+    assert off.status_code == 200 and off.json()["save_chats"] is False
+    body = await ask_v2(client, headers, "How much solar did I generate today?")
+    assert body["answer"]["observation"]  # answering is unaffected
+    assert len(await stored(db_session)) == 1  # nothing new saved
+
+    listing = (await client.get(CONVERSATIONS, headers=headers)).json()
+    assert listing["save_chats"] is False
+    assert [c["id"] for c in listing["conversations"]] == [kept["conversation_id"]]  # what was saved stays
+
+    assert (await client.put(settings_path, json={"save_chats": True}, headers=headers)).json()["save_chats"] is True
+    await ask_v2(client, headers, "Why am I exporting solar?")
+    assert len(await stored(db_session)) == 2
+    assert (await client.get(CONVERSATIONS, headers=headers)).json()["save_chats"] is True
+
+
+async def test_the_switch_belongs_to_its_user(client, db_session, fake_llm, history_on):
+    alice, _, _ = await _home(client, "history-alice@example.com")
+    bob, _, _ = await _home(client, "history-bob@example.com")
+    await client.put(f"{CONVERSATIONS}/settings", json={"save_chats": False}, headers=alice)
+    await ask_v2(client, alice, BATTERY_Q)
+    await ask_v2(client, bob, BATTERY_Q)
+    rows = await stored(db_session)
+    assert len(rows) == 1
+    assert (await client.get(f"{CONVERSATIONS}/settings", headers=bob)).json()["save_chats"] is True
+
+
+async def test_the_settings_answer_even_when_the_server_stores_nothing(client):
+    app.dependency_overrides[get_assistant_settings] = lambda: history_settings(AI_HISTORY_STORE_ANSWERS=False)
+    headers, _, _ = await _home(client, "history-settings-off@example.com")
+    body = (await client.get(f"{CONVERSATIONS}/settings", headers=headers)).json()
+    assert body == {"save_chats": True, "available": False, "retention_days": 30}
+
+
+async def test_the_settings_need_a_login_and_a_boolean(client, history_on):
+    assert (await client.get(f"{CONVERSATIONS}/settings")).status_code == 401
+    assert (await client.put(f"{CONVERSATIONS}/settings", json={"save_chats": False})).status_code == 401
+    headers, _, _ = await _home(client, "history-settings-bad@example.com")
+    assert (await client.put(f"{CONVERSATIONS}/settings", json={"save_chats": "maybe"}, headers=headers)).status_code == 400
+
+
+def test_a_history_retention_longer_than_the_conversation_retention_is_refused_at_startup():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="must not exceed"):
+        AISettings(_env_file=None, AI_HISTORY_RETENTION_DAYS=90, AI_CONVERSATION_RETENTION_DAYS=30)
+    ok = AISettings(_env_file=None, AI_HISTORY_RETENTION_DAYS=90, AI_CONVERSATION_RETENTION_DAYS=90)
+    assert ok.AI_HISTORY_RETENTION_DAYS == 90

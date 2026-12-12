@@ -53,7 +53,7 @@ function PreferenceRow({ item, maxChars }: { item: MemoryItem; maxChars: number 
             </Button>
           </div>
         </form>
-        {update.isError && <p className="text-[11px] text-danger">{errorMessage(update.error)}</p>}
+        {update.isError && <p className="text-[11px] text-danger-ink">{errorMessage(update.error)}</p>}
       </li>
     )
   }
@@ -77,7 +77,7 @@ function PreferenceRow({ item, maxChars }: { item: MemoryItem; maxChars: number 
         disabled={removing}
         onClick={() => remove.mutate(item.id)}
         aria-label={`Forget “${item.text}”`}
-        className="grid size-8 shrink-0 place-items-center rounded-full text-mute hover:bg-danger/10 hover:text-danger"
+        className="grid size-8 shrink-0 place-items-center rounded-full text-mute hover:bg-danger/10 hover:text-danger-ink"
       >
         <TrashIcon size={13} />
       </button>
@@ -132,7 +132,7 @@ function AddPreference({ maxChars, full }: { maxChars: number; full: boolean }) 
         </Button>
       </div>
       {add.isError && (
-        <p role="alert" className="text-[11px] text-danger">
+        <p role="alert" className="text-[11px] text-danger-ink">
           {errorMessage(add.error)}
         </p>
       )}
@@ -219,7 +219,7 @@ export function PreferencesCard() {
           <p className="text-[13px] text-ink-2">
             Suryaa will forget all {items.length} preferences saved for this home. This can’t be undone.
           </p>
-          {clear.isError && <p className="text-[12px] text-danger">{errorMessage(clear.error)}</p>}
+          {clear.isError && <p className="text-[12px] text-danger-ink">{errorMessage(clear.error)}</p>}
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="subtle" onClick={() => setConfirmClear(false)}>
               Cancel

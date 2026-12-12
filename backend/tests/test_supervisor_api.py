@@ -127,6 +127,11 @@ async def test_v2_sends_the_model_exactly_the_prompt_v1_sends(client, fake_llm, 
     difference between two real-model answers is sampling, not a difference between v1 and v2. A real-model run once
     showed different wording across the endpoints; this test is what showed it was not v2.
     """
+    from app.modules.assistant import prompts
+    from tests.test_canary import use_platform
+
+    # v1 (legacy) always sends the v4 answer prompt; pin v2 to the same version so the comparison is like for like.
+    use_platform(AI_PROMPT_ANSWER_VERSION=prompts.PROMPT_VERSION)
     headers, _, _ = await _home(client, f"prompt-parity-{abs(hash(question))}@example.com")
 
     def sent() -> list:
@@ -384,3 +389,43 @@ async def test_a_stream_for_an_unknown_conversation_is_a_plain_404_not_a_broken_
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "conversation_not_found"
+
+
+async def test_suryaas_bill_agent_is_handed_the_homes_own_tariff(client, fake_llm, monkeypatch):
+    """Chat bill answers price on the same table as Overview and the Bills page, not a flat rate."""
+    from app.agents_platform import service as service_module
+
+    built: list[dict] = []
+    real = service_module.BillTariffAgent
+
+    def spy(*args, **kwargs):
+        built.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service_module, "BillTariffAgent", spy)
+    headers, _, _ = await _home(client, "bill-own-tariff@example.com")
+    await ask_v2(client, headers, "What will my electricity bill be this month?")
+
+    assert built and callable(built[-1].get("home_tariff"))
+    tariff = built[-1]["home_tariff"]()
+    assert tariff is not None and float(tariff.energy_charge_inr_per_kwh) > 0, "the onboarded home's own rate"
+
+
+def test_home_tariff_of_follows_overviews_gate():
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from app.agents_platform.service import _home_tariff_of
+
+    grid = SimpleNamespace(
+        tariff_type="Slab-based", energy_charge_inr_per_kwh=Decimal("7"), export_credit_inr_per_kwh=Decimal("2.5"),
+        meter_type="Net metering", sanctioned_load_kw=Decimal("3"), discom="MSEDCL",
+        slabs=[{"upto_kwh": 100, "rate": 4}, {"upto_kwh": None, "rate": 9}], fixed_charge_inr=Decimal("50"),
+        fixed_charge_basis="per_month", electricity_duty_pct=None, duty_on=None, fac_inr_per_kwh=None, tod_windows=None,
+        settlement_mode=None, surplus_settlement_inr_per_kwh=None, billing_cycle=None, tariff_preset=None,
+    )
+    system = SimpleNamespace(user_id="u1", system_type="hybrid", grid_config=grid)
+    tariff = _home_tariff_of(system)  # type: ignore[arg-type]
+    assert tariff is not None and len(tariff.slabs) == 2
+    system.system_type = "Off-grid"
+    assert _home_tariff_of(system) is None  # type: ignore[arg-type]

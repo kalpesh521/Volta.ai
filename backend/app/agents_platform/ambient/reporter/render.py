@@ -83,11 +83,16 @@ def render_html(body: ReportBody) -> str:
             if b.banked_units_in_kwh or b.banked_units_out_kwh
             else ""
         )
+        payout = (
+            f" Paid by the DISCOM for exported solar, outside the bill: about {e(f'{b.export_payout_inr:,.0f}')} INR."
+            if b.export_payout_inr
+            else ""
+        )
         bill = (
             f"<h2>{e(bill_title(body.kind))}</h2><p><strong>about {e(f'{b.total_inr:,.0f}')} INR</strong> "
             f"for {e(b.days)} days with readings.</p>{note}"
             f"<small>Energy {e(f'{b.energy_charge_inr:,.0f}')} INR, fixed {e(f'{b.fixed_charge_inr:,.0f}')} INR, "
-            f"export credit {e(f'{b.export_credit_inr:,.0f}')} INR. Tariff: {e(b.tariff_id)}.{banked}</small>"
+            f"export credit {e(f'{b.export_credit_inr:,.0f}')} INR. Tariff: {e(b.tariff_id)}.{banked}{payout}</small>"
         )
 
     insights = ""
@@ -123,6 +128,8 @@ def render_text(body: ReportBody) -> str:
         ]
     if body.bill is not None:
         lines += ["", f"{bill_title(body.kind)}: about {body.bill.total_inr:,.0f} INR for {body.bill.days} days with readings."]
+        if body.bill.export_payout_inr:
+            lines.append(f"Paid by the DISCOM for exported solar, outside the bill: about {body.bill.export_payout_inr:,.0f} INR.")
         if body.bill.banked_units_out_kwh:
             lines.append(f"Banked units carried to next month: {body.bill.banked_units_out_kwh} kWh.")
         if not body.bill.tariff_verified:

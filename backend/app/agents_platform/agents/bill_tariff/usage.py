@@ -59,18 +59,24 @@ def wants_what_if(question: str) -> bool:
     return bool(_WANTS_WHAT_IF.search(question))
 
 
-def usage_from_bill(table: TariffTable, bill_inr: Decimal, *, days: int = 30) -> tuple[MonthlyUsage, bool]:
+def usage_from_bill(
+    table: TariffTable, bill_inr: Decimal, *, days: int = 30, sanctioned_load_kw: Decimal | None = None
+) -> tuple[MonthlyUsage, bool]:
     """
     Import units that would produce `bill_inr` on `table`. Bisection on the monotone bill function.
     The bool is True when the bill is above anything the search covers (so the figure is a floor, not a match).
+    `sanctioned_load_kw` prices a per-kW fixed charge, so it is not mistaken for energy.
     """
+    def usage(kwh: Decimal) -> MonthlyUsage:
+        return MonthlyUsage(import_kwh=kwh, days=days, sanctioned_load_kw=sanctioned_load_kw)
+
     def total(kwh: Decimal) -> Decimal:
-        return calculate_bill(MonthlyUsage(import_kwh=kwh, days=days), table).total_inr
+        return calculate_bill(usage(kwh), table).total_inr
 
     if bill_inr <= total(Decimal("0")):
-        return MonthlyUsage(import_kwh=Decimal("0"), days=days), False
+        return usage(Decimal("0")), False
     if total(MAX_SEARCH_KWH) < bill_inr:
-        return MonthlyUsage(import_kwh=MAX_SEARCH_KWH, days=days), True
+        return usage(MAX_SEARCH_KWH), True
     low, high = Decimal("0"), MAX_SEARCH_KWH
     for _ in range(_SEARCH_STEPS):
         mid = (low + high) / 2
@@ -78,7 +84,7 @@ def usage_from_bill(table: TariffTable, bill_inr: Decimal, *, days: int = 30) ->
             low = mid
         else:
             high = mid
-    return MonthlyUsage(import_kwh=high.quantize(Decimal("0.1")), days=days), False
+    return usage(high.quantize(Decimal("0.1"))), False
 
 
 def _peak_and_cheapest(table: TariffTable) -> tuple[str, str] | None:

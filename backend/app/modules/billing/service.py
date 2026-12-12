@@ -14,6 +14,13 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from app.agents_platform.agents.bill_tariff.banking import (
+    CycleBank,
+    DailyMeter,
+    banking_unavailable_reason,
+    net_metering_position,
+    settlement_year,
+)
 from app.agents_platform.agents.bill_tariff.calculator import calculate_bill
 from app.agents_platform.agents.bill_tariff.investment import (
     TYPICAL_LOAD_SHAPE,
@@ -26,8 +33,18 @@ from app.agents_platform.agents.bill_tariff.investment import (
 from app.agents_platform.agents.bill_tariff.models import MonthlyUsage, TariffTable, round_money
 from app.agents_platform.agents.bill_tariff.tables import default_registry
 from app.agents_platform.agents.bill_tariff.usage import usage_from_bill
+from app.core.config import settings
 from app.core.exceptions import AppError
-from app.modules.billing.schemas import BillCheckLine, BillCheckOut, WhatIfIn, WhatIfOut
+from app.modules.billing.schemas import (
+    BillCheckLine,
+    BillCheckOut,
+    CycleBoundsOut,
+    NetMeteringCoverage,
+    NetMeteringCycleOut,
+    NetMeteringOut,
+    WhatIfIn,
+    WhatIfOut,
+)
 from app.modules.energy.insights import tariff_from_system
 from app.modules.energy.profile import solar_capacity_kwp
 from app.modules.energy.schemas import DailySummaryOut
@@ -210,6 +227,53 @@ def meter_profile(days: list[DailySummaryOut], hourly_load: list[list[float]]) -
     return Decimal(str(round(per_day * 30, 1))), shape
 
 
+def _kwh(value: Decimal) -> float:
+    return round(float(value), 2)
+
+
+def _cycle_out(bank: CycleBank) -> NetMeteringCycleOut:
+    u = bank.usage
+    return NetMeteringCycleOut(
+        start=u.start, end=u.end, import_kwh=_kwh(u.import_kwh), export_kwh=_kwh(u.export_kwh), net_kwh=_kwh(bank.net_kwh),
+        banked_kwh_in=_kwh(bank.banked_in_kwh), banked_kwh_out=_kwh(bank.banked_out_kwh), billed_kwh=_kwh(bank.billed_kwh),
+        days=u.days, days_with_data=u.days_with_data,
+    )
+
+
+def daily_meter(days: list[DailySummaryOut]) -> list[DailyMeter]:
+    """Daily import/export for the bank. A day counts when it has readings (a part day's readings are real kWh)."""
+    return [
+        DailyMeter(d.date, Decimal(str(round(max(0.0, d.grid_import_kwh), 3))),
+                   Decimal(str(round(max(0.0, d.grid_export_kwh), 3))), d.reading_count > 0)
+        for d in days
+    ]
+
+
+def net_metering_out(household_id: str, table: TariffTable | None, days: list[DailySummaryOut], *, today: date,
+                     history_start: date, as_of: datetime) -> NetMeteringOut:
+    """The `/energy/me/net-metering` body from a tariff and daily meter totals (pure: no database)."""
+    if table is None:
+        return NetMeteringOut(household_id=household_id, applicable=False, as_of=as_of,
+                              reason="This home has no grid tariff, so there are no banked units.")
+    mode = "no_export" if table.export.mode == "none" else table.export.mode
+    reason = banking_unavailable_reason(table)
+    if reason is not None:
+        return NetMeteringOut(household_id=household_id, applicable=False, reason=reason, settlement_mode=mode,
+                              tariff_verified=table.verified, as_of=as_of)
+    pos = net_metering_position(daily_meter(days), table, today=today, history_start=history_start)
+    return NetMeteringOut(
+        household_id=household_id, applicable=True, settlement_mode=mode, billing_cycle=table.billing_cycle,
+        cycle=CycleBoundsOut(start=pos.cycle_start, end=pos.cycle_end), this_cycle=_cycle_out(pos.this_cycle),
+        past_cycles=[_cycle_out(c) for c in pos.past_cycles],
+        banked_kwh_carried_in=_kwh(pos.banked_kwh_carried_in), banked_kwh_now=_kwh(pos.banked_kwh_now),
+        settlement_rate_inr_per_kwh=float(pos.settlement_rate_inr_per_kwh),
+        value_at_settlement_inr=float(pos.value_at_settlement_inr), settlement_month=pos.settlement_month,
+        settlement_year_start=pos.settlement_year_start, settlement_date=pos.settlement_date, since=pos.since,
+        opening_known=pos.opening_known, coverage=NetMeteringCoverage(days_with_data=pos.days_with_data, days=pos.days),
+        notes=pos.notes, tariff_verified=table.verified, as_of=as_of,
+    )
+
+
 # --------------------------------------------------------------------------- service
 
 
@@ -301,6 +365,20 @@ class BillingService:
             sanctioned_load_kw=_f(profile.sanctioned_load_kw), monthly_load_kwh=float(monthly_load),
             yield_kwh_per_kwp_year=float(yield_value),
         )
+
+    # --- net-metering bank
+
+    async def net_metering(self, system: SolarSystem, now: datetime | None = None) -> NetMeteringOut:
+        """Banked units for a net-metering home, from the daily meter totals Volta still holds."""
+        at = (now or datetime.now(IST)).astimezone(IST)
+        today = at.date()
+        history_start = today - timedelta(days=settings.TIMESCALE_RETENTION_DAYS - 1)
+        table = tariff_from_system(system).table
+        days: list[DailySummaryOut] = []
+        if table is not None and banking_unavailable_reason(table) is None:
+            year_start, _ = settlement_year(today, table.export.settlement_month)
+            days = await self._days(system, max(year_start, history_start), today)
+        return net_metering_out(system.household_id, table, days, today=today, history_start=history_start, as_of=at)
 
     # --- bill check
 

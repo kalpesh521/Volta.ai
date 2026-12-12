@@ -1,3 +1,4 @@
+import { DocumentTitle } from '@/components/app/DocumentTitle'
 import { siteContent } from '@/content/site'
 import { usePrefersReducedMotion } from '@/hooks/useMediaQuery'
 import { useLenis } from '@/hooks/useLenis'
@@ -17,6 +18,7 @@ export default function LandingPage() {
 
   return (
     <div id="top">
+      <DocumentTitle />
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:rounded-lg focus:bg-volta focus:px-4 focus:py-2 focus:text-obsidian"

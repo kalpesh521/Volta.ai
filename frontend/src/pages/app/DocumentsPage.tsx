@@ -100,7 +100,7 @@ export default function DocumentsPage() {
         </div>
         <Card title="Your files">
           {downloadError && (
-            <p role="alert" className="mb-3 text-[12px] text-danger">
+            <p role="alert" className="mb-3 text-[12px] text-danger-ink">
               {downloadError}
             </p>
           )}
@@ -184,7 +184,7 @@ export default function DocumentsPage() {
             file is removed for good.
           </p>
           {remove.isError && (
-            <p role="alert" className="text-[12px] text-danger">
+            <p role="alert" className="text-[12px] text-danger-ink">
               {errorMessage(remove.error)}
             </p>
           )}

@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import type { BillCheck } from '@/api/endpoints/billing'
+import type { BillCheck, NetMetering } from '@/api/endpoints/billing'
 import { errorMessage } from '@/api/errors'
 import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
@@ -8,7 +8,8 @@ import { EmptyState, ErrorState, Skeleton } from '@/components/app/States'
 import { StatTile } from '@/components/app/StatTile'
 import { FileIcon } from '@/components/ui/icons'
 import { BILL_CHECK_BADGE, energyTile, exportTile, keyTodWindow } from '@/features/billing/billView'
-import { useBillCheck } from '@/features/billing/queries'
+import { netMeteringView } from '@/features/billing/netMeteringView'
+import { useBillCheck, useNetMetering } from '@/features/billing/queries'
 import { useDocuments } from '@/features/documents/queries'
 import { UploadDropzone } from '@/features/documents/UploadDropzone'
 import { useOnboardingSummary } from '@/features/onboarding/queries'
@@ -58,6 +59,43 @@ function BillCheckBody({ check }: { check: BillCheck }) {
   )
 }
 
+function NetMeteringBody({ data }: { data: NetMetering }) {
+  const view = netMeteringView(data)
+  if (view.kind === 'not_applicable') return <p className="text-[12px] text-mute">{view.message}</p>
+  return (
+    <div className="flex flex-col gap-3 text-[12px]">
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <div className="text-[10px] text-mute uppercase">Banked now</div>
+          <div className="font-mono text-[22px] text-ink">
+            {view.bankedNow} <span className="text-[12px] text-mute">units</span>
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] text-mute uppercase">Value at settlement</div>
+          <div className="font-mono text-[22px] text-ink">{view.value}</div>
+          <div className="text-[10px] text-mute">{view.valueFooter}</div>
+        </div>
+      </div>
+      <div className="text-[11px] text-ink-2">{view.cycleLabel}</div>
+      {view.rows.map((row) => (
+        <Row key={row.label} label={row.label} value={row.value} />
+      ))}
+      {view.coverage && <p className="text-[11px] text-mute">{view.coverage}</p>}
+      {view.notes.length > 0 && (
+        <details className="text-[11px] text-mute">
+          <summary className="cursor-pointer text-ink-2">How this is worked out</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-4">
+            {view.notes.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
 export default function BillsPage() {
   const { data: docs, isPending, isError, error, refetch } = useDocuments()
   const { data: summary } = useOnboardingSummary()
@@ -66,6 +104,9 @@ export default function BillsPage() {
   const grid = summary?.grid
   const newest = bills[0]
   const check = useBillCheck(newest?.id)
+  const bank = useNetMetering()
+  // A home without a grid tariff has nothing to bank: hide the card rather than explain an empty one.
+  const showBank = !(bank.data && !bank.data.applicable && bank.data.settlement_mode == null)
   const tod = grid ? keyTodWindow(grid) : null
   const exported = grid ? exportTile(grid) : null
   const energy = grid ? energyTile(grid) : null
@@ -136,6 +177,20 @@ export default function BillsPage() {
             )}
           </Card>
         </div>
+        {showBank && (
+          <Card
+            title="Net-metering bank"
+            action={<span className="text-[10px] text-mute">Units carried forward</span>}
+          >
+            {bank.isPending ? (
+              <Skeleton className="h-32 w-full" />
+            ) : bank.isError ? (
+              <ErrorState message={errorMessage(bank.error)} onRetry={() => void bank.refetch()} />
+            ) : (
+              <NetMeteringBody data={bank.data} />
+            )}
+          </Card>
+        )}
         <Card title="Bill history">
           {isPending ? (
             <Skeleton className="h-24 w-full" />

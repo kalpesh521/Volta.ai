@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-# Start Docker + ingest worker + FastAPI + simulator, then print a dashboard URL.
+# Local-venv dev stack: Docker runs only the infra, the app runs from your venvs.
+#
+#   Docker:  postgres, timescaledb, redis, rabbitmq (+ one-shot migrate)
+#   Local:   ingest worker, FastAPI (uvicorn --reload on :8000), simulator (:8765)
+#
+# It does not start the compose api / workers / simulator. If the full compose
+# stack (`docker compose up -d`) is already running, or anything else holds
+# port 8000, it refuses instead of starting a second API and simulator.
+# Use one or the other: the compose stack (see README Quick start) or this.
 #
 #   ./scripts/dev-up.sh
 #   ./scripts/dev-up.sh --email you@example.com --password secret
-#   ./scripts/dev-up.sh --wipe     # also wipe RabbitMQ / Timescale / Redis volumes
-#   ./scripts/dev-up.sh --open     # open the backend dashboard in a browser
+#   ./scripts/dev-up.sh --wipe     # docker compose down -v first (deletes ALL volumes)
+#   ./scripts/dev-up.sh --open     # open the energy console in a browser
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,14 +25,19 @@ load_credentials
 
 usage() {
   cat <<'EOF'
-Start the full local Volta stack with one command.
+Start the local-venv Volta stack: Docker infra + local API, ingest worker, simulator.
 
   ./scripts/dev-up.sh
   ./scripts/dev-up.sh --email you@example.com --password secret
-  ./scripts/dev-up.sh --wipe
+  ./scripts/dev-up.sh --wipe     # docker compose down -v first (deletes ALL volumes)
   ./scripts/dev-up.sh --open
 
-Order: Docker (healthy) → ingest worker → uvicorn /ready → simulator → login.
+Order: Docker infra (postgres, timescaledb, redis, rabbitmq; healthy) → migrate
+→ ingest worker → uvicorn /ready → simulator → login.
+
+Refuses to start when the compose api / simulator / ingest-worker containers
+are running or port 8000 is busy. Stop the compose app first with:
+  docker compose stop api simulator ingest-worker
 
 Credentials (first match wins):
   1. --email / --password
@@ -70,18 +83,34 @@ require_venvs
 command -v docker >/dev/null || die "docker is not on PATH"
 command -v curl >/dev/null || die "curl is not on PATH"
 
-if [[ "$WIPE" -eq 1 ]]; then
-  warn "Wiping Docker volumes (queues + Timescale ticks + Redis)"
-  stop_python_stack
-  docker compose -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" down -v
-else
-  log "Stopping leftover Python processes (Docker stays up)"
-  stop_python_stack
+clashing="$(compose_clashing_services)"
+if [[ -n "$clashing" ]]; then
+  die "The compose stack is running ($clashing). dev-up.sh would start a second API on :$API_PORT and a second simulator.
+  Use the compose stack as it is, or stop those services first:
+    docker compose stop ${clashing}"
 fi
 
-log "Starting Docker (RabbitMQ :5672, Timescale :5433, Redis :6379)"
-docker compose -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" up -d
-wait_compose_healthy 120
+if [[ "$WIPE" -eq 1 ]]; then
+  warn "Wiping Docker volumes (all compose containers and volumes)"
+  stop_python_stack
+  compose down -v
+fi
+
+log "Stopping leftover local Python processes (Docker stays up)"
+stop_python_stack
+
+if port_in_use "$API_PORT"; then
+  die "Port $API_PORT is already in use by another process. Free it, then run dev-up.sh again."
+fi
+
+log "Starting Docker infra: ${INFRA_SERVICES[*]}"
+compose up -d --wait --wait-timeout 180 "${INFRA_SERVICES[@]}" \
+  || { compose ps >&2 || true; die "Docker infra did not become healthy. Is the Docker daemon running?"; }
+ok "Docker infra healthy (Postgres :5434, Timescale :5433, Redis :6379, RabbitMQ :5672)"
+
+log "Running database migrations (compose migrate, one-shot)"
+compose run --rm --no-deps -T migrate || die "Migrations failed (docker compose run --rm migrate)"
+ok "Migrations applied"
 
 log "Starting ingest worker"
 start_detached "$INGEST_PID_FILE" "$INGEST_LOG" "$BACKEND_DIR" \

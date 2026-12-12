@@ -91,6 +91,7 @@ PRIORITY_BY_KIND: dict[str, Priority] = {
     "grid_voltage_out_of_band": "warning",
     "grid_frequency_out_of_band": "warning",
     "device_command_failed": "warning",
+    "device_command_applied_late": "warning",
     "battery_below_reserve": "info",
     "grid_restored": "info",
     "action_waiting_confirmation": "info",

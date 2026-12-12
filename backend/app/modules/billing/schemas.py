@@ -1,7 +1,7 @@
 """Request/response contracts for the bill check, the upgrade what-if and the tariff presets. Money is a JSON number."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -147,3 +147,67 @@ class TariffPresetOut(BaseModel):
             window["adjust_inr_per_kwh"] = float(window["adjust_inr_per_kwh"])
         return cls(id=preset.id, label=preset.label, discom=preset.discom, source=preset.source,
                    verified=preset.verified, values=values)
+
+
+# --------------------------------------------------------------------------- net-metering bank
+
+SettlementModeOut = Literal["net_metering", "net_billing", "gross_metering", "no_export"]
+
+
+class NetMeteringCycleOut(BaseModel):
+    """One billing cycle (or the part of it with meter history). kWh are metered units."""
+
+    start: date
+    end: date
+    import_kwh: float
+    export_kwh: float
+    net_kwh: float = Field(description="Import minus export: positive means you drew more than you sent.")
+    banked_kwh_in: float
+    banked_kwh_out: float
+    billed_kwh: float = Field(description="Units the DISCOM would bill after export and banked units are offset.")
+    days: int
+    days_with_data: int
+
+
+class CycleBoundsOut(BaseModel):
+    start: date
+    end: date
+
+
+class NetMeteringCoverage(BaseModel):
+    days_with_data: int
+    days: int
+
+
+class NetMeteringOut(BaseModel):
+    """
+    A net-metering home's banked units (credit carried forward), worked out from meter history.
+
+    `applicable` is False (with `reason`) when the tariff does not bank units: net billing, gross metering, no export,
+    an off-grid home or a home without a grid tariff. Every kWh figure is from the meter; the rupee value is an estimate.
+    """
+
+    household_id: str
+    applicable: bool
+    reason: str | None = None
+    settlement_mode: SettlementModeOut | None = None
+    billing_cycle: Literal["monthly", "bimonthly"] | None = None
+    cycle: CycleBoundsOut | None = Field(default=None, description="The current billing cycle (IST dates, inclusive).")
+    this_cycle: NetMeteringCycleOut | None = Field(default=None, description="The current cycle so far.")
+    past_cycles: list[NetMeteringCycleOut] = Field(default_factory=list)
+    banked_kwh_carried_in: float | None = None
+    banked_kwh_now: float | None = Field(default=None, description="Banked units if this cycle's bill were made today.")
+    settlement_rate_inr_per_kwh: float | None = None
+    value_at_settlement_inr: float | None = Field(default=None, description="Estimate: banked_kwh_now x settlement rate.")
+    value_is_estimate: bool = True
+    settlement_month: int | None = None
+    settlement_year_start: date | None = None
+    settlement_date: date | None = None
+    since: date | None = Field(default=None, description="The bank is counted from this day.")
+    opening_known: bool | None = Field(
+        default=None, description="False when units banked before `since` are unknown (meter history is limited)."
+    )
+    coverage: NetMeteringCoverage | None = None
+    notes: list[str] = Field(default_factory=list)
+    tariff_verified: bool = False
+    as_of: datetime

@@ -33,7 +33,7 @@ export default function NotificationSettings() {
             }}
           />
         )}
-        {update.isError && <p className="mt-3 text-[12px] text-danger">{errorMessage(update.error)}</p>}
+        {update.isError && <p className="mt-3 text-[12px] text-danger-ink">{errorMessage(update.error)}</p>}
       </Card>
       {prefs.data && <QuietHoursCard key={JSON.stringify(prefs.data.quiet_hours)} prefs={prefs.data} />}
     </div>
@@ -118,7 +118,7 @@ function ChannelMatrix({
       <p className="mt-3 text-[11px] text-mute">
         {prefs.critical_note} In-app off means no pop-up; the alert is still listed on the Alerts page.
       </p>
-      {updateEmail.isError && <p className="mt-2 text-[12px] text-danger">{errorMessage(updateEmail.error)}</p>}
+      {updateEmail.isError && <p className="mt-2 text-[12px] text-danger-ink">{errorMessage(updateEmail.error)}</p>}
     </>
   )
 }
@@ -180,7 +180,7 @@ function QuietHoursCard({ prefs }: { prefs: NotificationPreferences }) {
             </Button>
           )}
         </div>
-        {update.isError && <p className="mt-3 text-[12px] text-danger">{errorMessage(update.error)}</p>}
+        {update.isError && <p className="mt-3 text-[12px] text-danger-ink">{errorMessage(update.error)}</p>}
       </form>
     </Card>
   )

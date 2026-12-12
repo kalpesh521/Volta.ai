@@ -7,16 +7,9 @@ describe('auth schemas', () => {
     expect(loginSchema.safeParse({ email: 'nope', password: '', remember: false }).success).toBe(false)
   })
 
-  it('requires terms and an 8+ char password on register', () => {
-    expect(
-      registerSchema.safeParse({ name: 'A', email: 'a@b.co', password: 'short', terms: true }).success,
-    ).toBe(false)
-    expect(
-      registerSchema.safeParse({ name: 'A', email: 'a@b.co', password: 'longenough', terms: false }).success,
-    ).toBe(false)
-    expect(
-      registerSchema.safeParse({ name: 'A', email: 'a@b.co', password: 'longenough', terms: true }).success,
-    ).toBe(true)
+  it('requires an 8+ char password on register, with no terms checkbox', () => {
+    expect(registerSchema.safeParse({ name: 'A', email: 'a@b.co', password: 'short' }).success).toBe(false)
+    expect(registerSchema.safeParse({ name: 'A', email: 'a@b.co', password: 'longenough' }).success).toBe(true)
   })
 
   it('requires matching passwords on reset', () => {

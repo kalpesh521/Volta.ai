@@ -10,7 +10,9 @@ Rules, in the order they are applied (each is covered by a test):
    A candidate whose numbers are missing or below its threshold is not produced. Two rules are also gated on the home
    (`HomeTraits`), because otherwise they fire every day with nothing to gain: the evening-shortfall tip needs a battery
    or a time-of-day tariff, and the self-consumption tip needs export to be worth less than retail (net billing, zero
-   export or ToD), never plain net metering or gross metering. Unknown traits keep both off.
+   export or ToD), never plain net metering or gross metering. Unknown traits keep both off. The use-the-surplus tip
+   is valued by the shared Bill & Tariff engine on the home's table when there is one (net metering: about 0, so it is
+   dropped) and otherwise gated on the same traits, with no rupee claim.
 2. **Plan tier.** Candidates backed by the optimizer are dropped unless `optimizer_allowed`. The caller does not run the
    optimizer for a free home, and this gate drops its output even if it was passed in (defence in depth).
 3. **Dedupe.** A candidate whose key was issued recently (`recent_keys`) is dropped, and two candidates with the same key
@@ -30,8 +32,10 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
+from app.agents_platform.agents.bill_tariff.savings import DayEnergy, self_use_value
 from app.agents_platform.ambient.history import DayTotals
 from app.agents_platform.ambient.recommender.models import (
     MAX_BODY_CHARS,
@@ -40,6 +44,7 @@ from app.agents_platform.ambient.recommender.models import (
     OPTIMIZER_KINDS,
     Candidate,
     HistorySummary,
+    HomeTraits,
     Impact,
     Kind,
     Ranked,
@@ -173,6 +178,68 @@ def _optimizer_candidates(inputs: RecommenderInputs, t: Thresholds) -> list[Cand
     return out
 
 
+def surplus_value_inr(home: HomeTraits | None, history: HistorySummary | None, surplus_kwh: float) -> float | None:
+    """
+    What using `surplus_kwh` of tomorrow's solar surplus at home is worth, from the shared Bill & Tariff engine
+    (`bill_tariff.savings.self_use_value`) on the home's table and its recent typical day. None when the home has no
+    tariff or no history to price at the margin of.
+    """
+    if home is None or home.tariff is None or history is None:
+        return None
+    day = DayEnergy.of(
+        solar=history.avg_solar_kwh, load=history.avg_consumption_kwh,
+        imported=history.avg_import_kwh, exported=history.avg_export_kwh,
+    )
+    value = self_use_value(day, Decimal(str(surplus_kwh)), home.tariff, sanctioned_load_kw=home.sanctioned_load_kw)
+    return float(value)
+
+
+def _use_surplus(inputs: RecommenderInputs, surplus: Mapping[str, Any], t: Thresholds) -> Candidate | None:
+    """
+    Gated on what it is worth. With a tariff and history, the engine values it and the tip fires only when that clears
+    `min_savings_inr`: under net metering export already offsets import 1:1, so it is worth about nothing and is not
+    sent. Without them it falls back to the home's traits (export worth less than retail), with no rupee claim.
+    """
+    kwh = float(surplus["surplus_kwh"])
+    value = surplus_value_inr(inputs.home, inputs.history, kwh)
+    if value is None and (inputs.home is None or not inputs.home.self_consumption_pays):
+        return None
+    if value is not None and value < t.min_savings_inr:
+        return None
+    start, end = _hhmm(surplus["start"]), _hhmm(surplus["end"])
+    window = {"start": start, "end": end, "surplus_kwh": surplus["surplus_kwh"]}
+    body = (
+        f"Solar should be more than your home needs from {start} to {end}, a surplus of about "
+        f"{kwh:.1f} kWh. Run heavy appliances such as the washing machine in that window."
+    )
+    if value is None:
+        impact = Impact(energy_kwh=kwh, basis="solar forecast for the next 24 hours")
+        facts: dict[str, Any] = {"surplus_window": window}
+    else:
+        table = inputs.home.tariff  # type: ignore[union-attr]
+        unverified = not table.verified
+        body += f" On your tariff that saves about {value:.0f} INR.{_estimate_note(unverified)}"
+        impact = Impact(
+            energy_kwh=kwh, savings_inr=value, unverified=unverified,
+            basis="solar forecast for the next 24 hours, priced on your tariff against your recent days",
+        )
+        facts = {
+            "surplus_window": window, "saves_inr": value, "tariff_verified": not unverified,
+            "export_settlement": table.export.mode, "history_days": inputs.history.days,  # type: ignore[union-attr]
+        }
+    return Candidate(
+        kind=Kind.USE_SURPLUS,
+        source=Source.FORECAST,
+        title=f"Use the solar surplus from {start}",
+        body=_clip(body, MAX_BODY_CHARS),
+        impact=impact,
+        dedupe_key=dedupe_key(Kind.USE_SURPLUS, start[:2]),
+        valid_from=inputs.now,
+        valid_until=inputs.now + PLAN_VALIDITY,
+        facts=facts,
+    )
+
+
 def _forecast_candidates(inputs: RecommenderInputs, t: Thresholds) -> list[Candidate]:
     facts = inputs.forecast or {}
     if not facts:
@@ -182,24 +249,9 @@ def _forecast_candidates(inputs: RecommenderInputs, t: Thresholds) -> list[Candi
 
     surplus = facts.get("surplus_window")
     if isinstance(surplus, Mapping) and isinstance(surplus.get("surplus_kwh"), (int, float)) and surplus["surplus_kwh"] >= t.min_surplus_kwh:
-        start, end = _hhmm(surplus["start"]), _hhmm(surplus["end"])
-        body = (
-            f"Solar should be more than your home needs from {start} to {end}, a surplus of about "
-            f"{surplus['surplus_kwh']:.1f} kWh. Run heavy appliances such as the washing machine in that window."
-        )
-        out.append(
-            Candidate(
-                kind=Kind.USE_SURPLUS,
-                source=Source.FORECAST,
-                title=f"Use the solar surplus from {start}",
-                body=_clip(body, MAX_BODY_CHARS),
-                impact=Impact(energy_kwh=float(surplus["surplus_kwh"]), basis="solar forecast for the next 24 hours"),
-                dedupe_key=dedupe_key(Kind.USE_SURPLUS, start[:2]),
-                valid_from=valid_from,
-                valid_until=valid_until,
-                facts={"surplus_window": {"start": start, "end": end, "surplus_kwh": surplus["surplus_kwh"]}},
-            )
-        )
+        candidate = _use_surplus(inputs, surplus, t)
+        if candidate is not None:
+            out.append(candidate)
 
     deficit = facts.get("evening_deficit")
     if (

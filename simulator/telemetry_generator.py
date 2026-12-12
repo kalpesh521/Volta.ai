@@ -132,6 +132,10 @@ class TelemetryGenerator:
         self._writer = path.open("a", encoding="utf-8")
         logger.info("rotated telemetry output %s", path)
 
+    @property
+    def has_output(self) -> bool:
+        return self._writer is not None
+
     def write_record(self, record: TelemetryRecord) -> None:
         if self._writer is None:
             return
@@ -164,6 +168,27 @@ class TelemetryGenerator:
         if daily.get("day"):
             daily["day"] = date.fromisoformat(daily["day"])
             self._daily = {**self._empty_daily(daily["day"]), **daily}
+
+    def carry_over_from(self, previous: "TelemetryGenerator") -> None:
+        """Keep the running state of the same home after its profile was edited.
+
+        Energy totals, today counters, soiling and days since cleaning, device,
+        building and command state all carry over. Battery SOC keeps its
+        percentage, held between the new reserve and 100 %. A battery that
+        was just added starts from the configured initial SOC; a removed one
+        reads 0. Random draws are a pure function of (seed, household id,
+        time), so they continue on the same sequence.
+        """
+        data = previous.state()
+        had_battery = previous.config.battery_present
+        if not had_battery:
+            # Nothing to inherit: a home without a pack saves SOH 0 and SOC 0.
+            data["battery"] = {}
+        self.restore(data)
+        if self.config.battery_present and had_battery:
+            floor = min(100.0, max(0.0, self.config.battery_minimum_soc_percent))
+            self.battery.soc_percent = min(100.0, max(floor, previous.battery.soc_percent))
+        self._prev = previous._prev
 
     def save_state(self, path: Path | None = None) -> Path:
         target = path or self.config.state_path()

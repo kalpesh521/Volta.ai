@@ -41,7 +41,7 @@ function Row({ label, value, tone }: { label: string; value: ReactNode; tone?: '
       <dd
         className={cn(
           'shrink-0 text-right font-mono whitespace-nowrap text-ink',
-          tone === 'danger' && 'text-danger',
+          tone === 'danger' && 'text-danger-ink',
           tone === 'mute' && 'text-mute',
         )}
       >
@@ -349,7 +349,7 @@ export const AppliancesCard = memo(function AppliancesCard({ rows }: { rows: App
                   {row.critical ? (
                     <LockIcon
                       size={13}
-                      className="shrink-0 text-volta"
+                      className="shrink-0 text-volta-ink"
                       role="img"
                       aria-label="Essential"
                       aria-hidden={false}
@@ -374,7 +374,7 @@ export const AppliancesCard = memo(function AppliancesCard({ rows }: { rows: App
           </ul>
           {rows.some((row) => row.critical) && (
             <p className="mt-2 flex items-center gap-1.5 text-[11px] text-mute">
-              <LockIcon size={11} className="text-volta" /> Essential — Volta never switches these off
+              <LockIcon size={11} className="text-volta-ink" /> Essential — Volta never switches these off
             </p>
           )}
         </>

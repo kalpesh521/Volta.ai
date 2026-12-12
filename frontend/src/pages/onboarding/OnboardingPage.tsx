@@ -5,6 +5,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import type { OnboardingSummary } from '@/api/endpoints/onboarding'
 import { errorMessage } from '@/api/errors'
 import { BrandMark } from '@/components/app/Brand'
+import { DocumentTitle } from '@/components/app/DocumentTitle'
 import { Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
 import { useSession } from '@/features/auth/sessionContext'
@@ -64,15 +65,16 @@ function fromSummary(summary: OnboardingSummary): WizardValues {
     panel_qty: system.panel_qty,
     system_type: system.system_type,
     location: system.location ?? '',
-    avg_monthly_bill: system.avg_monthly_bill ?? undefined,
+    // The API sends Decimal fields as strings ("3200.00"); the form works in numbers.
+    avg_monthly_bill: system.avg_monthly_bill == null ? undefined : Number(system.avg_monthly_bill),
     inverter_brand: system.inverter_brand,
-    inverter_capacity_kw: system.inverter_capacity_kw,
+    inverter_capacity_kw: Number(system.inverter_capacity_kw),
     primary_goal: system.primary_goal,
-    ...(battery ?? {}),
+    ...(battery ? { ...battery, battery_capacity_kwh: Number(battery.battery_capacity_kwh) } : {}),
     ...(grid
       ? {
           meter_type: grid.meter_type,
-          sanctioned_load_kw: grid.sanctioned_load_kw,
+          sanctioned_load_kw: Number(grid.sanctioned_load_kw),
           tariff_type: grid.tariff_type,
           discom: grid.discom ?? '',
         }
@@ -133,10 +135,12 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
   const systemType = useWatch({ control: form.control, name: 'system_type' })
 
   useEffect(() => {
-    if (hydrated.current || !summary.data) return
+    // `summary.data` can come from the query cache even while the query is disabled (e.g. the previous
+    // home's summary when adding another home), so only hydrate when this wizard edits a saved home.
+    if (hydrated.current || !hasSystem || !summary.data) return
     hydrated.current = true
     form.reset(fromSummary(summary.data))
-  }, [summary.data, form])
+  }, [hasSystem, summary.data, form])
 
   if (!adding && (status.isPending || (hasSystem && summary.isPending)))
     return <Splash label="Loading your setup" />
@@ -227,6 +231,7 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
   return (
     <FormProvider {...form}>
       <div className="min-h-dvh bg-bg bg-[radial-gradient(circle_at_78%_42%,rgba(255,106,19,0.14),transparent_38%)]">
+        <DocumentTitle page={`${STEP_TITLES[step]} · Setup`} />
         <header className="flex items-center justify-between px-5 pt-6 sm:px-[42px] sm:pt-8">
           <Link to="/" aria-label="Volta home">
             <BrandMark />
@@ -275,9 +280,11 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
             </p>
 
             <ol className="mt-6 flex gap-2 overflow-x-auto pb-1 scrollbar-none" aria-label="Setup progress">
-              {WIZARD_STEPS.map((item, i) => {
+              {WIZARD_STEPS.map((item) => {
                 const skipped = isStepSkipped(item.key, systemType)
                 const current = item.key === step
+                // Number only the steps this home goes through, so the pills agree with "Step n of m".
+                const number = steps.indexOf(item.key) + 1
                 return (
                   <li key={item.key} className="shrink-0">
                     <span
@@ -292,7 +299,8 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
                             : 'border-line-strong text-ink-2',
                       )}
                     >
-                      {i + 1} · {item.label}
+                      {skipped ? item.label : `${number} · ${item.label}`}
+                      {skipped && <span className="sr-only"> (skipped)</span>}
                     </span>
                   </li>
                 )
@@ -324,7 +332,7 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
                 {submitError && (
                   <p
                     role="alert"
-                    className="mt-5 rounded-[10px] border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-[13px] text-danger"
+                    className="mt-5 rounded-[10px] border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-[13px] text-danger-ink"
                   >
                     {submitError}
                   </p>

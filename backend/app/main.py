@@ -212,7 +212,7 @@ app.include_router(supervisor_router)   # /v2/assistant/*  supervisor + speciali
 app.include_router(automations_router)  # /v2/assistant/automations  propose, approve, pause rules
 app.include_router(automation_settings_router)  # /v2/assistant/automation-settings  per-home kill switch
 app.include_router(memory_router)       # /v2/assistant/memory  what Suryaa remembers (list, add, edit, delete, export)
-app.include_router(history_router)      # /v2/assistant/conversations  stored history (off until AI_HISTORY_STORE_ANSWERS)
+app.include_router(history_router)      # /v2/assistant/conversations  stored history (on by default; per-user switch)
 app.include_router(feedback_router)     # /v2/assistant/conversations/{id}/feedback  thumbs on an answer
 app.include_router(supervisor_admin_router)  # /v2/assistant/admin/*  kill switches and platform status (admins)
 app.include_router(ambient_router)           # /v2/assistant/recommendations and /v2/assistant/reports (ambient agents)

@@ -3,8 +3,10 @@ Refresh token model.
 
 We never store the raw refresh token - only its SHA-256 hash - so that a
 database leak alone can't be used to mint new access tokens. Tokens are
-rotated on every use: `revoked_at` is set on the old row and a fresh row is
-inserted, so a stolen-and-reused old token can be detected/blocked.
+rotated on every use: `revoked_at` is set on the old row, a fresh row is
+inserted and linked from `replaced_by_id`, so a stolen-and-reused old token can
+be detected/blocked. The link also allows a short grace window (see
+`TokenService.rotate_refresh_token`) for a browser that never got the response.
 """
 import uuid
 from datetime import datetime
@@ -33,6 +35,10 @@ class RefreshToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The token this one was rotated into (None when it was revoked by logout, a password change or theft detection).
+    replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("refresh_tokens.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

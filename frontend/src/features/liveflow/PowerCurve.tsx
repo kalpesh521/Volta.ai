@@ -19,9 +19,9 @@ type Series = {
 }
 
 const ALL_SERIES: Series[] = [
-  { key: 'solar', label: 'Solar', tone: 'text-[#d39b00] dark:text-solar', area: true },
+  { key: 'solar', label: 'Solar', tone: 'text-[#d39b00] dark:text-solar-ink', area: true },
   { key: 'home', label: 'Home use', tone: 'text-ink' },
-  { key: 'battery', label: 'Battery (net)', tone: 'text-volta' },
+  { key: 'battery', label: 'Battery (net)', tone: 'text-volta-ink' },
   { key: 'grid', label: 'Grid (net)', tone: 'text-steel dark:text-silver', dashed: true },
 ]
 
@@ -230,7 +230,7 @@ export const PowerCurve = memo(function PowerCurve({
                 width={bw}
                 height={plotH}
                 fill="currentColor"
-                className="text-volta"
+                className="text-volta-ink"
                 opacity="0.1"
               />
             )}

@@ -7,6 +7,7 @@ in local dev). Nothing here should ever be hardcoded with real secrets -
 real values.
 """
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -46,6 +47,9 @@ class Settings(BaseSettings):
     # future" because the validating clock is slightly behind the issuing one.
     JWT_LEEWAY_SECONDS: int = 10
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # A refresh token that was just rotated may be presented again for this long without counting as theft, as long as the
+    # token it was rotated into is still active (a reload cut the response off, two tabs raced). 0 turns the grace off.
+    REFRESH_TOKEN_REUSE_GRACE_SECONDS: int = 30
     # Browser sessions (`X-Auth-Transport: cookie`) keep the refresh token in this httpOnly cookie.
     # The path must match the browser-visible path of /auth (e.g. "/api/auth" behind the /api gateway or dev proxy).
     AUTH_COOKIE_NAME: str = "volta_rt"
@@ -201,6 +205,16 @@ class Settings(BaseSettings):
     # A command older than this when the relay finally reaches it is dropped: switching a heater on because of a
     # confirmation given ten minutes ago, after an outage, is not what the user asked for.
     DEVICE_COMMAND_MAX_AGE_SECONDS: int = 300
+    # Where a queued command's outcome comes from (docs/ARCHITECTURE.md §4.4).
+    #   device:  the device (the simulator) acknowledges each command on DEVICE_RESULT_ROUTING_KEY with what it did, and
+    #            device-worker records that. A command sent but not acknowledged within DEVICE_COMMAND_ACK_TIMEOUT_SECONDS
+    #            fails with "no confirmation from the device" (device-worker sweeps every DEVICE_COMMAND_ACK_SWEEP_SECONDS).
+    #   virtual: no device answers; device-worker decides from a static rule. Only for setups with no simulator.
+    DEVICE_COMMAND_RESULT_MODE: Literal["device", "virtual"] = "device"
+    DEVICE_RESULT_QUEUE: str = "device.results"
+    DEVICE_RESULT_ROUTING_KEY: str = "device.result"
+    DEVICE_COMMAND_ACK_TIMEOUT_SECONDS: int = 30
+    DEVICE_COMMAND_ACK_SWEEP_SECONDS: float = 5.0
 
     # --- Email (docs/multi-agent/22-email.md) ---
     # Every email the product sends goes through one queue and one worker (`app.modules.mail`): password reset, welcome and

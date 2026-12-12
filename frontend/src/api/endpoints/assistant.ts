@@ -77,11 +77,26 @@ export type MemoryList = {
   item_max_chars: number
 }
 
+/** The caller's "Save my Suryaa chats" switch. `available` is false when the server keeps no history at all. */
+export type HistorySettings = {
+  save_chats: boolean
+  available: boolean
+  retention_days: number
+}
+
+export type ConversationListResponse = {
+  conversations: Conversation[]
+  count: number
+  retention_days: number
+  /** The caller's own switch: false means new chats are not being added to this list. */
+  save_chats: boolean
+}
+
 /** Memory is per home: `household_id` picks one of the caller's homes, omitted = their primary home. */
 const homeQuery = (householdId?: string | null) => (householdId ? { household_id: householdId } : undefined)
 
 const listConversations = (householdId: string | null) =>
-  request<{ conversations: Conversation[]; count: number; retention_days: number }>('/v2/assistant/conversations', {
+  request<ConversationListResponse>('/v2/assistant/conversations', {
     query: { limit: 30, household_id: householdId },
   })
 
@@ -98,6 +113,9 @@ export const assistantApi = {
     request<void>(`/v2/assistant/conversations/${conversationId}`, { method: 'DELETE' }),
   deleteAllConversations: () =>
     request<{ deleted_conversations: number }>('/v2/assistant/conversations', { method: 'DELETE' }),
+  historySettings: () => request<HistorySettings>('/v2/assistant/conversations/settings'),
+  setHistorySettings: (save_chats: boolean) =>
+    request<HistorySettings>('/v2/assistant/conversations/settings', { method: 'PUT', body: { save_chats } }),
   memory: (householdId?: string | null) =>
     request<MemoryList>('/v2/assistant/memory', { query: homeQuery(householdId) }),
   addMemory: (text: string, householdId?: string | null) =>

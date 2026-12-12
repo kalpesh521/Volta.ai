@@ -55,7 +55,7 @@ function ChecksList({ proposal, problems }: { proposal: Automation | null; probl
     return (
       <ul className="flex flex-col gap-2 text-[12px]">
         {problems.map((problem) => (
-          <li key={problem} className="flex items-start gap-2 text-danger">
+          <li key={problem} className="flex items-start gap-2 text-danger-ink">
             <LockIcon size={13} className="mt-0.5 shrink-0" />
             {problem}
           </li>
@@ -72,7 +72,7 @@ function ChecksList({ proposal, problems }: { proposal: Automation | null; probl
     <ul className="flex flex-col gap-2 text-[12px]">
       {SERVER_CHECKS.map((check) => (
         <li key={check} className="flex items-start gap-2 text-ink-2">
-          <CheckIcon size={13} className="mt-0.5 shrink-0 text-success" />
+          <CheckIcon size={13} className="mt-0.5 shrink-0 text-success-ink" />
           {check}
         </li>
       ))}
@@ -168,7 +168,7 @@ export default function RuleBuilderPage() {
                 i === step
                   ? 'border-volta/70 bg-volta/10 text-accent-ink'
                   : i < step
-                    ? 'border-success/40 text-success'
+                    ? 'border-success/40 text-success-ink'
                     : 'border-line text-mute',
               )}
             >
@@ -221,7 +221,7 @@ export default function RuleBuilderPage() {
                 )}
               </Field>
               <div className="grid gap-[14px] md:grid-cols-2">
-                <Block tag="When" tone="border-silver/40 bg-silver/5 text-silver">
+                <Block tag="When" tone="border-silver/40 bg-silver/5 text-silver light:border-line-strong light:text-ink-2">
                   <Select
                     aria-label="Trigger"
                     value={battery ? draft.trigger : 'surplus'}
@@ -381,12 +381,12 @@ export default function RuleBuilderPage() {
               </p>
               {problems.length > 0 && (
                 <div role="alert" className="rounded-[12px] border border-danger/40 p-4">
-                  <p className="mb-2 text-[13px] font-semibold text-danger">The rule needs changes</p>
+                  <p className="mb-2 text-[13px] font-semibold text-danger-ink">The rule needs changes</p>
                   <ChecksList proposal={null} problems={problems} />
                 </div>
               )}
               {create.isError && !problems.length && (
-                <p role="alert" className="text-[12px] text-danger">
+                <p role="alert" className="text-[12px] text-danger-ink">
                   {errorMessage(create.error)}
                 </p>
               )}
@@ -433,7 +433,7 @@ export default function RuleBuilderPage() {
                 )}
               </div>
               {(approve.isError || remove.isError) && (
-                <p role="alert" className="text-[12px] text-danger">
+                <p role="alert" className="text-[12px] text-danger-ink">
                   {errorMessage(approve.error ?? remove.error)}
                 </p>
               )}

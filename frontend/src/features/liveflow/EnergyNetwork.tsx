@@ -28,11 +28,11 @@ const POS = {
 
 // Colour classes (stroke/fill use currentColor) so light and dark themes keep contrast.
 const TONE = {
-  solar: 'text-[#d39b00] dark:text-solar',
-  battery: 'text-volta',
+  solar: 'text-[#d39b00] dark:text-solar-ink',
+  battery: 'text-volta-ink',
   grid: 'text-steel dark:text-silver',
   home: 'text-ink',
-  outage: 'text-danger',
+  outage: 'text-danger-ink',
 }
 
 const ICONS = {
@@ -184,7 +184,7 @@ function SocRing({ at, soc, reservePct }: { at: Point; soc: number; reservePct: 
         r={r}
         fill="none"
         stroke="currentColor"
-        className={pct <= (reservePct ?? 0) ? 'text-danger' : 'text-volta'}
+        className={pct <= (reservePct ?? 0) ? 'text-danger-ink' : 'text-volta-ink'}
         strokeWidth="4"
         strokeLinecap="round"
         strokeDasharray={`${(pct / 100) * c} ${c}`}

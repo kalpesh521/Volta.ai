@@ -50,7 +50,7 @@ function KillSwitch() {
           role="alert"
           className="flex items-center gap-3 rounded-[14px] border border-danger/50 bg-danger/10 px-4 py-3 text-[13px] text-ink"
         >
-          <ShieldIcon size={18} className="shrink-0 text-danger" />
+          <ShieldIcon size={18} className="shrink-0 text-danger-ink" />
           <span>
             Automation is paused for this home
             {settings.data?.paused_at ? ` since ${when(settings.data.paused_at)}` : ''}. Rules are not running and
@@ -71,7 +71,7 @@ function KillSwitch() {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            <span className={cn('text-[12px] font-semibold', paused ? 'text-danger' : 'text-success')}>
+            <span className={cn('text-[12px] font-semibold', paused ? 'text-danger-ink' : 'text-success-ink')}>
               {paused ? 'PAUSED' : 'ON'}
             </span>
             <Toggle
@@ -84,7 +84,7 @@ function KillSwitch() {
           </div>
         </div>
         {setPaused.isError && (
-          <p role="alert" className="mt-3 text-[12px] text-danger">
+          <p role="alert" className="mt-3 text-[12px] text-danger-ink">
             {errorMessage(setPaused.error)}
           </p>
         )}
@@ -207,7 +207,7 @@ export default function AutomationPage() {
               ))}
             </ul>
           )}
-          {transition.isError && <p className="mt-3 text-[12px] text-danger">{errorMessage(transition.error)}</p>}
+          {transition.isError && <p className="mt-3 text-[12px] text-danger-ink">{errorMessage(transition.error)}</p>}
         </Card>
       </div>
       <ConfirmDialog

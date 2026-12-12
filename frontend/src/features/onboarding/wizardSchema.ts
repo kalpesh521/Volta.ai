@@ -30,7 +30,11 @@ export const wizardSchema = z.object({
   backup_hours: z.union([z.literal(2), z.literal(4), z.literal(8)]),
   reserve_pct: z.number().min(5).max(50),
   meter_type: z.enum(METER_TYPES),
-  sanctioned_load_kw: num('Enter your sanctioned load in kW'),
+  // Same range as the API and the grid_configs table (1–100 kW).
+  sanctioned_load_kw: z
+    .number({ error: 'Enter your sanctioned load in kW (it is printed on your electricity bill)' })
+    .min(1, 'Sanctioned load must be at least 1 kW')
+    .max(100, 'Sanctioned load can be at most 100 kW for a home connection'),
   tariff_type: z.enum(TARIFF_TYPES),
   discom: z.string().trim().max(100).optional(),
   appliances: z.array(z.object({ appliance_key: z.enum(APPLIANCE_KEYS), is_critical: z.boolean() })),

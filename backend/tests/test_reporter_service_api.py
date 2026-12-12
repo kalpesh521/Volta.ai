@@ -101,7 +101,9 @@ async def test_a_weekly_report_is_built_from_the_energy_history_stored_and_rende
     for d in WEEK.days:
         expected_generation += (await gw.daily(d)).solar_generation_kwh
     assert body.totals.generation_kwh == pytest.approx(expected_generation, abs=0.1), "the totals are the sum of the energy service's own daily totals"
-    assert body.bill is not None and body.bill.total_inr > 0 and body.unverified is True and row.unverified is True
+    assert body.bill is not None and body.unverified is True and row.unverified is True
+    # The synthetic home is net metered and exported more than it imported: nothing to pay, the rest is banked.
+    assert body.bill.settlement == "net_metering" and body.bill.total_inr == 0.0 and body.bill.banked_units_out_kwh > 0
     assert row.html.startswith("<!doctype html>") and body.label in row.html and body.label in row.plain_text
     assert row.narration == "deterministic" and row.timezone == "Asia/Kolkata"
 
@@ -543,3 +545,53 @@ def test_the_default_period_is_the_last_complete_one_in_the_service_zone():
     assert period_for(PeriodKind.WEEKLY, cfg, clock=lambda: NOW).key == "2026-W46", "00:30 Monday in India reports the week that just ended"
     assert period_for(PeriodKind.MONTHLY, cfg, clock=lambda: datetime(2026, 10, 31, 19, 0, tzinfo=timezone.utc)).key == "2026-10"
     assert period_for(PeriodKind.WEEKLY, cfg, clock=lambda: NOW, as_of=date(2026, 11, 23)).key == "2026-W47"
+
+
+# ----------------------------------------------------------------------------- the always-on scheduler (--loop)
+
+
+async def test_a_scheduler_tick_fills_last_week_and_last_month_once(db_session):
+    from app.workers.reporter import run_schedule_pass
+
+    ids = await make_homes(db_session, 2)
+    stub = StubRunner()
+    scope = session_scope_for(db_session)
+
+    first = await asyncio.wait_for(run_schedule_pass(stub, config(), session=scope, clock=lambda: NOW), timeout=JOB_DEADLINE_SECONDS)
+    assert first[PeriodKind.WEEKLY].outcomes["generated"] == 2 and first[PeriodKind.MONTHLY].outcomes["generated"] == 2
+    rows = (await db_session.execute(select(ReportRow.period_kind, ReportRow.period_key).where(ReportRow.household_id.in_(ids)))).all()
+    assert sorted({(k, key) for k, key in rows}) == [("monthly", "2026-10"), ("weekly", WEEK.key)], "the week just ended and October"
+
+    stub.seen.clear()
+    again = await asyncio.wait_for(run_schedule_pass(stub, config(), session=scope, clock=lambda: NOW), timeout=JOB_DEADLINE_SECONDS)
+    assert stub.seen == [] and sum(again[PeriodKind.WEEKLY].outcomes.values()) == 0, "the next hourly tick sends nothing twice"
+
+
+async def test_the_scheduler_survives_a_failed_tick_and_stops_on_signal(db_session, monkeypatch):
+    from app.workers import reporter as worker
+
+    ticks = []
+    stop = asyncio.Event()
+
+    async def flaky(runner, cfg, *, session, stop, clock):
+        ticks.append(len(ticks))
+        if len(ticks) == 1:
+            raise RuntimeError("database restarting")
+        stop.set()
+        return {}
+
+    monkeypatch.setattr(worker, "run_schedule_pass", flaky)
+    cfg = config(AI_REPORTER_SCHEDULE_INTERVAL_SECONDS=60)
+    monkeypatch.setattr(cfg, "AI_REPORTER_SCHEDULE_INTERVAL_SECONDS", 0.01)  # validation floor is 60 s; the test waits 10 ms
+
+    await asyncio.wait_for(worker.serve_schedule(StubRunner(), cfg, stop, session=session_scope_for(db_session)), timeout=5)
+    assert ticks == [0, 1], "the failed tick was logged, the loop waited one interval and tried again, then stopped on the signal"
+
+
+def test_the_cli_needs_exactly_one_of_period_or_loop():
+    from app.workers.reporter import main
+
+    with pytest.raises(SystemExit):
+        main([])
+    with pytest.raises(SystemExit):
+        main(["--period", "weekly", "--loop"])

@@ -53,6 +53,7 @@ _CATEGORY_BY_KIND: dict[str, PreferenceCategory] = {
     "underperformance": "system_health",
     "battery_below_reserve": "system_health",
     "device_command_failed": "automation",
+    "device_command_applied_late": "automation",
     "action_waiting_confirmation": "automation",
     "automation_suggestion": "automation",
     "automation_alert": "automation",

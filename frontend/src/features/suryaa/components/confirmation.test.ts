@@ -6,8 +6,11 @@ import {
   checkRows,
   confirmLabel,
   isCheckStatus,
+  OUTCOME_POLL_MAX_MS,
+  outcomeNotice,
   remainingFraction,
   remainingMs,
+  shouldPollOutcome,
 } from './confirmation'
 
 describe('checkOutcome', () => {
@@ -92,5 +95,38 @@ describe('countdown', () => {
     expect(remainingFraction(30_000, 60_000)).toBe(0.5)
     expect(remainingFraction(90_000, 60_000)).toBe(1)
     expect(remainingFraction(10, 0)).toBe(0)
+  })
+})
+
+describe('outcomeNotice', () => {
+  it('says a queued action is still waiting for the device, not done', () => {
+    const notice = outcomeNotice('queued')
+    expect(notice?.tone).toBe('pending')
+    expect(notice?.text).toMatch(/waiting for the device/i)
+    expect(notice?.text).not.toMatch(/done/i)
+  })
+
+  it('says done only when the device confirmed it', () => {
+    expect(outcomeNotice('applied')).toEqual({ tone: 'success', text: 'Done. The device confirmed it.' })
+  })
+
+  it('shows a failure as a failure', () => {
+    expect(outcomeNotice('failed')?.tone).toBe('danger')
+  })
+
+  it('says nothing for actions that were never sent', () => {
+    for (const status of ['awaiting_confirmation', 'rejected', 'expired', 'cancelled']) {
+      expect(outcomeNotice(status)).toBeNull()
+    }
+  })
+})
+
+describe('shouldPollOutcome', () => {
+  it('re-reads only while queued and within the cap', () => {
+    expect(shouldPollOutcome('queued', 0, 1000)).toBe(true)
+    expect(shouldPollOutcome('applied', 0, 1000)).toBe(false)
+    expect(shouldPollOutcome('failed', 0, 1000)).toBe(false)
+    expect(shouldPollOutcome(undefined, 0, 1000)).toBe(false)
+    expect(shouldPollOutcome('queued', 0, OUTCOME_POLL_MAX_MS)).toBe(false)
   })
 })

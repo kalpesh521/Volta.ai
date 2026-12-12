@@ -152,6 +152,11 @@ def explain(
         "kill_switch": "Device control is switched off.",
         "user_declined": "You cancelled the action. Nothing was sent.",
         "broker_unavailable": "The command could not be queued. Nothing changed on the device.",
+        # Reasons the device itself gives when it acknowledges a command (`results.py`).
+        "invalid_command": "The device did not understand the command, so nothing changed.",
+        "home_not_simulated": "The device for this home is not connected, so nothing changed.",
+        "device_error": "The device reported a problem and did not apply the command.",
+        "device_no_confirmation": "The device did not confirm the command in time, so it is treated as failed. Check the device before trying again.",
     }
     if command == LEVEL_COMMAND and decision in {"queued", "awaiting_confirmation", "applied"}:
         target = f"setting the {device or 'device'} to {_what(command, level_percent)}"

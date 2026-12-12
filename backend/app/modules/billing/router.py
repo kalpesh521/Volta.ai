@@ -3,6 +3,7 @@ Bill check, upgrade what-if and tariff presets.
 
   GET  /bills/{document_id}/check     owner JWT; the bill's home must be the caller's
   POST /energy/me/what-if             owner JWT; ?household_id= optional (primary home otherwise)
+  GET  /energy/me/net-metering        owner JWT; ?household_id= optional; banked units (net-metering homes only)
   GET  /tariffs/presets               logged-in user; illustrative DISCOM tariffs to pre-fill Tariff settings
 
 Do not add `from __future__ import annotations` here (FastAPI must resolve the body types at import).
@@ -14,7 +15,7 @@ from fastapi import APIRouter, Depends
 from app.agents_platform.agents.bill_tariff.home import tariff_presets
 from app.core.deps import get_current_user
 from app.models.user import User
-from app.modules.billing.schemas import BillCheckOut, TariffPresetOut, WhatIfIn, WhatIfOut
+from app.modules.billing.schemas import BillCheckOut, NetMeteringOut, TariffPresetOut, WhatIfIn, WhatIfOut
 from app.modules.billing.service import BillingService
 from app.modules.energy.access import require_my_completed_system
 from app.modules.energy.deps import get_energy_service
@@ -52,6 +53,18 @@ async def what_if(
     service: BillingService = Depends(get_billing_service),
 ) -> WhatIfOut:
     return await service.what_if(system, body)
+
+
+@router.get(
+    "/energy/me/net-metering",
+    response_model=NetMeteringOut,
+    summary="Banked units (credit carried forward) for a net-metering home",
+)
+async def net_metering(
+    system: SolarSystem = Depends(require_my_completed_system),
+    service: BillingService = Depends(get_billing_service),
+) -> NetMeteringOut:
+    return await service.net_metering(system)
 
 
 @router.get("/tariffs/presets", response_model=list[TariffPresetOut], summary="Illustrative DISCOM tariff presets")

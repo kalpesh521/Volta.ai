@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Stop ingest worker, FastAPI, and simulator. Docker stays up unless --wipe.
+# Stop what dev-up.sh started locally: ingest worker, FastAPI, simulator.
+# The Docker infra (postgres, timescaledb, redis, rabbitmq) stays up unless --wipe.
+# Never touches the compose app stack (api, workers, simulator containers).
 #
 #   ./scripts/dev-down.sh
-#   ./scripts/dev-down.sh --wipe   # also docker compose down -v
+#   ./scripts/dev-down.sh --wipe   # also docker compose down -v (deletes ALL volumes)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,7 +15,7 @@ WIPE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help)
-      echo "Usage: $0 [--wipe]"
+      echo "Usage: $0 [--wipe]   (--wipe: docker compose down -v, deletes all volumes)"
       exit 0
       ;;
     --wipe)
@@ -31,10 +33,15 @@ log "Stopping simulator, uvicorn, ingest worker"
 stop_python_stack
 
 if [[ "$WIPE" -eq 1 ]]; then
-  warn "Stopping Docker and deleting volumes"
-  docker compose -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" down -v
+  clashing="$(compose_clashing_services)"
+  if [[ -n "$clashing" ]]; then
+    die "The compose app stack is running ($clashing). Not wiping its volumes from dev-down.sh.
+  Run 'docker compose down -v' yourself if you really mean it."
+  fi
+  warn "Stopping Docker infra and deleting volumes"
+  compose down -v
 else
-  log "Leaving Docker running (use --wipe to remove volumes)"
+  log "Leaving Docker infra running (use --wipe to remove volumes)"
 fi
 
 rm -f "$URL_FILE" "$RUN_DIR/access_token"

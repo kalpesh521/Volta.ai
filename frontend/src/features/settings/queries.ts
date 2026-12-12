@@ -50,3 +50,23 @@ export function useMemoryMutations() {
     }),
   }
 }
+
+/** The caller's "Save my Suryaa chats" switch (account-wide, not per home). */
+export function useHistorySettings() {
+  return useQuery({ queryKey: qk.historySettings, queryFn: assistantApi.historySettings })
+}
+
+export function useUpdateHistorySettings() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (saveChats: boolean) => assistantApi.setHistorySettings(saveChats),
+    onSuccess: (data) => {
+      queryClient.setQueryData(qk.historySettings, data)
+      // The lists carry `save_chats` too; the settings key is excluded so the fresh copy just set is kept.
+      return queryClient.invalidateQueries({
+        queryKey: qk.conversations,
+        predicate: (query) => query.queryKey[2] !== qk.historySettings[2],
+      })
+    },
+  })
+}

@@ -11,7 +11,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -193,11 +193,13 @@ class AISettings(BaseSettings):
     AI_MEMORY_READ_ENABLED: bool = True
     # Conversations idle longer than this are deleted together with their checkpoints.
     AI_CONVERSATION_RETENTION_DAYS: int = 30
-    # Conversation history (tracker 3.7, decision Y10). OFF until you decide that answers may be stored: when on, each
-    # answered turn stores the masked question and the final masked answer in `assistant_messages` and the history
-    # endpoints work; when off nothing is stored and the endpoints answer 404 `history_disabled`. Stored messages are
-    # deleted after AI_HISTORY_RETENTION_DAYS by the maintenance sweep, or at once by the user's own delete.
-    AI_HISTORY_STORE_ANSWERS: bool = False
+    # Conversation history (tracker 3.7, decision Y10, ON since 2026-12-12). When on, each answered turn stores the
+    # masked question and the final masked answer in `assistant_messages` (unless the user switched "Save my Suryaa
+    # chats" off) and the history endpoints work; when off nothing is stored and the endpoints answer 404
+    # `history_disabled`. Stored messages are deleted after AI_HISTORY_RETENTION_DAYS by the maintenance sweep, or at
+    # once by the user's own delete. Keep AI_HISTORY_RETENTION_DAYS <= AI_CONVERSATION_RETENTION_DAYS: an expired
+    # conversation takes its stored messages with it.
+    AI_HISTORY_STORE_ANSWERS: bool = True
     AI_HISTORY_RETENTION_DAYS: int = Field(default=30, ge=1)
 
     # --- Ambient agents (Phase 4): Recommender (daily) and Reporter (weekly / monthly) ---
@@ -227,6 +229,9 @@ class AISettings(BaseSettings):
     AI_REPORTS_RETENTION_DAYS: int = Field(default=400, ge=1)
     AI_REPORTER_CONCURRENCY: int = Field(default=4, ge=1, le=64)
     AI_REPORTER_BATCH_SIZE: int = Field(default=200, ge=1)
+    # `python -m app.workers.reporter --loop` (the reporter-scheduler service) checks this often for a week or month that has
+    # ended without its report. Idempotent, so an hourly check sends each report once, an hour or less after the period ends.
+    AI_REPORTER_SCHEDULE_INTERVAL_SECONDS: int = Field(default=3600, ge=60)
 
     # --- Push notifications (tracker 4.4): a signed webhook, off when the URL is empty ---
     # An https URL set here by the operator (never taken from a request) that receives each notification a rule sent on the
@@ -358,6 +363,17 @@ class AISettings(BaseSettings):
     LANGSMITH_API_KEY: SecretStr | None = None
     LANGSMITH_PROJECT: str = "suryaa-assistant"
     LANGSMITH_ENDPOINT: str = ""
+
+    @model_validator(mode="after")
+    def _history_fits_in_its_conversation(self) -> "AISettings":
+        # An expired conversation takes its stored messages with it, so a longer history retention would be a promise
+        # ("Kept for N days") the maintenance sweep breaks. Fail at startup instead.
+        if self.AI_HISTORY_RETENTION_DAYS > self.AI_CONVERSATION_RETENTION_DAYS:
+            raise ValueError(
+                f"AI_HISTORY_RETENTION_DAYS ({self.AI_HISTORY_RETENTION_DAYS}) must not exceed "
+                f"AI_CONVERSATION_RETENTION_DAYS ({self.AI_CONVERSATION_RETENTION_DAYS})"
+            )
+        return self
 
     def target(self, role: LLMRole) -> ModelTarget:
         if role is LLMRole.JUDGE and self.AI_JUDGE_LLM_MODEL.strip():

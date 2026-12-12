@@ -109,3 +109,32 @@ export function remainingFraction(remaining: number, windowMs: number): number {
   if (windowMs <= 0) return 0
   return Math.min(1, Math.max(0, remaining / windowMs))
 }
+
+/**
+ * The status line under a sent action. `queued` means the command is on its way and the device has not answered yet;
+ * `applied` and `failed` are what the device itself reported (or `failed` when it never answered in time). The reason
+ * for a failure is the proposal's `message`, which the card shows above this line.
+ */
+export type OutcomeNotice = { tone: 'pending' | 'success' | 'danger'; text: string }
+
+export function outcomeNotice(status: string): OutcomeNotice | null {
+  switch (status) {
+    case 'queued':
+      return { tone: 'pending', text: 'Sent. Waiting for the device to confirm…' }
+    case 'applied':
+      return { tone: 'success', text: 'Done. The device confirmed it.' }
+    case 'failed':
+      return { tone: 'danger', text: 'Not applied.' }
+    default:
+      return null
+  }
+}
+
+/** How often a sent action is re-read until the device answers (the backend fails it after its ack timeout). */
+export const OUTCOME_POLL_MS = 2000
+/** Stop re-reading after this long even if it still says queued, so a lost answer never polls forever. */
+export const OUTCOME_POLL_MAX_MS = 3 * 60 * 1000
+
+export function shouldPollOutcome(status: string | undefined, startedAt: number, now: number): boolean {
+  return status === 'queued' && now - startedAt < OUTCOME_POLL_MAX_MS
+}

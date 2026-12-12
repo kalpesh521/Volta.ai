@@ -116,7 +116,7 @@ function RightNow() {
             isLive ? 'text-mute' : 'text-accent-ink',
           )}
         >
-          <span className={cn('relative flex size-1.5', isLive ? 'text-success' : 'text-volta')} aria-hidden>
+          <span className={cn('relative flex size-1.5', isLive ? 'text-success-ink' : 'text-volta-ink')} aria-hidden>
             {isLive && <span className="absolute inset-0 animate-ping rounded-full bg-current opacity-60" />}
             <span className="relative size-1.5 rounded-full bg-current" />
           </span>
@@ -168,7 +168,7 @@ function BatteryTile({ timeZone }: { timeZone: string }) {
                 flow.state === 'discharging'
                   ? 'text-accent-ink'
                   : flow.state === 'charging'
-                    ? 'text-success'
+                    ? 'text-success-ink'
                     : undefined
               }
             >
@@ -232,7 +232,7 @@ function GridTile({
       )}
       <p className="mt-auto pt-3 text-[10px] text-mute">
         {grid ? exports && <Line>{gridNetText(grid)}</Line> : !loading && empty && <Line>{empty}</Line>}
-        {outage && <Line className="text-danger">Grid outage right now</Line>}
+        {outage && <Line className="text-danger-ink">Grid outage right now</Line>}
       </p>
     </div>
   )
@@ -518,7 +518,7 @@ function RecommendCard() {
             {(top.impact.savings_inr != null || top.impact.energy_kwh != null) && (
               <p className="mt-3 flex flex-wrap items-baseline gap-x-2 text-[12px]">
                 {top.impact.savings_inr != null && (
-                  <span className="font-mono text-[16px] font-semibold text-success">
+                  <span className="font-mono text-[16px] font-semibold text-success-ink">
                     Save ~{formatInr(top.impact.savings_inr)}
                   </span>
                 )}
@@ -551,7 +551,7 @@ function RecommendCard() {
               </Button>
             </div>
             {act.isError && (
-              <p role="alert" className="mt-2 text-[11px] text-danger">
+              <p role="alert" className="mt-2 text-[11px] text-danger-ink">
                 {sentence(errorMessage(act.error))}
               </p>
             )}

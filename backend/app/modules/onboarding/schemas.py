@@ -88,7 +88,8 @@ class GridStepIn(TariffDetail):
     model_config = {"extra": "ignore"}
 
     meter_type:         MeterType
-    sanctioned_load_kw: Decimal  = Field(ge=Decimal("0.5"), le=100, description="Contracted grid capacity in kW (0.5-100)")
+    # ge=1 matches the grid_configs ck_sanctioned_load constraint (>= 1); 0.5 used to pass here and fail as a 500.
+    sanctioned_load_kw: Decimal  = Field(ge=1, le=100, description="Contracted grid capacity in kW (1-100)")
     tariff_type:        TariffType
     discom:             str | None = Field(default=None, max_length=100, description="Utility / DISCOM name (optional)")
     energy_charge_inr_per_kwh: Decimal | None = Field(

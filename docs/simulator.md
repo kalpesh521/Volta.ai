@@ -7,16 +7,17 @@ Standalone solar-home telemetry generator for Suryaa. One tick composes weather,
 | **Project** | Suryaa telemetry simulator |
 | **Stack** | Python 3.10+ (3.12 recommended) · Pydantic v2 · pydantic-settings · httpx |
 | **Dashboard** | Stdlib HTTP + SSE — **not FastAPI** |
-| **Tests** | pytest + pytest-asyncio (47 tests) |
+| **Tests** | pytest + pytest-asyncio (96 tests) |
 
-> **What it is not.** Redis, Postgres, FastAPI, Docker, LangChain, or the main backend API. It sits next to `backend/` and `frontend/` as its own package. The simulator never sees Redis or Timescale.
+> **What it is not.** It has no database and never touches Redis, Postgres or Timescale. It talks to the backend in three ways only: it reads home profiles over HTTP, publishes readings to RabbitMQ, and reads device commands from RabbitMQ. The backend's ingest worker does the storing.
 
-**Sister docs:** [Auth](./auth.md) · [Onboarding](./onboarding.md) · [Telemetry ingest](./telemetry_ingest.md) · [Docs hub](./README.md)
+**Sister docs:** [Architecture §11](./ARCHITECTURE.md#11-simulator) · [Auth](./auth.md) · [Onboarding](./onboarding.md) · [Telemetry ingest](./telemetry_ingest.md) · [Docs hub](./README.md)
 
 ---
 
 ## On this page
 
+0. [Running with the backend](#0-running-with-the-backend)
 1. [Memory map](#1-memory-map)
 2. [What we built](#2-what-we-built)
 3. [Records](#3-records)
@@ -41,7 +42,26 @@ source simulator/.venv/bin/activate
 python -m simulator.main --dashboard --weather-mode live
 ```
 
+In Docker it runs as the compose `simulator` service (`--dashboard`, RabbitMQ on, homes from the API).
+
 ---
+
+## 0. Running with the backend
+
+How the simulator fits the product path (see [ARCHITECTURE.md §4.2](./ARCHITECTURE.md#42-live-telemetry)):
+
+| Piece | How it works |
+|---|---|
+| **Homes** | When publishing (RabbitMQ or HTTP ingest URL set) or with `--from-onboarding`, it loads completed homes from `GET /energy/onboarding-profiles` (header `X-Ingest-Token`). With `--household-id` it loads only `GET /energy/{id}/profile`. API base: `--api-url` / `BACKEND_URL`, else `--ingest-url`, else `http://127.0.0.1:8000`, then `:8001`. If no profile can be loaded it runs the CLI/env home (with `--from-onboarding` it exits instead). |
+| **Profile mapping** | `simulator/profile.py` copies the backend's profile onto the config: PV kWp, inverter, battery (capacity, usable, reserve, power), grid, zero export, system type, panel type (→ temperature coefficient), goal, tariff, export credit, meter type, location and the appliance list. |
+| **Many homes** | One generator per home, all stepped each tick in one process. |
+| **Live refresh** | In live-clock mode it asks the API again every 15 s: a **new** home gets a generator; an **edited** home (any change to its profile; the profile JSON is hashed) gets a rebuilt generator; a home that **disappeared** (deleted home or account) is stopped after its state is saved. Each add, update and remove is logged once. If the API cannot be reached nothing changes. A home started from CLI/env (no profile) is never stopped. |
+| **Edit carry-over** | A rebuilt generator keeps the running state: energy totals, today counters, soiling and days since cleaning, device, building and command state, and the last tick (so events still fire). Battery SOC keeps its % but is held between the new reserve and 100 %; a removed battery reads 0, a newly added one starts at `INITIAL_BATTERY_SOC_PERCENT`. Randomness is a pure function of (seed, household id, time), so the timeline continues. |
+| **Publishing** | `--rabbitmq-url` / `RABBITMQ_URL`: persistent JSON messages to exchange `telemetry`, routing key `telemetry.ingest`. A broker outage logs warnings and the loop keeps running. `--ingest-url` posts to `POST /energy/ingest` over HTTP instead (development only). |
+| **Tracing** | Each message carries a fresh W3C `traceparent` (and `x-request-id`), so the backend's ingest span joins the trace (`TRACE_PROPAGATION_ENABLED`, `TRACE_SAMPLE_RATIO`). No spans are exported by the simulator itself. |
+| **Device commands** | With RabbitMQ on, it also reads `simulator.device.commands` (exchange `device.commands`, key `device.command`) each tick. A command names a device type and `on`, `off`, `schedule` or `set_level` (needs `power_kw`), with optional `duration_minutes`. It overrides that device's power until it ends; the device never draws more than its rating. Bad messages are dropped. After applying or refusing a command it publishes an acknowledgement on routing key `device.result` (`applied`, `rejected` or `failed` with a reason code, the drawn `power_kw`, `applied_at`); the backend's device-worker records it, and fails a command that is not acknowledged within 30 s. |
+| **Saved state** | Live runs save engine state to `data/state/<household_id>.json` every 30 s and on exit, and resume from it (`--fresh-state` ignores it). Backfills never use it. |
+
 
 ## 1. Memory map
 
@@ -95,8 +115,14 @@ volta.ai/
     config.py                   SimulatorConfig + DEFAULT_DEVICE_CATALOG
     scenarios.py                Scenario registry + season-aware `auto` mix
     models.py                   Weather / Location / Device / Telemetry
+    profile.py                  Backend onboarding profile → SimulatorConfig (+ fingerprint)
+    tracing.py                  W3C traceparent for each published tick
     clients/weather.py          Open-Meteo fetch + cache + enrichment + fallback
     clients/geocoding.py        City search + GPS coords → timezone
+    clients/profile.py          GET /energy/onboarding-profiles and /energy/{id}/profile
+    clients/rabbitmq.py         Publish ticks to RabbitMQ
+    clients/ingest.py           HTTP POST /energy/ingest (dev only)
+    clients/device_commands.py  Read device commands from RabbitMQ
     engines/randomness.py       Stateless seeded hashing (household / location seeds)
     engines/sun.py              NOAA sun position, clear sky, POA, cell temp
     engines/climate.py          Synthetic climate: daily regimes, rain, storms, fog
@@ -112,8 +138,8 @@ volta.ai/
     dashboard/server.py         Serves HTML + /api/* + Stop shutdown
     data/telemetry.jsonl        Output (rotated at OUTPUT_MAX_MB)
     data/state/<home>.json      Saved engine state for live runs
-    tests/test_simulator.py     Contract tests
-    tests/test_realism.py       Physics + behaviour tests
+    tests/                      Contract, physics, household realism, device commands,
+                                tracing and live profile refresh tests
     .env.example                Optional overrides
 ```
 
@@ -153,7 +179,7 @@ Default home: Pimpri-Chinchwad, lat `18.6298`, lon `73.7997`, `Asia/Kolkata`.
 
 ## 3. Records
 
-There is **no Postgres**. State is in-memory engines + append-only JSONL.
+There is **no database**. State is in-memory engines, append-only JSONL, and a small saved-state file per home (`data/state/<household_id>.json`).
 
 ### `WeatherRecord`
 
@@ -166,7 +192,7 @@ There is **no Postgres**. State is in-memory engines + append-only JSONL.
 
 ### `DeviceReading`
 
-`device_id`, `name`, `type`, `rated_power_kw`, `current_state`, `current_power_kw`, `energy_interval_kwh`, `critical`, `controllable`.
+`device_id`, `device_name`, `device_type`, `rated_power_kw`, `current_state`, `current_power_kw`, `energy_interval_kwh`, `critical`, `controllable`, `device_priority`, `operating_mode`, `energy_today_kwh`, `runtime_today_minutes`.
 
 ### `EnergyFlows`
 
@@ -233,13 +259,15 @@ Full field list: [simulator/README.md → JSON output](../simulator/README.md#js
 | Flag | Meaning |
 |---|---|
 | `--weather-mode` | `live` · `fallback` · `historical-style` |
-| `--dashboard` | Serve the live UI |
+| `--dashboard` | Serve the live UI. Also forces 1 s ticks at speed 1 on the live clock unless `--interval-seconds` / `--speed` are given |
 | `--dashboard-host` | Default `127.0.0.1` |
 | `--dashboard-port` | Default `8765` |
-| `--interval-seconds` | Default `60`; dashboard forces `1` unless overridden |
+| `--interval-seconds` | Default `60`; `--dashboard` sets `1` unless given |
 | `--speed` | Wall-clock multiplier; `0` = as fast as possible |
 | `--start-time` | ISO-8601; if omitted, live clock (`datetime.now`) |
 | `--ticks N` | Stop after N readings (`0` = until Ctrl+C / Stop) |
+| `--days N` | Backfill N simulated days (sets `--ticks`; speed 0 unless `--speed`). Without `--start-time` it starts N days before today 00:00 |
+| `--fresh-state` | Ignore saved state in `data/state/` and start from config values |
 | `--scenario` | See [Energy + solar rules](#6-energy--solar-rules) |
 | `--location "Pune, India"` | Open-Meteo geocode on start |
 | `--country-code IN` | Geocode hint |
@@ -247,7 +275,12 @@ Full field list: [simulator/README.md → JSON output](../simulator/README.md#js
 | `--pretty` / `--quiet` | Print JSON or silence stdout |
 | `--solar-capacity-kwp` | Nameplate PV |
 | `--battery-capacity-kwh` | Nameplate battery |
-| `--household-id` | e.g. `home_001` |
+| `--household-id` | e.g. `home_001`; with the API on, loads only that home's profile |
+| `--rabbitmq-url` | AMQP URL, e.g. `amqp://volta:volta@localhost:5672/volta`; publishes ticks and reads device commands |
+| `--ingest-url` | Backend base URL or full `/energy/ingest` URL for HTTP publishing (dev only) |
+| `--ingest-token` | `X-Ingest-Token` for ingest and profile calls; must match backend `INGEST_TOKEN` (default `dev-ingest-token`) |
+| `--from-onboarding` | Load homes from completed onboarding even without publishing; exit if the API cannot be reached |
+| `--api-url` | Backend base URL for profiles (default: `--ingest-url`, then `:8000`, then `:8001`) |
 
 ### Dashboard HTTP (stdlib, not FastAPI)
 
@@ -422,7 +455,7 @@ the busiest block in every season.
 
 This is a **local generator**, not an API product.
 
-- [ ] No passwords, JWT, or user DB
+- [ ] No passwords, JWT, or user DB; the only secret is the shared `INGEST_TOKEN` (sent as `X-Ingest-Token`)
 - [ ] Dashboard binds `127.0.0.1` by default
 - [ ] `POST /api/stop` is local-only (`127.0.0.1` / `::1`)
 - [ ] Open-Meteo: no key; ~10k calls/day — cache 30 min, Stop to halt calls
@@ -448,6 +481,7 @@ This is a **local generator**, not an API product.
 | Goal + tariff | `PRIMARY_GOAL`, `TARIFF_TYPE`, `TARIFF_RATE_INR_PER_KWH`, `EXPORT_CREDIT_INR_PER_KWH`, `METER_TYPE`, ToU windows / multipliers |
 | Weather | `WEATHER_MODE`, `WEATHER_REFRESH_MINUTES`, `SCENARIO`, `RANDOM_SEED` |
 | Output | `OUTPUT_MAX_MB`, `OUTPUT_BACKUPS`, `PERSIST_STATE`, `STATE_DIR` |
+| Backend | `RABBITMQ_URL`, `RABBITMQ_EXCHANGE`, `RABBITMQ_ROUTING_KEY`, `BACKEND_URL`, `INGEST_URL`, `INGEST_TOKEN`, `FROM_ONBOARDING`, `TRACE_PROPAGATION_ENABLED`, `TRACE_SAMPLE_RATIO`, `DEVICE_COMMAND_QUEUE` |
 | Devices | `DEVICE_CATALOG_JSON` — override the default appliances |
 
 Onboarding profiles also pass `primary_goal`, tariff, export credit, meter type, system type and panel type (→ temperature coefficient).
@@ -470,7 +504,7 @@ source simulator/.venv/bin/activate
 pytest simulator/tests
 ```
 
-47 tests. Coverage includes:
+96 tests. Coverage includes:
 
 - Night solar = 0; cloud and rain derate PV; inverter clip
 - SOC never below min / never above 100%; taper near full; no-battery reporting
@@ -486,6 +520,8 @@ pytest simulator/tests
 - Geocode parse + API failure keeps default coords
 - GPS `timezone=auto` parse + forecast failure keeps lat / lon
 - `live_bus.close()` drops publish and waiters
+- Device commands change the next tick; `traceparent` format and sampling
+- Live profile refresh: new home starts, edited home rebuilds with state carried over (same output as an untouched twin), SOC held in the new reserve, battery added/removed, removed home stopped and saved, API down changes nothing, bad profile warned once
 
 No real network required for the suite (httpx calls are monkeypatched).
 
@@ -496,7 +532,7 @@ No real network required for the suite (httpx calls are monkeypatched).
 <dl>
 
 <dt>Why no FastAPI / Redis / Postgres in the simulator?</dt>
-<dd>It is a data generator. Stdlib HTTP + SSE is enough for a local dashboard. The real product API stays in <code>backend/</code>.</dd>
+<dd>It is a data generator. Stdlib HTTP + SSE is enough for a local dashboard. It publishes to RabbitMQ and the backend's ingest worker does the storing; the product API stays in <code>backend/</code>.</dd>
 
 <dt>Why not call Open-Meteo every second?</dt>
 <dd>Free tier ~10k/day. Weather is hourly; we cache and refresh every 30 min. Live ticks only interpolate the cached hour.</dd>
@@ -530,7 +566,9 @@ No real network required for the suite (httpx calls are monkeypatched).
 
 | Topic | File |
 |---|---|
-| Architecture / CLI | `simulator/main.py` |
+| Architecture / CLI / live home refresh | `simulator/main.py` |
+| Profile → config | `simulator/profile.py` |
+| RabbitMQ / device commands | `simulator/clients/rabbitmq.py`, `simulator/clients/device_commands.py` |
 | Config + devices | `simulator/config.py` |
 | Records | `simulator/models.py` |
 | Compose one tick | `simulator/telemetry_generator.py` |

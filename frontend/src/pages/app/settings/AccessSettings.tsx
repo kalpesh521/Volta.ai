@@ -10,10 +10,16 @@ import { Field, Input, PasswordInput } from '@/components/app/Field'
 import { Skeleton, Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
 import { DownloadIcon, TrashIcon } from '@/components/ui/icons'
+import { Toggle } from '@/components/ui/Toggle'
 import { selectUser } from '@/features/auth/authSlice'
 import { useSession } from '@/features/auth/sessionContext'
-import { deletionPayload } from '@/features/settings/account'
-import { useMemory, useMemoryMutations } from '@/features/settings/queries'
+import { chatSavingSwitch, deletionPayload } from '@/features/settings/account'
+import {
+  useHistorySettings,
+  useMemory,
+  useMemoryMutations,
+  useUpdateHistorySettings,
+} from '@/features/settings/queries'
 import { saveBlob } from '@/lib/download'
 
 type Pending = 'forget' | 'history' | null
@@ -68,6 +74,58 @@ function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose: () => 
         )}
       </div>
     </ConfirmDialog>
+  )
+}
+
+function SaveChatsRow() {
+  const settings = useHistorySettings()
+  const update = useUpdateHistorySettings()
+  const { checked, locked, serverOff } = chatSavingSwitch(settings.data, update.isPending)
+
+  if (settings.isPending) return <Skeleton className="h-14 w-full" />
+  if (settings.isError) {
+    return (
+      <div className="flex flex-col items-start gap-2" role="alert">
+        <p className="text-[12px] text-danger-ink">
+          {errorMessage(settings.error, 'We couldn’t load your chat history setting.')}
+        </p>
+        <Button size="xs" variant="subtle" onClick={() => void settings.refetch()}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <p className="text-[13px] font-semibold text-ink">Save my Suryaa chats</p>
+          <p className="text-[12px] text-ink-2">
+            Saved chats appear in Suryaa’s conversation list. Personal details such as phone numbers and emails are
+            hidden before saving. Kept for {settings.data.retention_days} days, then deleted.
+          </p>
+        </div>
+        {/* A disabled fieldset disables the switch inside it natively. */}
+        <fieldset disabled={locked} className="shrink-0 disabled:opacity-50" aria-busy={update.isPending}>
+          <Toggle checked={checked} label="Save my Suryaa chats" onChange={(value) => update.mutate(value)} />
+        </fieldset>
+      </div>
+      {serverOff ? (
+        <p className="text-[12px] text-mute">Chat history is turned off on this server.</p>
+      ) : (
+        !checked && (
+          <p className="text-[12px] text-mute">
+            New chats won’t be saved. Chats already saved stay until they expire or you clear them.
+          </p>
+        )
+      )}
+      {update.isError && (
+        <p role="alert" className="text-[12px] text-danger-ink">
+          {errorMessage(update.error, 'We couldn’t change this setting. Please try again.')}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -131,6 +189,7 @@ export default function AccessSettings() {
       </Card>
       <Card title="Data controls">
         <div className="flex flex-col gap-4">
+          <SaveChatsRow />
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[12px] text-ink-2">
               Download everything Volta stores about you: profile, homes and system setup, tariff, notification
@@ -148,7 +207,7 @@ export default function AccessSettings() {
             </Button>
           </div>
           {exportData.isError && (
-            <p role="alert" className="text-[12px] text-danger">
+            <p role="alert" className="text-[12px] text-danger-ink">
               {errorMessage(exportData.error, 'We couldn’t prepare your download. Please try again.')}
             </p>
           )}
@@ -165,7 +224,7 @@ export default function AccessSettings() {
             </Button>
           </div>
           <div className="rounded-[12px] border border-danger/40 p-4">
-            <p className="text-[13px] font-semibold text-danger">Danger zone</p>
+            <p className="text-[13px] font-semibold text-danger-ink">Danger zone</p>
             <p className="mt-1 text-[12px] text-ink-2">
               Delete your account and everything stored with it. This can’t be undone.
             </p>

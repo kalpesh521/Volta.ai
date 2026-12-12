@@ -32,6 +32,7 @@ from tests.test_assistant_api import _home
 from tests.test_supervisor_api import BATTERY_Q, ask_v2
 
 V4, V6 = prompts.PROMPT_VERSION, prompts.PROMPT_VERSION_V6
+DEFAULT = prompts.PROMPT_VERSION_V7  # the registry default (control arm) since 2026-12-08
 
 
 def settings(**overrides) -> AISettings:
@@ -94,15 +95,15 @@ def test_a_canary_conversation_runs_the_candidate_and_a_control_one_runs_the_def
     for c in ids(200):
         chosen = resolved.for_conversation(c)
         seen.setdefault(chosen.arm, chosen)
-    assert seen["canary"].answer_version == V6 and seen["control"].answer_version == V4
-    assert resolved.answer_version == V4, "the shared object is never mutated: the default stays the default"
+    assert seen["canary"].answer_version == V6 and seen["control"].answer_version == DEFAULT
+    assert resolved.answer_version == DEFAULT, "the shared object is never mutated: the default stays the default"
 
 
 def test_a_bad_canary_setting_stops_startup():
     with pytest.raises(registry.UnknownPromptVersionError):
         registry.resolve_prompts(settings(AI_CANARY_PROMPT_VERSION="2099-01-01.v9", AI_CANARY_FRACTION=0.1))
     with pytest.raises(ValueError, match="control"):
-        registry.resolve_prompts(settings(AI_CANARY_PROMPT_VERSION=V4, AI_CANARY_FRACTION=0.1))
+        registry.resolve_prompts(settings(AI_CANARY_PROMPT_VERSION=DEFAULT, AI_CANARY_FRACTION=0.1))
     with pytest.raises(ValueError, match="nothing to canary"):
         registry.resolve_prompts(settings(AI_CANARY_FRACTION=0.1))
     with pytest.raises(Exception):
@@ -182,7 +183,7 @@ async def test_the_control_arm_runs_the_default_and_says_so(client):
 
     body = await ask_v2(client, headers, BATTERY_Q)
 
-    assert body["meta"]["prompt_arm"] == "control" and body["meta"]["prompt_version"] == V4
+    assert body["meta"]["prompt_arm"] == "control" and body["meta"]["prompt_version"] == DEFAULT
 
 
 async def test_with_no_canary_the_arm_is_absent(client):
@@ -192,7 +193,7 @@ async def test_with_no_canary_the_arm_is_absent(client):
 
     body = await ask_v2(client, headers, BATTERY_Q)
 
-    assert body["meta"]["prompt_arm"] is None and body["meta"]["prompt_version"] == V4
+    assert body["meta"]["prompt_arm"] is None and body["meta"]["prompt_version"] == DEFAULT
 
 
 # --- the comparison -------------------------------------------------------------------------------
@@ -317,7 +318,7 @@ def test_a_recommendation_never_changes_the_default_prompt_or_any_setting():
     before = registry.default_version(registry.ANSWER), json.dumps(settings().model_dump(mode="json"), sort_keys=True, default=str)
     compare([*arm_samples("control", 80, 3.6, seed=23), *arm_samples("canary", 80, 4.4, seed=24)])
     after = registry.default_version(registry.ANSWER), json.dumps(settings().model_dump(mode="json"), sort_keys=True, default=str)
-    assert before == after and registry.default_version(registry.ANSWER) == V4
+    assert before == after and registry.default_version(registry.ANSWER) == DEFAULT
 
 
 # --- reading the sampler's file -------------------------------------------------------------------

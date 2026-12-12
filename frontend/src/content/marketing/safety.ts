@@ -350,7 +350,7 @@ export const safetyContent: SafetyCopy = {
       },
       {
         q: 'Is my data shared?',
-        a: 'Only with people you allow. Installers see system health, never your chats, preferences or bills. You can download or delete all of your data any time.',
+        a: 'Only with people you allow. Installers see system health, never your chats, preferences or bills. Suryaa chats are saved for 30 days with personal details hidden, and you can turn saving off or delete them any time. You can download or delete all of your data any time.',
       },
     ],
   },

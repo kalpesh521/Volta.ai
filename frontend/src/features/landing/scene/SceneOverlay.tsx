@@ -29,7 +29,7 @@ const chip =
 function CheckChip({ label }: { label: string }) {
   return (
     <span className="flex items-center gap-1.5 rounded-full border border-success/40 bg-chip px-3 py-1 text-[12px] whitespace-nowrap text-ink backdrop-blur-md">
-      <CheckIcon size={12} className="text-success" />
+      <CheckIcon size={12} className="text-success-ink" />
       {label}
     </span>
   )
@@ -67,7 +67,7 @@ const buildLabels = (t: SceneCopy, channels: readonly Channel[]): readonly Label
     visibility: (p) => p.battery * 1.6 - 0.5,
     content: (
       <div className="text-right">
-        <p className="font-display text-[44px] leading-none font-medium text-volta tabular">86%</p>
+        <p className="font-display text-[44px] leading-none font-medium text-volta-ink tabular">86%</p>
         <p className={cn(mono, 'mt-1 text-mute')}>{t.charging}</p>
       </div>
     ),
@@ -98,7 +98,7 @@ const buildLabels = (t: SceneCopy, channels: readonly Channel[]): readonly Label
       >
         <span className={cn('size-1.5 rounded-full', a.critical ? 'bg-volta' : 'bg-solar')} />
         {t.appliances[a.key]}
-        <span className={cn('font-mono', a.critical ? 'text-volta' : 'text-accent-ink')}>
+        <span className={cn('font-mono', a.critical ? 'text-volta-ink' : 'text-accent-ink')}>
           {a.when ?? t.locked}
         </span>
       </span>
@@ -113,7 +113,7 @@ const buildLabels = (t: SceneCopy, channels: readonly Channel[]): readonly Label
   {
     id: 'grid-cut',
     visibility: (p) => p.gridDown * 1.5 - 0.4,
-    content: <span className="block text-[22px] leading-none font-semibold text-danger">✕</span>,
+    content: <span className="block text-[22px] leading-none font-semibold text-danger-ink">✕</span>,
   },
   {
     id: 'savings-bills',

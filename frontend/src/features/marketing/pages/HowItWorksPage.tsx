@@ -539,7 +539,7 @@ function HomesSection() {
 export default function HowItWorksPage() {
   const t = howItWorksContent
   return (
-    <MarketingLayout>
+    <MarketingLayout title="How it works">
       <PageHero
         eyebrow={t.hero.eyebrow}
         title={

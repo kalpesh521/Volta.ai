@@ -14,7 +14,7 @@ export function BillCard() {
           <FileIcon size={18} />
         </span>
         <p className="flex-1 truncate font-mono text-[13px] text-ink">electricity-bill-nov.pdf</p>
-        <span className="text-[12px] font-medium text-success">{t.status}</span>
+        <span className="text-[12px] font-medium text-success-ink">{t.status}</span>
       </div>
       <dl className="space-y-1.5">
         {t.fields.map(({ label, amount, confidence }, i) => {
@@ -38,7 +38,7 @@ export function BillCard() {
           )
         })}
       </dl>
-      <p className="mt-4 flex items-center gap-2 text-[12px] text-success">
+      <p className="mt-4 flex items-center gap-2 text-[12px] text-success-ink">
         <CheckIcon size={14} className="shrink-0" /> {t.matches}
       </p>
     </CardShell>

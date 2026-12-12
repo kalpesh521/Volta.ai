@@ -1,5 +1,16 @@
-"""Refresh token rotation and logout revocation tests."""
+"""Refresh token rotation and logout revocation tests.
+
+These pin the reuse grace to 0 to test the strict rule; the 30 s grace itself is covered in test_auth_cookie.py.
+"""
+import pytest
 from httpx import AsyncClient
+
+from app.core.config import settings
+
+
+@pytest.fixture
+def strict_reuse(monkeypatch):
+    monkeypatch.setattr(settings, "REFRESH_TOKEN_REUSE_GRACE_SECONDS", 0)
 
 
 async def _signup_and_login(client: AsyncClient, email: str) -> dict:
@@ -13,7 +24,7 @@ async def _signup_and_login(client: AsyncClient, email: str) -> dict:
     return response.json()
 
 
-async def test_refresh_rotates_token_and_invalidates_old_one(client: AsyncClient):
+async def test_refresh_rotates_token_and_invalidates_old_one(client: AsyncClient, strict_reuse):
     tokens = await _signup_and_login(client, "grace@example.com")
     old_refresh_token = tokens["refresh_token"]
 
@@ -33,7 +44,7 @@ async def test_refresh_rotates_token_and_invalidates_old_one(client: AsyncClient
     assert reuse_response.json()["error"]["code"] == "invalid_token"
 
 
-async def test_refresh_reuse_revokes_all_sessions(client: AsyncClient):
+async def test_refresh_reuse_revokes_all_sessions(client: AsyncClient, strict_reuse):
     tokens = await _signup_and_login(client, "heidi@example.com")
     old_refresh_token = tokens["refresh_token"]
 

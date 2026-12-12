@@ -35,7 +35,7 @@ export default function LoginPage() {
   })
 
   return (
-    <AuthLayout>
+    <AuthLayout title="Sign in">
       <AuthPanel eyebrow={t.eyebrow} title={t.title} subtitle={t.subtitle}>
         <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
           <AuthFormError message={errors.root?.message} />

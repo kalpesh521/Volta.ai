@@ -24,7 +24,7 @@ export function ScheduleCard() {
             <p className="text-[13px] text-ink">{t.fridge}</p>
             <p className="text-[11px] text-mute">{t.fridgeNote}</p>
           </div>
-          <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-volta">
+          <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-volta-ink">
             <LockIcon size={13} /> {t.critical}
           </span>
         </li>

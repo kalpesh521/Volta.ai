@@ -7,6 +7,7 @@ This module only copies already-validated knobs onto the generator config.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -32,6 +33,17 @@ def _temp_coefficient(panel_type: str | None) -> float | None:
     return None
 
 
+# Fields the API stamps on every response (not part of the home): hashing them would rebuild every home on every fetch.
+VOLATILE_PROFILE_KEYS = frozenset({"generated_at"})
+
+
+def profile_fingerprint(profile: dict[str, Any]) -> str:
+    """Stable hash of a profile dict: same content → same value, any edit → new value. Response stamps are ignored."""
+    stable = {key: value for key, value in profile.items() if key not in VOLATILE_PROFILE_KEYS}
+    text = json.dumps(stable, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def apply_onboarding_profile(
     config: SimulatorConfig,
     profile: dict[str, Any],
@@ -46,6 +58,7 @@ def apply_onboarding_profile(
 
     updates: dict[str, Any] = {
         "household_id": str(profile["household_id"]),
+        "profile_fingerprint": profile_fingerprint(profile),
         "solar_capacity_kwp": float(profile["solar_capacity_kwp"]),
         "inverter_capacity_kw": float(profile["inverter_capacity_kw"]),
         "battery_present": bool(profile["battery_present"]),

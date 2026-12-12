@@ -27,6 +27,8 @@ export const qk = {
   memory: ['assistant', 'memory'] as const,
   memoryFor: (h: Scope) => ['assistant', 'memory', h] as const,
   conversations: ['assistant', 'conversations'] as const,
+  // Under the `conversations` prefix on purpose: clearing history refreshes it too.
+  historySettings: ['assistant', 'conversations', 'settings'] as const,
   conversationsFor: (h: Scope) => ['assistant', 'conversations', 'home', h] as const,
   conversation: (id: string) => ['assistant', 'conversations', id] as const,
   admin: { platform: ['admin', 'platform'] as const, ready: ['admin', 'ready'] as const },

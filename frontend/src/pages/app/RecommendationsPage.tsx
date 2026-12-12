@@ -91,7 +91,7 @@ export default function RecommendationsPage() {
             footerTone="muted"
           />
         </div>
-        {actionError && <p role="alert" className="text-[12px] text-danger">{errorMessage(actionError)}</p>}
+        {actionError && <p role="alert" className="text-[12px] text-danger-ink">{errorMessage(actionError)}</p>}
         {isPending ? (
           <Skeleton className="h-40 w-full rounded-[16px]" />
         ) : isError ? (
@@ -114,7 +114,7 @@ export default function RecommendationsPage() {
                   <dl className="mt-4 grid grid-cols-2 gap-3 rounded-[12px] bg-field/60 p-3 text-[12px]">
                     <div>
                       <dt className="text-[10px] text-mute uppercase">Estimated saving</dt>
-                      <dd className="font-mono text-[16px] text-success">
+                      <dd className="font-mono text-[16px] text-success-ink">
                         {item.impact.savings_inr != null ? `~${formatInr(item.impact.savings_inr)}` : '—'}
                       </dd>
                     </div>

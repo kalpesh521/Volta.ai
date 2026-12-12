@@ -1,5 +1,7 @@
 # Shared helpers for the local one-command stack.
 # shellcheck shell=bash
+# Variables below are used by the scripts that source this file.
+# shellcheck disable=SC2034
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$ROOT/scripts"
@@ -51,8 +53,8 @@ load_credentials() {
   [[ -f "$CREDENTIALS_FILE" ]] || return 0
   local saved_email="${VOLTA_DEV_EMAIL:-}"
   local saved_password="${VOLTA_DEV_PASSWORD:-}"
-  # shellcheck disable=SC1090
   set -a
+  # shellcheck disable=SC1090
   source "$CREDENTIALS_FILE"
   set +a
   if [[ -n "$saved_email" ]]; then
@@ -104,7 +106,12 @@ stop_python_stack() {
   kill_pidfile "$SIM_PID_FILE"
   kill_pidfile "$UVICORN_PID_FILE"
   kill_pidfile "$INGEST_PID_FILE"
-  # Also stop copies started by hand in other terminals.
+  # Also stop copies started by hand in other terminals. Skipped while the
+  # compose app is up: on native Linux its container processes match too.
+  if command -v docker >/dev/null 2>&1 && [[ -n "$(compose_clashing_services)" ]]; then
+    sleep 0.5
+    return 0
+  fi
   kill_matching '[p]ython -m simulator.main'
   kill_matching '[u]vicorn main:app'
   kill_matching '[p]ython -m app.workers.ingest'
@@ -118,7 +125,7 @@ start_detached() {
   shift 3
   : > "$logfile"
   (
-    cd "$cwd"
+    cd "$cwd" || exit 1
     exec env PYTHONUNBUFFERED=1 "$@"
   ) >>"$logfile" 2>&1 &
   echo $! > "$pidfile"
@@ -232,39 +239,40 @@ wait_onboarding_profiles() {
   return 1
 }
 
-wait_compose_healthy() {
-  local timeout="${1:-90}"
-  local i=0
-  while (( i < timeout )); do
-    local ids
-    ids="$(docker compose -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" ps -q 2>/dev/null || true)"
-    if [[ -z "$ids" ]]; then
-      warn "waiting for compose containers (${i}s/${timeout}s)"
-      sleep 1
-      ((i += 1))
-      continue
+# Infra containers dev-up.sh needs. The app services (api, workers, simulator)
+# run from local venvs instead, so they must NOT run in Docker at the same time.
+INFRA_SERVICES=(postgres timescaledb redis rabbitmq)
+# Compose services that clash with the local stack (port 8000 / duplicate ticks).
+CLASHING_SERVICES=(api simulator ingest-worker)
+
+compose() {
+  docker compose -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" "$@"
+}
+
+# Names of compose services whose containers are running now.
+compose_running_services() {
+  compose ps --status running --services 2>/dev/null || true
+}
+
+# Space-separated list of CLASHING_SERVICES that are running in Docker.
+compose_clashing_services() {
+  local running name found=""
+  running="$(compose_running_services)"
+  for name in "${CLASHING_SERVICES[@]}"; do
+    if grep -qx "$name" <<<"$running"; then
+      found+="$name "
     fi
-    local all_ok=1
-    local id health
-    for id in $ids; do
-      health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || echo missing)"
-      if [[ "$health" != "healthy" ]]; then
-        all_ok=0
-        break
-      fi
-    done
-    if (( all_ok == 1 )); then
-      ok "Docker: rabbitmq, timescaledb, redis are healthy"
-      return 0
-    fi
-    if (( i % 5 == 0 )); then
-      warn "waiting for Docker healthchecks (${i}s/${timeout}s)"
-    fi
-    sleep 1
-    ((i += 1))
   done
-  docker compose -f "$ROOT/docker-compose.yml" --project-directory "$ROOT" ps >&2 || true
-  die "Docker services did not become healthy. Is Docker Desktop / the daemon running?"
+  printf '%s' "${found% }"
+}
+
+port_in_use() {
+  local port="$1"
+  if command -v ss >/dev/null 2>&1; then
+    ss -Hltn "sport = :$port" 2>/dev/null | grep -q .
+    return
+  fi
+  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
 }
 
 extract_access_token() {

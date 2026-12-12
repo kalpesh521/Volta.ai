@@ -31,7 +31,7 @@ export default function ResetPasswordPage() {
   const expired = !token || (reset.error instanceof ApiError && reset.error.code === 'invalid_token')
 
   return (
-    <AuthLayout>
+    <AuthLayout title="Choose a new password">
       <AuthPanel
         eyebrow={t.eyebrow}
         title={reset.isSuccess ? t.doneTitle : expired ? copy.common.linkExpired : t.title}
@@ -58,7 +58,7 @@ export default function ResetPasswordPage() {
             className="flex flex-col gap-5"
           >
             {reset.isError && (
-              <p role="alert" className="text-[13px] text-danger">
+              <p role="alert" className="text-[13px] text-danger-ink">
                 {reset.error.message}
               </p>
             )}

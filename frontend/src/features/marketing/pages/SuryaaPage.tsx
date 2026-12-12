@@ -127,7 +127,7 @@ function HeroChat() {
       </div>
       <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4 text-[12px]">
         <span className="font-mono text-mute">{chat.dataTime}</span>
-        <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-success">{chat.confidence}</span>
+        <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-success-ink">{chat.confidence}</span>
         <span className="ml-auto">
           <FeedbackIcons />
         </span>
@@ -282,7 +282,7 @@ function FromYourDocuments() {
         <ul className="mt-8 space-y-3 text-[15px] text-ink-2">
           {t.documents.points.map((point) => (
             <li key={point} className="flex items-start gap-3">
-              <CheckIcon size={16} className="mt-1 shrink-0 text-success" />
+              <CheckIcon size={16} className="mt-1 shrink-0 text-success-ink" />
               {point}
             </li>
           ))}
@@ -405,7 +405,7 @@ function ConfirmationCardMock() {
         <ul className="mt-4 space-y-2 text-[13px] text-ink-2">
           {card.checklist.map((item) => (
             <li key={item} className="flex items-center gap-2">
-              <CheckIcon size={14} className="shrink-0 text-success" />
+              <CheckIcon size={14} className="shrink-0 text-success-ink" />
               {item}
             </li>
           ))}
@@ -425,7 +425,7 @@ function ConfirmationCardMock() {
           {card.expired}
         </li>
         <li className="flex items-start gap-2">
-          <CloseIcon size={14} className="mt-0.5 shrink-0 text-danger" />
+          <CloseIcon size={14} className="mt-0.5 shrink-0 text-danger-ink" />
           {card.reserve}
         </li>
       </ul>
@@ -442,7 +442,7 @@ function DeviceActions() {
         <ul className="mt-8 space-y-3 text-[15px] text-ink-2">
           {t.actions.points.map((point) => (
             <li key={point} className="flex items-start gap-3">
-              <CheckIcon size={16} className="mt-1 shrink-0 text-success" />
+              <CheckIcon size={16} className="mt-1 shrink-0 text-success-ink" />
               {point}
             </li>
           ))}
@@ -503,7 +503,7 @@ function ComingSoon() {
 export default function SuryaaPage() {
   const t = suryaaContent
   return (
-    <MarketingLayout>
+    <MarketingLayout title="Suryaa, your AI energy assistant">
       {/* Scroll reveals drop their movement when the visitor prefers reduced motion. */}
       <MotionConfig reducedMotion="user">
         <PageHero

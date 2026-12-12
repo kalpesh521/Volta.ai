@@ -1,11 +1,11 @@
 # Auth
 
-Password signup, Google OAuth, JWT access tokens, and hashed refresh rotation for the Suryaa / Volta stack.
+Password signup, Google OAuth, JWT access tokens, hashed refresh rotation, browser cookie sessions, email verification and account self-service for the Suryaa / Volta stack. Short version: [ARCHITECTURE.md §8](./ARCHITECTURE.md#8-authentication-and-access).
 
 | | |
 |---|---|
 | **Project** | FastAPI Auth API |
-| **Stack** | Python 3.12 · FastAPI · SQLAlchemy 2.0 async · Alembic · Neon Postgres |
+| **Stack** | Python 3.12 · FastAPI · SQLAlchemy 2.0 async · Alembic · PostgreSQL |
 | **Security** | PyJWT · passlib (bcrypt) · httpx · slowapi · Pydantic v2 |
 
 > **Interview line.** Routers stay thin. Business logic lives in services. DB access lives in repositories. `Depends` injects them so tests can override.
@@ -50,7 +50,7 @@ Router  →  Service  →  Repository  →  Model / DB
 flowchart LR
   R[Router] --> S[Service]
   S --> Repo[Repository]
-  Repo --> DB[(Neon Postgres)]
+  Repo --> DB[(PostgreSQL)]
 ```
 
 ### Folder map
@@ -100,7 +100,7 @@ backend/
 
 ## 2. Database schema
 
-Four tables. `auth_providers` is separate so many providers can be linked later without a `google_id` column on `users`.
+Five tables (the fifth, `email_verification_tokens`, has the same shape as `password_reset_tokens`, valid 48 h). `auth_providers` is separate so many providers can be linked later without a `google_id` column on `users`.
 
 ### `users`
 
@@ -111,6 +111,9 @@ Four tables. `auth_providers` is separate so many providers can be linked later 
 | `email` | Unique |
 | `hashed_password` | **Nullable.** `NULL` = OAuth-only user, password login disabled |
 | `is_active` | Soft disable |
+| `is_admin` | Suryaa admin (an email in `SURYAA_ADMIN_EMAILS` also counts once it is verified) |
+| `email_verified_at` | `NULL` until the emailed link is used |
+| `email_reports_enabled` | Weekly / monthly report emails on or off |
 | `created_at` | Timestamp |
 
 ### `refresh_tokens`
@@ -121,6 +124,7 @@ Four tables. `auth_providers` is separate so many providers can be linked later 
 | `token_hash` | SHA-256 of the raw token — **never store the raw refresh token** |
 | `expires_at` | ~7 days |
 | `revoked_at` | `NULL` = active |
+| `replaced_by_id` | The token this one was rotated into (used for the reuse grace) |
 | `created_at` | Timestamp |
 
 ### `auth_providers`
@@ -152,10 +156,14 @@ Four tables. `auth_providers` is separate so many providers can be linked later 
 | Method | Path | Result |
 |---|---|---|
 | `POST` | `/auth/signup` | `201` `UserOut` (name + email, no password) |
-| `POST` | `/auth/login` | Access + refresh tokens (rate limited) |
-| `POST` | `/auth/refresh` | Rotate refresh, new pair |
-| `POST` | `/auth/logout` | Revoke refresh token (`204`) |
+| `POST` | `/auth/login` | Access + refresh tokens (rate limited). With the cookie header: access token in the body, refresh token in the cookie |
+| `POST` | `/auth/refresh` | Rotate refresh, new pair (refresh token from the body, or the cookie) |
+| `POST` | `/auth/logout` | Revoke refresh token and clear the cookie (`204`) |
 | `GET` | `/auth/me` | Current user (Bearer access JWT) |
+| `PATCH` | `/auth/me` | Change the display name |
+| `POST` | `/auth/me/password` | Change password (current one required). Revokes every session, returns a fresh pair for this device |
+| `GET` | `/auth/me/export` | Download everything stored for the user as one JSON file |
+| `DELETE` | `/auth/me` | Delete the account and all its data. Needs the password, or the typed email for Google-only accounts (`204`) |
 | `POST` | `/auth/password-reset/request` | Always `204` (no email enumeration) |
 | `POST` | `/auth/password-reset/confirm` | Set new password via token (a `password_changed` email follows) |
 | `POST` | `/auth/email-verification/request` | Email a fresh verification link to the signed-in user (rate limited, `204`) |
@@ -200,7 +208,7 @@ Four tables. `auth_providers` is separate so many providers can be linked later 
    - find user by email
    - if missing **or** `hashed_password` is `NULL` **or** wrong password **or** inactive → same `401` `"Incorrect email or password"` (no user enumeration)
    - `TokenService.issue_token_pair(user_id)`
-3. Return `{ access_token, refresh_token, token_type: "bearer" }`.
+3. Return `{ access_token, refresh_token, token_type: "bearer" }`, or with `X-Auth-Transport: cookie` only the access token plus the cookie (see I). The cookie lasts 7 days; with `remember: false` on the login body it ends when the browser closes.
 
 ### C. Token pair
 
@@ -223,11 +231,12 @@ Four tables. `auth_providers` is separate so many providers can be linked later 
 
 ### D. Refresh (rotation)
 
-1. Client sends the raw `refresh_token`.
+1. Client sends the raw `refresh_token` (in the body, or the browser sends the cookie).
 2. Hash it, look up in the DB.
 3. If missing / expired / revoked:
-   - if already revoked (reuse) → **revoke all user sessions** (theft signal)
-   - raise `401 invalid_token`
+   - if it was rotated less than `REFRESH_TOKEN_REUSE_GRACE_SECONDS` (30 s) ago and its successor is still active, it is the same client retrying (a reload cut the response off): issue a fresh pair and revoke the unused successor
+   - otherwise, if already revoked (reuse) → **revoke all user sessions** (theft signal)
+   - raise `401 invalid_token` (cookie clients also get the cookie cleared)
 4. Revoke the old token (`revoked_at`).
 5. Issue a **new** access + **new** refresh pair.
 6. The old refresh can never be used again.
@@ -256,15 +265,15 @@ Four tables. `auth_providers` is separate so many providers can be linked later 
 **Request**
 
 - Always return `204` even if the email is unknown (no enumeration).
-- If the user exists: create an opaque token, store the hash, expire in 30 min.
-- Stub: print the token (would email in production).
+- If the user exists: create an opaque token, store the hash, expire in 30 min, and email the reset link.
 
 **Confirm**
 
 - Hash the token, find the row.
 - Must be unused and not expired.
 - Set a new bcrypt password.
-- Mark `used_at` (single-use).
+- Mark `used_at` (single-use) and send a `password_changed` email so an unexpected reset is noticed.
+- Revoke every refresh token of the user: a reset signs every device out, like changing the password while signed in (K).
 
 ### H. Google OAuth — full flow
 
@@ -318,6 +327,31 @@ flowchart TD
 
 **Provider-agnostic design.** `OAuthProviderClient` interface + `GoogleOAuthClient`. Adding GitHub = new client + router, same `OAuthService` linking policy.
 
+### I. Browser sessions (cookie transport)
+
+The React app never lets JavaScript see the refresh token (`app/modules/auth/cookies.py`).
+
+1. The client sends `X-Auth-Transport: cookie` on login, refresh, logout, password change and account delete.
+2. The refresh token goes into the httpOnly cookie `volta_rt`: `Path=/api/auth` (the browser-visible path behind the dev proxy or gateway; set by `AUTH_COOKIE_PATH`, code default `/auth`), `Secure`, `SameSite=Strict`. A second cookie `volta_rt_persist` remembers whether the session should outlive the browser.
+3. The JSON body carries only the access token (15 min), kept in memory, never in localStorage.
+4. CSRF has three layers: the custom header forces a CORS preflight, the `Origin` header must be on the CORS allow-list (`403` otherwise), and `SameSite=Strict`.
+5. Without the header the old body-based contract is unchanged (scripts, tests, mobile).
+
+The frontend refreshes once at a time per tab and locks across tabs (`navigator.locks`); tokens and logout are shared between tabs.
+
+### J. Email verification
+
+1. Signup sends a verification email (`welcome_verify`, or `email_verification` when `EMAIL_SEND_WELCOME` is off) with a link (token hashed, single-use, 48 h). The frontend logs the user in straight away; verification is not needed to use the app.
+2. `POST /auth/email-verification/confirm` with the token sets `email_verified_at`.
+3. `POST /auth/email-verification/request` sends a fresh link (rate limited); nothing is sent if already verified.
+4. A verified email is required before an address in `SURYAA_ADMIN_EMAILS` gets admin rights.
+
+### K. Account self-service
+
+- **Change password** (`POST /auth/me/password`): needs the current password. All refresh tokens are revoked, so every other device is signed out; this device gets a new pair. A `password_changed` email is sent. Google-only accounts are told to use "Forgot password" to set one.
+- **Export** (`GET /auth/me/export`): one JSON download of profile, homes, system and tariff, preferences, Suryaa memory, conversations, document metadata, automations, recommendations, reports, notifications and device actions. What is left out is listed in `app/modules/auth/export.py`.
+- **Delete** (`DELETE /auth/me`): re-authentication required (password, or typed email for Google-only). Erases every personal table (`agents_platform/erasure.py`), ends all sessions and clears the cookie. The simulator stops that home's generator on its next refresh.
+
 ---
 
 ## 5. Security checklist
@@ -325,7 +359,9 @@ flowchart TD
 - [ ] Passwords: bcrypt via passlib — never store or log plaintext
 - [ ] Access JWT: HS256, short-lived (~15 min), secret from env
 - [ ] Refresh: opaque, hashed (SHA-256) in DB, rotated on use
-- [ ] Reuse of a revoked refresh → revoke **all** sessions for that user
+- [ ] Reuse of a revoked refresh → revoke **all** sessions for that user (except a retry within the 30 s grace)
+- [ ] Browser refresh token only in the httpOnly `volta_rt` cookie (Secure, SameSite=Strict); Origin checked on cookie calls
+- [ ] Password change revokes every session
 - [ ] Login / reset request: rate limited (slowapi)
 - [ ] Login errors: generic message (no email existence leak)
 - [ ] Signup duplicate: `409`
@@ -398,6 +434,11 @@ No code change to switch Neon ↔ local. Change `.env`, then `alembic upgrade he
 | `GOOGLE_CLIENT_ID` | OIDC audience |
 | `GOOGLE_CLIENT_SECRET` | Token exchange |
 | `GOOGLE_REDIRECT_URI` | Callback URL |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` / `REFRESH_TOKEN_EXPIRE_DAYS` | 15 / 7 |
+| `REFRESH_TOKEN_REUSE_GRACE_SECONDS` | 30; `0` turns the grace off |
+| `AUTH_COOKIE_NAME` / `AUTH_COOKIE_PATH` | `volta_rt` / `/api/auth` in `.env.example` (code default `/auth`) |
+| `AUTH_COOKIE_SECURE` / `AUTH_COOKIE_SAMESITE` | `true` / `strict` |
+| `EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS` | 48 |
 
 asyncpg SSL is via `connect_args={"ssl":"require"}`, **not** `?sslmode=` in the URL.
 

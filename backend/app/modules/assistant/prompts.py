@@ -28,9 +28,8 @@ PROMPT_VERSION_V5 = "2026-11-12.v5"
 PROMPT_VERSION_V6 = "2026-11-13.v6"
 # v7 is v6 with answer formats: `summary` first, only the sections the format needs (chat, fact, advice, plan, action,
 # document), no boilerplate, clock times only as written in the facts, and rule 8 corrected so "No grid import expected"
-# is never inferred from a small surplus. Registered, not the default: it has not been measured on a real model yet. Run
-# it as a canary (AI_CANARY_PROMPT_VERSION=2026-12-04.v7) or switch with AI_PROMPT_ANSWER_VERSION once the judge has
-# compared it. Until then every version gets the format-independent parts: the schema asks for `summary` first, code
+# is never inferred from a small surplus. The registry DEFAULT since 2026-12-08 (product decision, before a real-model
+# judge run); roll back with AI_PROMPT_ANSWER_VERSION=2026-10-04.v4. Until then every version gets the format-independent parts: the schema asks for `summary` first, code
 # stamps the format, and the `_FIELD_NOTES` spare-solar note carries the rule 8 correction.
 PROMPT_VERSION_V7 = "2026-12-04.v7"
 

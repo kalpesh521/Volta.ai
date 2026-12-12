@@ -53,7 +53,7 @@ export function Thread() {
           <p
             key={turn.id}
             role="alert"
-            className="rounded-[12px] border border-danger/40 bg-danger/10 px-4 py-3 text-[13px] text-danger"
+            className="rounded-[12px] border border-danger/40 bg-danger/10 px-4 py-3 text-[13px] text-danger-ink"
           >
             {turn.error}
           </p>

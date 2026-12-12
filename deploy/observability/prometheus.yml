@@ -27,5 +27,11 @@ scrape_configs:
     dns_sd_configs: [{names: [automation-worker], type: A, port: 9100}]
   - job_name: ambient
     dns_sd_configs: [{names: [ambient], type: A, port: 9100}]
+  - job_name: alert-worker
+    dns_sd_configs: [{names: [alert-worker], type: A, port: 9100}]
+  - job_name: email-worker
+    dns_sd_configs: [{names: [email-worker], type: A, port: 9100}]
+  - job_name: reporter-scheduler
+    dns_sd_configs: [{names: [reporter-scheduler], type: A, port: 9100}]
   - job_name: judge-sampler
     dns_sd_configs: [{names: [judge-sampler], type: A, port: 9100}]

@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.agents.planning_data import GatewayPlanningData
 from app.agents_platform.ambient.common import Clock, HouseholdTarget, local_day, service_zone, utcnow
+from app.agents_platform.ambient.home_tariff import HomeTariffLoader, load_home_tariff
 from app.agents_platform.ambient.narration import NarrationItem, Narrator
 from app.agents_platform.ambient.recommender.engine import recommend
 from app.agents_platform.ambient.recommender.models import RecommenderInputs
@@ -60,8 +61,10 @@ class RecommenderRunner:
         clock: Clock = utcnow,
         rules: EntitlementRules | None = None,
         gateway_factory: GatewayFactory | None = None,
+        tariff_loader: HomeTariffLoader = load_home_tariff,
     ) -> None:
         self._narrator = narrator
+        self._tariff_loader = tariff_loader
         self._settings = settings
         self._clock = clock
         self._rules = rules or EntitlementRules.from_settings(settings)
@@ -100,6 +103,7 @@ class RecommenderRunner:
             zone=self._zone,
             optimizer_allowed=optimizer_allowed,
             clock=self._clock,
+            home_tariff=await self._tariff_loader(db, target),
         )
         if not signals.has_data:
             return await self._store(service, target, run_key, [], {}, "no_data")

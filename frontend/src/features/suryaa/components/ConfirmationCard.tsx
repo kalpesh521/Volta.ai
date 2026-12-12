@@ -4,9 +4,9 @@ import { errorMessage } from '@/api/errors'
 import { useAppDispatch } from '@/app/hooks'
 import { Button } from '@/components/ui/Button'
 import { CheckIcon, LockIcon } from '@/components/ui/icons'
-import { useActionDecision } from '../queries'
+import { useActionDecision, useActionOutcome } from '../queries'
 import { proposalUpdated } from '../suryaaSlice'
-import { actionTitle, checkRows, confirmLabel, remainingFraction, remainingMs } from './confirmation'
+import { actionTitle, checkRows, confirmLabel, outcomeNotice, remainingFraction, remainingMs } from './confirmation'
 
 export function ConfirmationCard({
   proposal,
@@ -30,6 +30,13 @@ export function ConfirmationCard({
   }, [awaiting])
 
   const decide = useActionDecision(proposal, householdId)
+  // A sent action is re-read until the device answers, and the thread keeps the answer.
+  const outcome = useActionOutcome(proposal, householdId)
+  const latest = outcome.data
+  useEffect(() => {
+    if (latest && latest.status !== proposal.status) dispatch(proposalUpdated(latest))
+  }, [dispatch, latest, proposal.status])
+  const notice = outcomeNotice(proposal.status)
   const decideAction = (confirmed: boolean) =>
     decide.mutate(confirmed, { onSuccess: (next) => dispatch(proposalUpdated(next)) })
 
@@ -75,7 +82,9 @@ export function ConfirmationCard({
           {proposal.duration_minutes && (
             <p className="text-[11px] text-mute">For {proposal.duration_minutes} min</p>
           )}
-          <p className="mt-1 text-[12px] text-ink-2">{proposal.message}</p>
+          <p className={`mt-1 text-[12px] ${proposal.status === 'failed' ? 'text-danger-ink' : 'text-ink-2'}`}>
+            {proposal.message}
+          </p>
         </div>
       </div>
       {rows.length > 0 && (
@@ -83,11 +92,11 @@ export function ConfirmationCard({
           {rows.map((row) => (
             <li key={row.key} className="flex items-center gap-2 text-ink-2">
               {row.outcome === 'ok' ? (
-                <CheckIcon size={13} className="text-success" />
+                <CheckIcon size={13} className="text-success-ink" />
               ) : (
-                <LockIcon size={13} className="text-danger" />
+                <LockIcon size={13} className="text-danger-ink" />
               )}
-              <span className={row.outcome === 'failed' ? 'text-danger' : undefined}>
+              <span className={row.outcome === 'failed' ? 'text-danger-ink' : undefined}>
                 {row.label}
                 {row.outcome === 'failed' && <span className="sr-only"> (did not pass)</span>}
               </span>
@@ -96,7 +105,7 @@ export function ConfirmationCard({
         </ul>
       )}
       {blocked && (
-        <p className="mt-3 text-[12px] text-danger">
+        <p className="mt-3 text-[12px] text-danger-ink">
           Blocked for safety. Nothing was sent to the device.
         </p>
       )}
@@ -105,9 +114,16 @@ export function ConfirmationCard({
           Confirmation expired for your safety. Ask again to continue.
         </p>
       )}
-      {decide.isError && <p className="mt-3 text-[12px] text-danger">{errorMessage(decide.error)}</p>}
-      {['queued', 'applied'].includes(proposal.status) && (
-        <p className="mt-3 text-[12px] text-success">Done. The command was sent.</p>
+      {decide.isError && <p className="mt-3 text-[12px] text-danger-ink">{errorMessage(decide.error)}</p>}
+      {notice && (
+        <p
+          role="status"
+          className={`mt-3 text-[12px] ${
+            notice.tone === 'danger' ? 'text-danger-ink' : notice.tone === 'success' ? 'text-success-ink' : 'text-ink-2'
+          }`}
+        >
+          {notice.text}
+        </p>
       )}
       {awaiting && (
         <div className="mt-4 flex flex-wrap gap-2">

@@ -11,6 +11,10 @@ produces every figure, and the agent hands them to the synthesizer as facts. Thr
   without one the agent says what it needs instead of guessing.
 * **What the what-if assumed.** Every default behind a scenario is a number in the facts.
 
+**Which table.** The home's own tariff settings (slabs, fixed charge, duty, FAC, ToD and export settlement), the same
+table Overview and the Bills page price on, when the caller hands them in (`home_tariff`). Otherwise the DISCOM table,
+then the profile's flat rate settled by the home's meter type, then the generic table, each flagged as a fallback.
+
 What-if scenarios need the Plus plan when the deployment says so (`Entitlements.what_if_allowed`); a plain bill
 estimate does not.
 """
@@ -24,7 +28,8 @@ from decimal import Decimal
 from langchain_core.runnables import RunnableConfig
 
 from app.agents_platform.agents.bill_tariff.calculator import calculate_bill
-from app.agents_platform.agents.bill_tariff.tables import TariffNotFound, table_for
+from app.agents_platform.agents.bill_tariff.home import HomeTariff, select_home_table
+from app.agents_platform.agents.bill_tariff.tables import TariffNotFound
 from app.agents_platform.agents.bill_tariff.usage import (
     assumptions_facts,
     scenarios_for,
@@ -36,6 +41,7 @@ from app.agents_platform.agents.planning_data import PlanningData
 from app.agents_platform.contracts import AgentCall, AgentName, AgentResult, AgentStatus, AnswerParts
 
 CATEGORY = "residential"
+NO_EXPORT_METER = "No export"  # onboarding's MeterType.NO_EXPORT; a zero-export home settles nothing
 NEEDS_BASIS_REASON = "bill_basis_missing"
 
 
@@ -46,23 +52,34 @@ def _inr(value: object) -> str:
 class BillTariffAgent:
     name = AgentName.BILL_TARIFF
 
-    def __init__(self, data: PlanningData, *, now: Callable[[], datetime], what_if_allowed: bool = True) -> None:
+    def __init__(
+        self,
+        data: PlanningData,
+        *,
+        now: Callable[[], datetime],
+        what_if_allowed: bool = True,
+        home_tariff: Callable[[], HomeTariff | None] | None = None,
+    ) -> None:
         self._data = data
         self._now = now
         self._what_if_allowed = what_if_allowed
+        self._home_tariff = home_tariff
 
     async def run(self, call: AgentCall, *, config: RunnableConfig | None = None) -> AgentResult:
         started = time.perf_counter()
         profile, onboarding = self._data.profile(), self._data.onboarding()
         today: date = self._now().date()
 
+        home = self._home_tariff() if self._home_tariff is not None else None
         try:
-            selection = table_for(
-                onboarding.discom,
-                CATEGORY,
-                today,
+            selection = select_home_table(
+                home,
+                discom=onboarding.discom,
+                category=CATEGORY,
+                on_date=today,
                 flat_rate=profile.tariff_rate,
                 flat_export_credit=profile.export_credit_inr_per_kwh or 0,
+                meter_type=NO_EXPORT_METER if profile.zero_export_mode else profile.meter_type,
             )
         except TariffNotFound:
             return self._needs(started, "I do not have a tariff to price your bill on.", call)
@@ -71,7 +88,14 @@ class BillTariffAgent:
             return self._needs(started, "I need your typical monthly electricity bill to estimate it.", call)
 
         table = selection.table
-        usage, capped = usage_from_bill(table, Decimal(str(onboarding.avg_monthly_bill_inr)))
+        load_kw = onboarding.sanctioned_load_kw
+        if load_kw is None and home is not None and home.sanctioned_load_kw is not None:
+            load_kw = float(home.sanctioned_load_kw)
+        usage, capped = usage_from_bill(
+            table,
+            Decimal(str(onboarding.avg_monthly_bill_inr)),
+            sanctioned_load_kw=None if load_kw is None else Decimal(str(load_kw)),
+        )
         warnings = list(calculate_bill(usage, table).warnings)
         if capped:
             warnings.append("Your stated bill is above anything this tariff can reproduce, so usage is a lower bound.")
@@ -84,7 +108,7 @@ class BillTariffAgent:
             warnings.append("What-if scenarios need the Plus plan. Showing your estimated bill only.")
 
         facts: dict[str, object] = {
-            "tariff": selection.to_facts(),
+            "tariff": {**selection.to_facts(), "tariff_export_settlement": table.export.mode},
             "usage_basis": {
                 "source": "your stated average monthly bill",
                 "stated_monthly_bill_inr": float(onboarding.avg_monthly_bill_inr),

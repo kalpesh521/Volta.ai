@@ -40,6 +40,9 @@ class User(Base):
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Whether the weekly and monthly report is emailed. Every report email carries a one-click way to turn this off.
     email_reports_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+    # Whether Suryaa saves this user's chats in the conversation history (masked, AI_HISTORY_RETENTION_DAYS). On by
+    # default; off stops new saves only. Settings > Privacy & data, `PUT /v2/assistant/conversations/settings`.
+    assistant_history_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

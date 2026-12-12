@@ -63,7 +63,7 @@ export default function PricingPage() {
   const t = pricingContent
 
   return (
-    <MarketingLayout cta={false}>
+    <MarketingLayout cta={false} title="Pricing">
       <PageHero eyebrow={t.hero.eyebrow} title={t.hero.title} body={<p>{t.hero.body}</p>} />
 
       <section
@@ -201,7 +201,7 @@ function PlanCard({ plan, period }: { plan: Plan; period: BillingPeriod }) {
           <ul className="space-y-3 text-[14px] leading-snug text-ink-2">
             {copy.highlights.map((item) => (
               <li key={item} className="flex gap-2.5">
-                <CheckIcon size={16} className="mt-px shrink-0 text-success" />
+                <CheckIcon size={16} className="mt-px shrink-0 text-success-ink" />
                 {item}
               </li>
             ))}
@@ -223,7 +223,7 @@ function EveryPlanStrip() {
             const Icon = EVERY_PLAN_ICONS[item.id]
             return (
               <li key={item.id} className="flex gap-4 rounded-[18px] border border-line bg-bg/60 p-5">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] border border-line text-volta">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-[12px] border border-line text-volta-ink">
                   <Icon size={18} />
                 </span>
                 <span>
@@ -254,7 +254,7 @@ function Cell({ value }: { value: FeatureCell }) {
   if (value === true) {
     return (
       <>
-        <CheckIcon size={18} className="mx-auto text-success" />
+        <CheckIcon size={18} className="mx-auto text-success-ink" />
         <span className="sr-only">{t.comparison.included}</span>
       </>
     )
@@ -383,7 +383,7 @@ function PricingFaq() {
                       size={18}
                       className={cn(
                         'shrink-0 text-mute transition-transform duration-300',
-                        expanded && 'rotate-45 text-volta',
+                        expanded && 'rotate-45 text-volta-ink',
                       )}
                     />
                   </button>

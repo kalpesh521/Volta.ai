@@ -25,8 +25,8 @@ function Welcome() {
   const kind = useSystemKind()
   const stats = live
     ? [
-        { label: 'Solar', value: `${formatNumber(live.solar.power_kw, 2)} kW`, tone: 'text-solar' },
-        { label: 'Battery', value: `${Math.round(live.battery.soc_percent)}%`, tone: 'text-volta' },
+        { label: 'Solar', value: `${formatNumber(live.solar.power_kw, 2)} kW`, tone: 'text-solar-ink' },
+        { label: 'Battery', value: `${Math.round(live.battery.soc_percent)}%`, tone: 'text-volta-ink' },
         { label: 'Home', value: `${formatNumber(live.load.power_kw, 2)} kW`, tone: 'text-ink' },
       ].filter((stat) => stat.label !== 'Battery' || kind !== 'on_grid')
     : []
@@ -143,7 +143,7 @@ export function SuryaaWidget() {
               <SuryaaOrb size={38} className="relative" />
               <div className="relative min-w-0 flex-1">
                 <p className="flex items-center gap-1.5 text-[15px] font-semibold text-ink">
-                  Suryaa <span className="text-[12px] text-solar">✦</span>
+                  Suryaa <span className="text-[12px] text-solar-ink">✦</span>
                 </p>
                 <StatusLine />
               </div>

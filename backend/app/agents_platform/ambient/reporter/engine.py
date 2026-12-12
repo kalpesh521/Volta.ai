@@ -11,6 +11,8 @@ Honesty rules (each has a test):
 * The comparison uses per-day averages over days with data, so missing days do not make a period look quieter.
 * A percentage of nothing is `None`, never 0 or infinity.
 * The bill's `unverified` flag is carried to the body and to the narrative's wording.
+* The bill is priced on the home's own tariff table by the shared engine (`reporter.bill`); a fallback table and every
+  pricing assumption (ToD spread, gross metering) is stated in the warnings.
 """
 from __future__ import annotations
 
@@ -175,6 +177,8 @@ def _narrative(
         caveat = "" if bill.tariff_verified else " This is an estimate: the tariff used is not an official tariff order."
         what = "grid cost" if kind == "weekly" else "electricity bill"
         parts.append(f"Your estimated {what} for the days with readings is about {bill.total_inr:.0f} INR.{caveat}")
+        if bill.export_payout_inr > 0:
+            parts.append(f"The DISCOM pays about {bill.export_payout_inr:.0f} INR for exported solar, outside the bill.")
         if bill.banked_units_out_kwh > 0:
             parts.append(f"{bill.banked_units_out_kwh} banked units carry over to next month.")
     return " ".join(parts)
@@ -220,7 +224,11 @@ def build_report(
     if unverified:
         warnings.append("The rupee figure is an estimate on an illustrative tariff, not an official tariff order.")
     if bill is not None and bill.tariff_is_fallback:
-        warnings.append("Your DISCOM's tariff was not available, so a fallback tariff was used for the bill.")
+        warnings.append(
+            "Your own tariff settings were not available, so the bill uses a fallback tariff and may differ from the Bills page."
+        )
+    if bill is not None:
+        warnings.extend(n for n in bill.notes if n not in warnings)
 
     return ReportBody(
         kind=period.kind.value,

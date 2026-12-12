@@ -101,7 +101,7 @@ export default function AuthCallbackPage() {
             {copy.common.backToSignIn}
           </Link>
         ) : (
-          <Spinner className="text-volta" />
+          <Spinner className="text-volta-ink" />
         )}
       </AuthPanel>
     </AuthLayout>

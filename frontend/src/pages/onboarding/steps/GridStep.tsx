@@ -54,6 +54,7 @@ export function GridStep() {
                 inputMode="decimal"
                 step="0.5"
                 min={1}
+                max={100}
                 aria-invalid={!!errors.sanctioned_load_kw}
                 aria-describedby={d}
                 {...register('sanctioned_load_kw', { valueAsNumber: true })}

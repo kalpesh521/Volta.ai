@@ -33,7 +33,9 @@ RULES = "rules"  # the Automation Rule agent's drafting prompt
 _REGISTERED: dict[str, tuple[tuple[str, ...], str]] = {
     ANSWER: (
         (prompts.PROMPT_VERSION, prompts.PROMPT_VERSION_V5, prompts.PROMPT_VERSION_V6, prompts.PROMPT_VERSION_V7),
-        prompts.PROMPT_VERSION,
+        # v7 (summary first, sections by answer format) is the default since 2026-12-08 by product decision, before a
+        # real-model judge run. Roll back with AI_PROMPT_ANSWER_VERSION=2026-10-04.v4 (an env change, no deploy).
+        prompts.PROMPT_VERSION_V7,
     ),
     ROUTER: ((prompts.PROMPT_VERSION,), prompts.PROMPT_VERSION),
     RULES: (rules_prompt.PROMPT_VERSIONS, rules_prompt.PROMPT_VERSION),

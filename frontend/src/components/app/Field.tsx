@@ -20,7 +20,7 @@ export function Field({ label, error, hint, children, className }: FieldProps) {
       </label>
       {children(id, describedBy)}
       {error ? (
-        <p id={`${id}-error`} role="alert" className="text-[12px] text-danger">
+        <p id={`${id}-error`} role="alert" className="text-[12px] text-danger-ink">
           {error}
         </p>
       ) : (

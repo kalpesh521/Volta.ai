@@ -78,7 +78,8 @@ async def test_cookie_login_rejects_untrusted_origin(client: AsyncClient):
     assert not response.headers.get_list("set-cookie")
 
 
-async def test_cookie_refresh_rotates_and_detects_reuse(client: AsyncClient):
+async def test_cookie_refresh_rotates_and_detects_reuse(client: AsyncClient, monkeypatch):
+    monkeypatch.setattr(settings, "REFRESH_TOKEN_REUSE_GRACE_SECONDS", 0)  # strict: any reuse is theft
     await _signup(client)
     first = _refresh_value(await _login(client))
 
@@ -178,3 +179,76 @@ async def test_google_callback_redirects_browser_with_cookie(client: AsyncClient
         assert bad_state.headers["location"].endswith("#error=invalid_state")
     finally:
         app.dependency_overrides.pop(get_google_oauth_client, None)
+
+
+# ----------------------------------------------------------------------------- reuse grace (a reload cut the response off)
+
+
+async def _refresh(client: AsyncClient, token: str) -> httpx.Response:
+    return await client.post("/auth/refresh", headers={**COOKIE_HEADERS, **_cookie_header(token)})
+
+
+async def _active_tokens(db_session) -> int:
+    from sqlalchemy import func, select
+
+    from app.models.refresh_token import RefreshToken
+
+    return (await db_session.execute(select(func.count()).select_from(RefreshToken).where(RefreshToken.revoked_at.is_(None)))).scalar_one()
+
+
+async def test_a_just_rotated_token_presented_again_gets_a_new_session_and_keeps_one_live(client: AsyncClient, db_session):
+    await _signup(client)
+    first = _refresh_value(await _login(client))
+    second = _refresh_value(await _refresh(client, first))  # the browser never stored this one: the page reloaded
+
+    retry = await _refresh(client, first)
+    assert retry.status_code == 200, "the same client retrying within the grace window is not theft"
+    third = _refresh_value(retry)
+    assert third not in (first, second)
+    assert await _active_tokens(db_session) == 1, "the unused successor was revoked: still exactly one live session"
+
+    assert (await _refresh(client, third)).status_code == 200, "the session carries on normally"
+
+
+async def test_reuse_after_the_grace_window_is_still_theft_and_revokes_everything(client: AsyncClient, db_session):
+    from datetime import datetime, timedelta, timezone
+
+    from app.core.security import hash_token
+    from app.modules.auth.repositories.refresh_token_repository import RefreshTokenRepository
+
+    await _signup(client)
+    first = _refresh_value(await _login(client))
+    second = _refresh_value(await _refresh(client, first))
+    old = await RefreshTokenRepository(db_session).get_by_hash(hash_token(first))
+    old.revoked_at = datetime.now(timezone.utc) - timedelta(seconds=settings.REFRESH_TOKEN_REUSE_GRACE_SECONDS + 5)
+    await db_session.flush()
+
+    assert (await _refresh(client, first)).status_code == 401
+    assert (await _refresh(client, second)).status_code == 401, "theft detection revoked the live session too"
+    assert await _active_tokens(db_session) == 0
+
+
+async def test_after_logout_the_old_token_gets_no_grace(client: AsyncClient, db_session):
+    await _signup(client)
+    first = _refresh_value(await _login(client))
+    second = _refresh_value(await _refresh(client, first))
+    await client.post("/auth/logout", headers={**COOKIE_HEADERS, **_cookie_header(second)})
+
+    assert (await _refresh(client, first)).status_code == 401, "logout ended the session; a stolen older token cannot revive it"
+    assert await _active_tokens(db_session) == 0
+
+
+async def test_after_a_password_change_the_old_token_gets_no_grace(client: AsyncClient, db_session):
+    await _signup(client)
+    login = await _login(client)
+    first = _refresh_value(login)
+    rotated = await _refresh(client, first)
+    access = rotated.json()["access_token"]
+    changed = await client.post(
+        "/auth/me/password",
+        json={"current_password": CREDENTIALS["password"], "new_password": "EvenStronger456"},
+        headers={**COOKIE_HEADERS, "Authorization": f"Bearer {access}"},
+    )
+    assert changed.status_code in (200, 204), changed.text
+
+    assert (await _refresh(client, first)).status_code == 401

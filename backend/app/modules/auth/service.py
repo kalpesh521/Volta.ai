@@ -245,5 +245,7 @@ class AuthService:
 
         await self.user_repo.set_password(user, hash_password(new_password))
         await self.password_reset_repo.mark_used(stored_token)
+        # A reset is what someone does when they think their account is at risk: sign every device out, as a change does.
+        await self.token_service.refresh_token_repo.revoke_all_for_user(user.id)
         if self.mailer is not None:
             self.mailer.send("password_changed", user.email, name=user.name)  # so an unexpected reset is noticed

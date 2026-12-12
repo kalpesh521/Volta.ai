@@ -105,7 +105,7 @@ export function ContactForm({ id }: { id?: string }) {
       {send.isError && (
         <p
           role="alert"
-          className="rounded-[10px] border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-[13px] text-danger"
+          className="rounded-[10px] border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-[13px] text-danger-ink"
         >
           {submitErrorMessage(send.error, t)}
         </p>
@@ -185,7 +185,7 @@ export function ContactForm({ id }: { id?: string }) {
         hint={
           <span className="flex justify-between gap-4">
             <span
-              className={cn('shrink-0 font-mono tabular-nums', messageLength > MESSAGE_MAX && 'text-danger')}
+              className={cn('shrink-0 font-mono tabular-nums', messageLength > MESSAGE_MAX && 'text-danger-ink')}
             >
               {messageLength}/{MESSAGE_MAX}
             </span>
@@ -241,7 +241,7 @@ function SentConfirmation({
 }) {
   return (
     <div id={id} role="status" className="flex flex-col items-start gap-5 py-4">
-      <span className="grid size-12 place-items-center rounded-full bg-success/15 text-success">
+      <span className="grid size-12 place-items-center rounded-full bg-success/15 text-success-ink">
         <CheckIcon size={22} />
       </span>
       <div>

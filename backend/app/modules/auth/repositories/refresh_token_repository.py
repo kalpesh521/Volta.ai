@@ -24,6 +24,9 @@ class RefreshTokenRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get(self, token_id: uuid.UUID) -> RefreshToken | None:
+        return await self.db.get(RefreshToken, token_id)
+
     async def revoke(self, token: RefreshToken) -> None:
         token.revoked_at = datetime.now(timezone.utc)
         await self.db.flush()

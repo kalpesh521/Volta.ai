@@ -181,7 +181,7 @@ export default function WhatIfPage() {
                 <dt className="text-mute">Upfront cost</dt>
                 <dd className="text-right font-mono text-ink">
                   {formatInr(r.net_cost_inr)}
-                  {r.subsidy_inr > 0 && <span className="text-success"> (after {formatInr(r.subsidy_inr)} subsidy)</span>}
+                  {r.subsidy_inr > 0 && <span className="text-success-ink"> (after {formatInr(r.subsidy_inr)} subsidy)</span>}
                 </dd>
                 <dt className="text-mute">25-year value today (NPV) / return</dt>
                 <dd className="text-right font-mono text-ink">

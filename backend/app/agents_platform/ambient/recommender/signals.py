@@ -11,16 +11,20 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
 from typing import Any
 
+from app.agents_platform.agents.bill_tariff.home import HomeTariff, select_home_table
+from app.agents_platform.agents.bill_tariff.tables import TariffNotFound
 from app.agents_platform.agents.forecast.agent import ForecastAgent, WeatherFactory
 from app.agents_platform.agents.forecast.weather import OpenMeteoWeather
 from app.agents_platform.agents.optimizer.agent import OptimizerAgent
 from app.agents_platform.agents.planning_data import AuthorizedData, PlanningData
 from app.agents_platform.ambient.common import local_day
 from app.agents_platform.ambient.history import DailySource, load_days
+from app.agents_platform.ambient.home_tariff import profile_meter_type
 from app.agents_platform.ambient.recommender.engine import summarise_history
 from app.agents_platform.ambient.recommender.models import ExportSettlement, HistorySummary, HomeTraits
 from app.agents_platform.contracts import AgentCall, AgentName, AgentResult, AgentStatus
@@ -51,17 +55,53 @@ _METER_SETTLEMENT = {
 }
 
 
-def home_traits(profile: SimulatorProfileOut) -> HomeTraits:
-    """The home's battery, tariff shape and export settlement, from what onboarding recorded."""
-    export = (
-        ExportSettlement.NO_EXPORT
-        if profile.zero_export_mode
-        else _METER_SETTLEMENT.get(profile.meter_type or "", ExportSettlement.UNKNOWN)
+_MODE_SETTLEMENT = {
+    "net_metering": ExportSettlement.NET_METERING,
+    "net_billing": ExportSettlement.NET_BILLING,
+    "gross_metering": ExportSettlement.GROSS,
+    "no_export": ExportSettlement.NO_EXPORT,
+}
+CATEGORY = "residential"
+
+
+def home_traits(
+    profile: SimulatorProfileOut,
+    *,
+    home: HomeTariff | None = None,
+    discom: str | None = None,
+    sanctioned_load_kw: float | None = None,
+    on_date: date | None = None,
+) -> HomeTraits:
+    """
+    The home's battery, tariff shape and export settlement, and the table it is priced on (its own tariff settings when
+    `home` is given, else the flagged fallback from the profile's rate), so rupee advice comes from the shared engine.
+    """
+    if profile.zero_export_mode:
+        export = ExportSettlement.NO_EXPORT
+    elif home is not None:
+        export = _MODE_SETTLEMENT[home.effective_settlement]
+    else:
+        export = _METER_SETTLEMENT.get(profile.meter_type or "", ExportSettlement.UNKNOWN)
+    table = None
+    if profile.grid_available and (home is not None or profile.tariff_rate is not None):
+        try:
+            table = select_home_table(
+                home, discom=discom, category=CATEGORY, on_date=on_date or date.today(),
+                flat_rate=profile.tariff_rate, flat_export_credit=profile.export_credit_inr_per_kwh or 0,
+                meter_type=profile_meter_type(profile),
+            ).table
+        except TariffNotFound:
+            table = None
+    tod = profile.tariff_type == TariffType.TIME_OF_USE.value or bool(
+        table is not None and any(b.adjust_inr_per_kwh != 0 or b.multiplier != 1 for b in table.tod_bands)
     )
+    load_kw = sanctioned_load_kw if sanctioned_load_kw is not None else (home.sanctioned_load_kw if home else None)
     return HomeTraits(
         battery_present=profile.battery_present,
-        tod_tariff=profile.tariff_type == TariffType.TIME_OF_USE.value,
+        tod_tariff=tod,
         export=export,
+        tariff=table,
+        sanctioned_load_kw=None if load_kw is None else Decimal(str(load_kw)),
     )
 
 
@@ -101,6 +141,7 @@ async def collect_signals(
     zone,
     optimizer_allowed: bool,
     clock: Callable[[], datetime],
+    home_tariff: HomeTariff | None = None,
 ) -> Signals:
     notes: list[str] = []
     weather = weather_factory(settings)
@@ -122,4 +163,8 @@ async def collect_signals(
     else:
         forecast, history_days = await asyncio.gather(forecast_task, history_task)
         optimizer = None
-    return Signals(forecast, optimizer, summarise_history(history_days), tuple(notes), home_traits(data.profile()))
+    onboarding = data.onboarding()
+    traits = home_traits(
+        data.profile(), home=home_tariff, discom=onboarding.discom, sanctioned_load_kw=onboarding.sanctioned_load_kw, on_date=today
+    )
+    return Signals(forecast, optimizer, summarise_history(history_days), tuple(notes), traits)

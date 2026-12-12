@@ -119,12 +119,16 @@ class ExportRules(_Strict):
 
     `surplus_settlement_per_kwh` (net metering): the rate (about the APPC, Rs 2.5-3.5) at which units still banked at
     the end of the settlement year are paid out. Applied only when the usage says `settle_surplus`.
+
+    `settlement_month` (net metering with banking): the last month of the settlement year, 1-12. Default 3 (March):
+    the April-March financial year that Maharashtra-style net-metering rules settle on. See `banking.py`.
     """
 
     mode: Literal["net_metering", "net_billing", "gross_metering", "none"]
     credit_per_kwh: NonNegative = Decimal("0")
     bank_units: bool = False
     surplus_settlement_per_kwh: NonNegative = Decimal("0")
+    settlement_month: Annotated[int, Field(ge=1, le=12)] = 3
 
     @model_validator(mode="after")
     def _none_means_none(self) -> "ExportRules":

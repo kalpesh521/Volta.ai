@@ -307,3 +307,15 @@ async def test_linking_google_to_an_existing_account_verifies_it_only_when_googl
 
     user = await UserRepository(db_session).get_by_email(PAYLOAD["email"])
     assert user.email_verified is True and outbox.sent == [], "an existing account is not welcomed a second time"
+
+
+async def test_a_password_reset_signs_every_device_out(client, outbox):
+    await signup(client)
+    login = await client.post("/auth/login", json=PAYLOAD)
+    old_refresh = login.json()["refresh_token"]
+    await client.post("/auth/password-reset/request", json={"email": PAYLOAD["email"]})
+    token = token_from(outbox.of("password_reset")[0][2]["reset_url"])
+
+    assert (await client.post("/auth/password-reset/confirm", json={"token": token, "new_password": "BrandNewPass456"})).status_code == 204
+    refreshed = await client.post("/auth/refresh", json={"refresh_token": old_refresh})
+    assert refreshed.status_code == 401, "a session opened before the reset must not survive it"

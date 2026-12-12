@@ -137,6 +137,9 @@ class SimulatorConfig(BaseSettings):
     )
 
     household_id: str = "home_001"
+    # Hash of the onboarding profile this config came from ("" = CLI/env only).
+    # The live loop compares it on each refresh to spot edited homes.
+    profile_fingerprint: str = ""
     timezone: str = "Asia/Kolkata"
     latitude: float = 18.6298
     longitude: float = 73.7997
@@ -271,6 +274,10 @@ class SimulatorConfig(BaseSettings):
     device_command_exchange: str = "device.commands"
     device_command_queue: str = "simulator.device.commands"
     device_command_routing_key: str = "device.command"
+    # Each command is acknowledged on this routing key (same exchange) with what the device did; the backend
+    # device-worker reads `device_result_queue` (docs/ARCHITECTURE.md §4.4). Empty queue: not declared here.
+    device_result_routing_key: str = "device.result"
+    device_result_queue: str = "device.results"
 
     open_meteo_base_url: str = "https://api.open-meteo.com/v1/forecast"
     open_meteo_forecast_days: int = 7

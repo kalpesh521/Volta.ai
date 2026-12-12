@@ -77,6 +77,16 @@ class ConversationListOut(BaseModel):
     conversations: list[ConversationSummaryOut]
     count: int
     retention_days: int
+    save_chats: bool = True  # the caller's own switch; False = new chats are not added
+
+
+class HistorySettingsIn(BaseModel):
+    save_chats: bool
+
+
+class HistorySettingsOut(HistorySettingsIn):
+    available: bool  # False when the server does not store history at all (AI_HISTORY_STORE_ANSWERS=false)
+    retention_days: int
 
 
 class MessagesOut(BaseModel):

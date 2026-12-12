@@ -13,7 +13,6 @@ export type AuthValidationCopy = {
   passwordTooLong: string
   nameRequired: string
   nameTooLong: string
-  termsRequired: string
   passwordsMismatch: string
   voltaPasswordRequired: string
 }
@@ -63,11 +62,6 @@ export type AuthCopy = {
     nameLabel: string
     namePlaceholder: string
     passwordPlaceholder: string
-    termsBefore: string
-    terms: string
-    termsJoin: string
-    privacy: string
-    termsAfter: string
     submit: string
     googleLabel: string
     emailTaken: string
@@ -169,11 +163,6 @@ export const authContent: AuthCopy = {
     nameLabel: 'Full name',
     namePlaceholder: 'Enter your name',
     passwordPlaceholder: 'Create a password',
-    termsBefore: 'I agree to the ',
-    terms: 'Terms',
-    termsJoin: ' and ',
-    privacy: 'Privacy Policy',
-    termsAfter: '.',
     submit: 'Create account',
     googleLabel: 'Sign up with Google',
     emailTaken: 'This email already has an account. Sign in instead.',
@@ -236,7 +225,6 @@ export const authContent: AuthCopy = {
     passwordTooLong: 'Use at most 128 characters',
     nameRequired: 'Enter your name',
     nameTooLong: 'Use at most 100 characters',
-    termsRequired: 'Please accept the terms to continue',
     passwordsMismatch: 'Passwords do not match',
     voltaPasswordRequired: 'Enter your Volta password',
   },

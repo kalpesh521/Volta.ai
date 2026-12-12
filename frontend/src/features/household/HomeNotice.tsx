@@ -43,7 +43,7 @@ export function HomeNotice() {
       >
         {text && (
           <>
-            <CheckIcon size={14} className="text-success" />
+            <CheckIcon size={14} className="text-success-ink" />
             {text}
           </>
         )}

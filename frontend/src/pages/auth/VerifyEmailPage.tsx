@@ -33,10 +33,10 @@ export default function VerifyEmailPage() {
   const next = status === 'authenticated' ? '/app' : '/login'
 
   return (
-    <AuthLayout>
+    <AuthLayout title="Verify your email">
       <AuthPanel eyebrow={t.eyebrow} title={title}>
         {confirm.isPending ? (
-          <Spinner className="text-volta" />
+          <Spinner className="text-volta-ink" />
         ) : confirm.isSuccess ? (
           <Link
             to={next}

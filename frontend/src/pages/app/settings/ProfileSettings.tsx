@@ -108,7 +108,7 @@ function YourHomes() {
         </ul>
       )}
       {setPrimary.isError && (
-        <p role="alert" className="mt-3 text-[12px] text-danger">
+        <p role="alert" className="mt-3 text-[12px] text-danger-ink">
           {errorMessage(setPrimary.error, 'We couldn’t change your primary home. Please try again.')}
         </p>
       )}
@@ -155,7 +155,7 @@ function NameEditor({ user, onDone }: { user: User; onDone: () => void }) {
         )}
       </Field>
       {save.isError && (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="text-[12px] text-danger-ink">
           {errorMessage(save.error, 'We couldn’t save your name. Please try again.')}
         </p>
       )}
@@ -244,7 +244,7 @@ function PasswordCard({ user }: { user: User }) {
             )}
           </Field>
           {(error || change.isError) && (
-            <p role="alert" className="text-[12px] text-danger">
+            <p role="alert" className="text-[12px] text-danger-ink">
               {error ?? errorMessage(change.error, 'We couldn’t change your password. Please try again.')}
             </p>
           )}

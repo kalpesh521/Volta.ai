@@ -10,7 +10,7 @@ import { NAV_ITEMS } from './navigation'
 const tab = ({ isActive }: { isActive: boolean }) =>
   cn(
     'flex h-14 flex-1 flex-col items-center justify-center gap-1 text-[10px]',
-    isActive ? 'text-solar' : 'text-mute',
+    isActive ? 'text-solar-ink' : 'text-mute',
   )
 
 export function MobileTabBar() {

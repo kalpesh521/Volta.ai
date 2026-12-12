@@ -31,7 +31,7 @@ export function Faq() {
                     size={18}
                     className={cn(
                       'shrink-0 text-mute transition-transform duration-300',
-                      expanded && 'rotate-45 text-volta',
+                      expanded && 'rotate-45 text-volta-ink',
                     )}
                   />
                 </button>

@@ -122,7 +122,7 @@ function KillSwitches({ platform }: { platform: PlatformState }) {
         })}
       </ul>
       {change.isError && !pending && (
-        <p role="alert" className="mt-3 text-[12px] text-danger">
+        <p role="alert" className="mt-3 text-[12px] text-danger-ink">
           {errorMessage(change.error)}
         </p>
       )}
@@ -175,7 +175,7 @@ export default function AdminPage() {
         <div className="grid gap-[14px] lg:grid-cols-3">
           <Card title="Service readiness">
             {readyError ? (
-              <p className="text-[12px] text-danger">The readiness check didn’t answer.</p>
+              <p className="text-[12px] text-danger-ink">The readiness check didn’t answer.</p>
             ) : !ready ? (
               <Skeleton className="h-24 w-full" />
             ) : (

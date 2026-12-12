@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation, ConversationMessage } from '@/api/endpoints/assistant'
-import { conversationsForHome, messagesToTurns, relativeWhen } from './history'
+import { conversationsForHome, messagesToTurns, relativeWhen, savingIsOff } from './history'
 
 const conv = (id: string, household: string, at: string): Conversation => ({
   id,
@@ -117,5 +117,15 @@ describe('relativeWhen', () => {
     expect(relativeWhen(new Date(2026, 10, 26, 12, 0).toISOString(), now)).toBe('3 days ago')
     expect(relativeWhen(new Date(2026, 10, 10, 12, 0).toISOString(), now)).toMatch(/10 Nov/)
     expect(relativeWhen('nope', now)).toBe('')
+  })
+})
+
+describe('savingIsOff', () => {
+  it('is true only when the user turned saving off', () => {
+    expect(savingIsOff({ save_chats: false })).toBe(true)
+    expect(savingIsOff({ save_chats: true })).toBe(false)
+    expect(savingIsOff(undefined)).toBe(false)
+    // An older server that does not send the field yet.
+    expect(savingIsOff({} as { save_chats: boolean })).toBe(false)
   })
 })

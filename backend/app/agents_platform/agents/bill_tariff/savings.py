@@ -143,3 +143,41 @@ def daily_solar_savings(
     wo = _cost(table, cycle, with_solar=False, days=n, load_kw=sanctioned_load_kw)
     w = _cost(table, cycle, with_solar=True, days=n, load_kw=sanctioned_load_kw)
     return SolarSavings(round_money((wo - w) / n), round_money(wo / n), round_money(w / n), n, False)
+
+
+def self_use_value(
+    typical_day: DayEnergy,
+    shift_kwh: Decimal,
+    table: TariffTable,
+    *,
+    sanctioned_load_kw: Decimal | None = None,
+) -> Decimal:
+    """
+    Rupees saved by using `shift_kwh` of solar surplus at home on one day, instead of exporting (or curtailing) it and
+    buying the same energy from the grid later. Priced at the margin of a typical billing cycle on the home's table:
+
+        cost(cycle of typical days) - cost(same cycle with one day's import and export both `shift_kwh` lower)
+
+    What the settlement mode makes of it (the calculator decides, nothing is special-cased here):
+
+    * net metering  ~0: billed units are import - export either way, and the banked surplus does not change.
+    * net billing   the retail price of the avoided import (slab, FAC, duty) minus the export credit given up.
+    * no export     the retail price of the avoided import (the surplus would have been curtailed).
+    * gross meter   0: every generated kWh is sold and every consumed kWh is bought whatever the timing.
+
+    The shift is capped at the day's import (a home cannot avoid more than it buys). On a day with a forecast surplus
+    the home exports at least that surplus where export is allowed, so the typical day's export is raised to it.
+    """
+    shift = min(max(shift_kwh, ZERO), typical_day.import_kwh)
+    if shift <= 0:
+        return ZERO
+    exports = table.export.mode != "none"
+    base = DayEnergy(
+        typical_day.solar_kwh, typical_day.load_kwh, typical_day.import_kwh,
+        max(typical_day.export_kwh, shift_kwh) if exports else typical_day.export_kwh,
+    )
+    shifted = DayEnergy(base.solar_kwh, base.load_kwh, base.import_kwh - shift, max(ZERO, base.export_kwh - shift))
+    n = table.cycle_days
+    usual = _cost(table, base.scaled(Decimal(n)), with_solar=True, days=n, load_kw=sanctioned_load_kw)
+    acted = _cost(table, base.scaled(Decimal(n - 1)).plus(shifted), with_solar=True, days=n, load_kw=sanctioned_load_kw)
+    return round_money(usual - acted)

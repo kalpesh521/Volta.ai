@@ -36,3 +36,19 @@ export function deletionPayload(
   if (user.has_password) return typed ? { password: typed } : null
   return typed.trim().toLowerCase() === user.email.toLowerCase() ? { confirm_email: typed.trim() } : null
 }
+
+/**
+ * How the "Save my Suryaa chats" switch should look. When the server keeps no history at all the switch shows off and
+ * cannot be changed; while a change is saving it is locked too.
+ */
+export function chatSavingSwitch(
+  settings: { save_chats: boolean; available: boolean } | undefined,
+  saving: boolean,
+): { checked: boolean; locked: boolean; serverOff: boolean } {
+  const serverOff = settings ? !settings.available : false
+  return {
+    checked: !!settings && settings.available && settings.save_chats,
+    locked: !settings || serverOff || saving,
+    serverOff,
+  }
+}

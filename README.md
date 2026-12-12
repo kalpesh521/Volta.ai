@@ -13,6 +13,8 @@ volta.ai/
 
 Each package has its own README, dependencies, and virtualenv. They do not share a runtime.
 
+**Architecture and workflows:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers services, data stores, every end-to-end flow, the Suryaa AI pipeline and the known gaps.
+
 ## Quick start (local development)
 
 Prerequisites: Docker, Node 20.19+, Python 3.12.
@@ -69,6 +71,7 @@ docker compose stop                         # keeps all data. `docker compose do
 | `container volta-api-1 is unhealthy` / `dependency api failed to start` | The `ambient` worker starts first and holds long reads on `telemetry_ticks`, so the API's startup schema check waits on a table lock. Start the API first: `docker compose stop ambient && docker compose up -d --wait api && docker compose start ambient`. Logs: `docker compose logs -f api`. |
 | Changed `backend/.env` but nothing changed (e.g. AI still fails after adding a key) | Containers read `.env` only when created. Recreate them (no rebuild needed): `docker compose stop ambient && docker compose up -d --force-recreate --no-deps --wait api && docker compose up -d --force-recreate --no-deps ambient automation-worker`. Code changes instead need `docker compose up -d --build --wait`. |
 | Alerts never appear on their own, only after **Check now** | The `alert-worker` service is not running (new on 2026-12-06): `docker compose up -d --build --wait`, then `docker compose logs -f alert-worker`. |
+| No weekly report email | The `reporter-scheduler` service is not running (new on 2026-12-08; before it, nothing ran the reporter): `docker compose up -d --build --wait`, then `docker compose logs -f reporter-scheduler`. Reports appear within an hour after Sunday midnight IST. Also check Settings → Notifications → report emails is on, and that `EMAIL_PROVIDER` is set. |
 | A screen errors right after updating the code | New database migrations (2026-12-06 added five) run in the `migrate` service on `docker compose up -d --build --wait`. Check `docker compose logs migrate`. |
 | `No module named app.workers.…` in a container | The image is older than the code. Rebuild: `docker compose up -d --build --wait`. |
 | Port already in use (8000, 5173, …) | Stop the other process, or set `API_PORT=8010` in a root `.env` and `API_PROXY_TARGET=http://localhost:8010` in `frontend/.env.local`. |
@@ -76,7 +79,8 @@ docker compose stop                         # keeps all data. `docker compose do
 | Dashboard shows "Waiting for data" | The simulator is not sending ticks: `docker compose logs -f simulator ingest-worker`. |
 
 `./scripts/dev-up.sh` is the older flow that runs uvicorn, the ingest worker and the simulator from your local venvs. Don't use it
-while the Docker `api` service is running: both want port 8000.
+while the Docker `api` service is running: both want port 8000. It starts no other workers, so device commands stay
+"waiting" (no device-worker), and automations, alerts, recommendations, reports and emails don't run: use Docker for those.
 
 ## Run everything with Docker (one command)
 
@@ -95,6 +99,7 @@ docker compose down                    # stop, keep data   (down -v wipes all da
 | `api` | FastAPI | http://127.0.0.1:8000/docs, `/ui/energy` |
 | `ingest-worker`, `device-worker` | RabbitMQ consumers | n/a |
 | `alert-worker` | Checks every home's alerts once a minute (power cut, battery low during a cut, voltage or frequency out of range, inverter offline in daylight, low solar, daily underperformance) and releases emails held by quiet hours. Keep one replica | n/a |
+| `reporter-scheduler` | Weekly and monthly reports: every hour it builds the last complete week (Mon–Sun) and month in IST for each home that has none yet, and emails each new report once (unless the user turned report emails off). A stack that was down catches up on start. Keep one replica | n/a |
 | `automation-worker` | Watches approved rules and notifies with a ready action; also expires rules left waiting for approval for over 24 h | n/a |
 | `email-worker` | Celery worker that sends every email (password reset, verification, alerts, reports). Needs a provider key in `backend/.env`; see [docs/multi-agent/22-email.md](docs/multi-agent/22-email.md) | n/a |
 | `simulator` | telemetry generator + dashboard | http://127.0.0.1:8765 |

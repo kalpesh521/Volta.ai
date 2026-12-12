@@ -1,169 +1,99 @@
 # Volta.ai frontend
 
-Two things live here:
+The **React SPA in `src/` is the product UI**: marketing pages, sign-up and
+onboarding, and the signed-in app. The HTML files in `public/` are small
+developer probes for testing the API in a browser. They are not the product.
+**Do not change the API contract to suit the probes.**
 
-1. **The React app** (`src/`): Vite, React 19, TypeScript. It starts with the
-   marketing landing page and its WebGL scroll story.
-2. **Static HTML probes** (`public/`): served by FastAPI so backend and AI work
-   can be tested in a browser. The React app will replace them. **Do not
-   change the API contract to suit this HTML.**
+System overview: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) (section 10 covers the frontend).
 
-## React app
+## Run it
 
 ```bash
 cd frontend
 npm install
-npm run dev         # http://localhost:5173
+npm run dev         # http://localhost:5173, proxies /api to the backend
 npm run build       # typecheck + production build to dist/
+npm run preview     # serve dist/ with the same /api proxy
+npm run typecheck
 npm run lint
-npm run test        # vitest (scene timeline, what-if maths)
+npm run test        # vitest, 41 test files (src/**/*.test.ts)
 ```
 
-Set `VITE_API_BASE_URL` to point API calls at the backend (default: same origin).
+The backend must be running on :8000 (see the repo README Quick start).
+
+| Setting | Default | What it does |
+|---|---|---|
+| `VITE_API_BASE_URL` | `/api` | Prefix for every API call and the live WebSocket (`src/api/http.ts`) |
+| `API_PROXY_TARGET` | `http://localhost:8000` | Where the dev and preview servers send `/api` (prefix stripped, WebSocket included) |
+
+There is no frontend container yet. In development the app runs only through `npm run dev`.
+
+## Stack
 
 | Concern | Choice |
 |---|---|
 | Routing | React Router 7 data router, every page lazy-loaded (`src/app/router.tsx`) with auth, onboarding and admin guards |
-| Client/UI state | Redux Toolkit slices: `auth` (access token in memory only), `household`, `suryaa` (chat thread), `ui`, `theme`, `story` |
-| Server state | TanStack Query with a central key factory (`src/api/queryKeys.ts`); live energy pushed into the cache from `WS /ws/energy` |
-| Auth | httpOnly refresh cookie (`X-Auth-Transport: cookie`), silent refresh on boot, single-flight refresh serialised across tabs |
+| Client state | Redux Toolkit slices: `auth` (access token in memory only), `household` (selected home), `suryaa` (chat thread), `ui`, `theme`, `story` |
+| Server state | TanStack Query with one key factory (`src/api/queryKeys.ts`); live readings pushed into the cache from `WS /ws/energy` |
+| Auth | httpOnly refresh cookie (`X-Auth-Transport: cookie`), silent refresh on load, one refresh at a time across tabs. See [docs/auth.md](../docs/auth.md) |
+| Homes | Several homes per user. The selected home is kept in localStorage and sent as `household_id` on every call |
 | Forms | react-hook-form + zod |
-| 3D | three + React Three Fiber, landing only, lazy chunk |
+| 3D | three + React Three Fiber, landing page only, lazy chunk |
 | Styling | Tailwind v4, tokens in `src/styles/index.css` (dark/light via `data-theme`) |
+
+There is no mock data: every screen calls the real API.
+
+## Features
+
+Routes are in `src/app/router.tsx`.
+
+| Area | Routes | Code |
+|---|---|---|
+| Marketing | `/`, `/how-it-works`, `/suryaa`, `/safety`, `/installers`, `/pricing`, `/contact` | `features/landing`, `features/marketing`, `features/support`, `content/` |
+| Auth | `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`, `/auth/callback` | `pages/auth`, `features/auth` |
+| Onboarding | `/onboarding/:step?` (6 steps; `?new=1` adds another home) | `pages/onboarding`, `features/onboarding` |
+| Overview | `/app` | `features/energy` |
+| Live flow | `/app/flow` | `features/liveflow`, `features/energy` |
+| Suryaa chat | `/app/suryaa` (also a chat widget on app pages) | `features/suryaa` |
+| Insights / forecast | `/app/insights` | `features/insights` |
+| Bills and what-if | `/app/bills`, `/app/bills/what-if` | `features/billing`, `lib/whatIf.ts` |
+| Recommendations | `/app/recommendations` | `features/recommendations` |
+| Automation | `/app/automation`, `/app/automation/new` | `features/automation` |
+| Alerts and outages | `/app/alerts`, `/app/alerts/outage` | `features/alerts` |
+| Reports | `/app/reports` | `features/reports` |
+| Documents | `/app/documents` | `features/documents` |
+| Settings | `/app/settings` (profile and home), `tariff`, `notifications`, `access` (privacy and data) | `pages/app/settings`, `features/settings` |
+| Admin | `/app/admin` (admins only) | `features/admin` |
 
 ```
 src/
-├── api/            http client, error envelope, SSE parser, WebSocket URL, typed endpoints, query keys
-├── app/            store, router, query client
-├── features/       auth, onboarding, energy, suryaa, automation, alerts, reports, documents, settings, admin, landing
-├── pages/          auth/, onboarding/, app/ (one file per screen), app/settings/
-├── layouts/        AppShell (sidebar + top bar + mobile tab bar), AuthLayout
-├── components/     ui/ (buttons, icons), app/ (cards, fields, states, modal), charts/
-├── mocks/          sample data for screens without an API (see docs/frontend-api-integration-report.md)
+├── api/         http client, error envelope, SSE parser, WebSocket URL, typed endpoints, query keys
+├── app/         store, router, query client, route error page
+├── features/    one folder per area above, plus household, theme, ui, story
+├── pages/       auth/, onboarding/, app/ (one file per screen), app/settings/
+├── layouts/     AppShell (sidebar, top bar, mobile tab bar), AuthLayout
+├── components/  ui/, app/ (cards, fields, states, modal), charts/, motion/
+├── content/     marketing and auth copy
+├── hooks/, lib/ small shared helpers (dates, formatting, downloads, what-if maths)
+└── styles/      Tailwind entry and design tokens
 ```
 
-The dev and preview servers proxy `/api` to `API_PROXY_TARGET` (default `http://localhost:8000`).
+Vite's `publicDir` is `static/`, so the probe pages in `public/` are not bundled.
 
-Vite's `publicDir` is `static/` so the probe pages in `public/` are not bundled.
+## Developer probes (`public/`)
 
-## Static probes
+Plain HTML pages for checking the API by hand. They are served outside
+production only (`backend/app/webui.py` returns 404 when `ENVIRONMENT=production`).
 
-```
-frontend/
-├── public/
-│   ├── energy-console.html     Temporary energy API tester
-│   ├── suryaa-dashboard.html   Live home-energy UI (simulator)
-│   └── suryaa_demo.html        Onboarding / demo walkthrough
-└── docs.txt
-```
+| File | Open at | What it is for |
+|---|---|---|
+| `energy-console.html` | http://127.0.0.1:8000/ui/energy (also `/ui`, and `:8765/energy`) | Log in and call the energy API: live + WebSocket, history, daily, hourly, profile, battery, grid, devices, weather, raw JSON |
+| `suryaa-memory.html` | http://127.0.0.1:8000/ui/memory (also `/ui/suryaa-memory.html`) | "What Suryaa remembers": list, add, edit, delete and export the facts saved for the signed-in user's home |
+| `suryaa-dashboard.html` | http://127.0.0.1:8765 (simulator `--dashboard`) | Simulator debug dashboard. Add `?source=backend&token=<access_token>` to read the backend WebSocket instead of the generator |
+| `suryaa_demo.html` | open the file directly | Old onboarding walkthrough, no server needed |
 
----
-
-## Now vs React later
-
-| Now | Later |
-|---|---|
-| One HTML file, no build step | React SPA |
-| Talks to `/auth/login`, `/energy/me/*`, `/ws/energy` | Same JSON and WebSocket |
-| Served by FastAPI on **`:8000`** (same origin as the API) | React still calls `:8000` (or a reverse proxy) |
-| Simulator `:8765` stays a generator debug UI | Unchanged |
-
-APIs are the product. HTML is only a probe.
-
-The console is **not served** when `ENVIRONMENT=production`
-(`backend/app/webui.py` returns 404).
-
----
-
-## Energy console (use this while building backend / AI)
-
-Same origin as FastAPI — login, REST, and WebSocket **without CORS**.
-This is the page to use for energy-module checks (not port `8766`).
-
-```text
-http://127.0.0.1:8000/ui/energy
-```
-
-Aliases (same file): `/ui`, `/ui/energy-console.html`.
-
-Also served on the simulator HTML port (after the simulator process is
-started with the current code):
-
-```text
-http://127.0.0.1:8765/energy
-```
-
-Prefer **`:8000/ui/energy`**. Opening `:8766` used to 403 the WebSocket
-because that origin was not trusted.
-
-### Open it
-
-1. Start the stack (`./scripts/dev-up.sh` from the repo root), **or** at
-   least `uvicorn main:app --reload` from `backend/`.
-2. Either:
-   - Open `/ui/energy` and log in (email + password), or
-   - Print a URL with a fresh access token (~15 min):
-
-```bash
-./scripts/dev-url.sh
-```
-
-That prints `http://127.0.0.1:8000/ui/energy?token=<access_token>`.
-
-Local test user lives in `scripts/dev-credentials.env` (gitignored).
-
-### What it calls
-
-| Tab | Backend |
-|---|---|
-| Live + WS | `GET /energy/me/live` then `WS /ws/energy` |
-| History | `GET /energy/me/history` |
-| Daily | `GET /energy/me/daily` |
-| Hourly | `GET /energy/me/hourly` |
-| Profile | `GET /energy/me/profile` |
-| Battery / grid / devices / weather | `GET /energy/{id}/battery` (and `/grid`, `/devices`, `/weather`) |
-| Raw JSON | last payload for debugging |
-
-The home dropdown is `GET /energy/me/homes`. Omit `household_id` on `/me/*`
-to use the primary completed home from the JWT. Do not put `home_001` in
-the URL.
-
-Live solar **0.00 kW** after sunset is expected when `--weather-mode live`
-is on. Load, SOC, and battery status should still tick.
-
-### Code
-
-| Piece | Path |
-|---|---|
-| HTML | `frontend/public/energy-console.html` |
-| FastAPI routes | `backend/app/webui.py` (`GET /ui`, `/ui/energy`) |
-| Wired in | `backend/app/main.py` |
-| Simulator alias | `simulator/dashboard/server.py` (`/energy`) |
-
-When the page is served from `:8000`, `fetch` and WebSocket are same-origin.
-When it is served from `:8765`, the script calls `http://127.0.0.1:8000`.
-
----
-
-## Simulator live dashboard
-
-Generator SSE (no login) — debug ticks only, not the product path:
-
-```text
-http://127.0.0.1:8765
-```
-
-Product WebSocket (JWT, ingest pipeline must be running):
-
-```text
-http://127.0.0.1:8765/?source=backend&token=<access_token>
-```
-
-Served by `python -m simulator.main --dashboard` from the **repo root**.
-File: `public/suryaa-dashboard.html`.
-
----
-
-## Onboarding demo
-
-Open `public/suryaa_demo.html` directly in a browser (no server required).
+Served from :8000 the console and memory page are same-origin with the API, so
+there is no CORS setup. `./scripts/dev-url.sh` prints a console URL with a fresh
+access token (about 15 minutes); the local test user lives in
+`scripts/dev-credentials.env` (gitignored).

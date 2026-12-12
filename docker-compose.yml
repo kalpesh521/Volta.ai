@@ -209,11 +209,16 @@ services:
           memory: 512m
 
   device-worker:
-    # Audit consumer for virtual device commands (confirm-before-act flow).
+    # Records what the device did with each confirmed command (confirm-before-act flow, docs/ARCHITECTURE.md §4.4).
+    # The simulator acknowledges every command on routing key `device.result` (queue `device.results`); this worker moves
+    # the proposal to applied / failed with the device's reason. A command sent but not acknowledged within
+    # DEVICE_COMMAND_ACK_TIMEOUT_SECONDS fails with "no confirmation from the device". `virtual` instead decides from a
+    # static rule, for a stack with no simulator (set DEVICE_COMMAND_RESULT_MODE=virtual in the shell or the root .env).
     <<: *backend
     environment:
       <<: *backend-env
       WORKER_METRICS_PORT: "9100"
+      DEVICE_COMMAND_RESULT_MODE: ${DEVICE_COMMAND_RESULT_MODE:-device}
     command: ["python", "-m", "app.workers.device_commands"]
     healthcheck:
       disable: true
@@ -329,6 +334,35 @@ services:
       timescaledb:
         condition: service_healthy
       redis:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          memory: 384m
+
+  reporter-scheduler:
+    # Weekly and monthly reports on a schedule, with no cron needed: every AI_REPORTER_SCHEDULE_INTERVAL_SECONDS (1 h) it fills
+    # the last complete week (Monday to Sunday) and month in Asia/Kolkata for each home that lacks them, and emails each new
+    # report (email-worker) unless the user turned report emails off. Idempotent, so a restart or a second tick never sends a
+    # report twice, and a stack that was down catches up when it starts. Narration is deterministic unless
+    # AI_AMBIENT_LLM_ENABLED=true. Run ONE replica. The one-shot `reporter` below stays for manual re-runs.
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_METRICS_PORT: "9100"
+    command: ["python", "-m", "app.workers.reporter", "--loop"]
+    stop_grace_period: 70s
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     deploy:
       replicas: 1

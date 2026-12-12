@@ -35,8 +35,8 @@ export function Sidebar() {
                   cn(
                     'relative flex h-11 items-center justify-center gap-[13px] rounded-[11px] border px-[13px] text-[13px] transition-colors xl:justify-start',
                     isActive
-                      ? 'border-volta/30 bg-[linear-gradient(90deg,rgba(255,106,19,0.25),rgba(255,106,19,0.06))] text-ink [&_svg]:text-solar'
-                      : 'border-transparent text-silver hover:bg-surface-2/60 hover:text-ink [&_svg]:text-[#9CA3AE]',
+                      ? 'border-volta/30 bg-[linear-gradient(90deg,rgba(255,106,19,0.25),rgba(255,106,19,0.06))] text-ink [&_svg]:text-solar-ink'
+                      : 'border-transparent text-silver hover:bg-surface-2/60 hover:text-ink light:text-ink-2 light:hover:text-ink [&_svg]:text-[#9CA3AE] light:[&_svg]:text-mute',
                   )
                 }
               >
@@ -64,7 +64,7 @@ export function Sidebar() {
               Your AI energy assistant
             </span>
             <span className="block text-[15px] font-semibold text-ink">
-              Suryaa <span className="text-solar">✦</span>
+              Suryaa <span className="text-solar-ink">✦</span>
             </span>
           </span>
         </span>

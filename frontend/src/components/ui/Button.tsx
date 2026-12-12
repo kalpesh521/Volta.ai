@@ -12,7 +12,7 @@ const variants: Record<Variant, string> = {
     'border border-line-strong bg-surface/60 text-ink hover:border-silver hover:bg-surface backdrop-blur-md',
   ghost: 'text-ink-2 hover:text-ink',
   subtle: 'border border-line bg-surface-2/70 text-ink hover:border-line-strong hover:bg-surface-2',
-  danger: 'border border-danger/60 text-danger hover:bg-danger/10',
+  danger: 'border border-danger/60 text-danger-ink hover:bg-danger/10',
 }
 
 const sizes: Record<Size, string> = {

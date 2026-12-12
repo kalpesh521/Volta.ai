@@ -50,7 +50,7 @@ function OpenFullReport({ id, title }: { id: string; title: string }) {
         Open full report
       </Button>
       {failure && (
-        <p role="alert" className="text-[12px] text-danger">
+        <p role="alert" className="text-[12px] text-danger-ink">
           {failure}
         </p>
       )}
