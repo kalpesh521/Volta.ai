@@ -1,0 +1,9 @@
+{"siteCurrentPowerFlow": {
+  "updateRefreshRate": 3,
+  "unit": "kW",
+  "connections": [{"from": "GRID", "to": "Load"}],
+  "GRID": {"status": "Active", "currentPower": 0.6},
+  "LOAD": {"status": "Active", "currentPower": 0.6},
+  "PV": {"status": "Idle", "currentPower": 0},
+  "STORAGE": {"status": "Idle", "currentPower": 0, "chargeLevel": 20, "critical": false}
+}}

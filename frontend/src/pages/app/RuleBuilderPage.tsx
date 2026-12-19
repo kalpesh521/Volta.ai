@@ -22,6 +22,7 @@ import {
   draftName,
   hasBattery,
   surplusKw,
+  usesBatteryLevel,
   systemKind,
   type BuilderDevice,
   type HomeSystem,
@@ -29,7 +30,9 @@ import {
   type TriggerKind,
 } from '@/features/automation/ruleBuilder'
 import { historySpan, SERVER_CHECKS, serverProblems } from '@/features/automation/ruleStatus'
-import { useEnergyProfile, useHomeTimeZone } from '@/features/energy/queries'
+import type { LiveEnergy } from '@/api/endpoints/energy'
+import { useEnergyProfile, useHomeTimeZone, useLiveEnergy } from '@/features/energy/queries'
+import { NOT_REPORTED } from '@/features/energy/reported'
 import { weekdayInitial } from '@/lib/dates'
 import { cn } from '@/lib/cn'
 
@@ -80,10 +83,14 @@ function ChecksList({ proposal, problems }: { proposal: Automation | null; probl
   )
 }
 
+/** False only once a reading shows the inverter does not report the battery level (null, never 0). */
+const selectSocReported = (live: LiveEnergy) => live.battery.soc_percent !== null
+
 export default function RuleBuilderPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const { data: profile } = useEnergyProfile()
+  const { data: socReported = true } = useLiveEnergy(selectSocReported)
   const timeZone = useHomeTimeZone()
   const { data: automations } = useAutomations()
   const { create, approve, remove } = useAutomationMutations()
@@ -104,8 +111,9 @@ export default function RuleBuilderPage() {
     () => ({
       kind: systemKind(profile?.system_type, profile?.battery_present ?? false),
       batteryReserve: profile?.battery_minimum_soc_percent ?? 20,
+      socReported,
     }),
-    [profile],
+    [profile, socReported],
   )
   const reviewing = automations?.find((a) => a.id === params.get('review')) ?? null
 
@@ -117,7 +125,9 @@ export default function RuleBuilderPage() {
   const [created, setCreated] = useState<Automation | null>(null)
   const proposal = created ?? reviewing
   const device = devices.find((d) => d.id === draft.device)
-  const battery = hasBattery(system.kind)
+  // Battery-level triggers and the floor need a battery whose level the inverter reports.
+  const battery = usesBatteryLevel(system)
+  const levelMissing = hasBattery(system.kind) && !socReported
   const problems = serverProblems(create.error)
   const set = <K extends keyof RuleDraft>(key: K, value: RuleDraft[K]) =>
     setDraft((prev) => ({ ...prev, [key]: value }))
@@ -227,7 +237,7 @@ export default function RuleBuilderPage() {
                     value={battery ? draft.trigger : 'surplus'}
                     onChange={(e) => set('trigger', e.target.value as TriggerKind)}
                   >
-                    {availableTriggers(system.kind).map((kind) => (
+                    {availableTriggers(system.kind, socReported).map((kind) => (
                       <option key={kind} value={kind}>
                         {TRIGGER_LABEL[kind]}
                       </option>
@@ -253,6 +263,11 @@ export default function RuleBuilderPage() {
                             : `Solar exceeding home use by at least ${surplusKw(device)} kW`}
                         {device ? ` (the ${device.name.toLowerCase()}’s rated power)` : ' (pick a device)'}
                       </span>
+                      {levelMissing && (
+                        <span className="text-[11px] text-mute">
+                          Battery level: {NOT_REPORTED.toLowerCase()}, so rules can’t use it for this home.
+                        </span>
+                      )}
                       {battery && (
                         <Slider
                           label="Keep battery at or above"

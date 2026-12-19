@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/Button'
 import { authContent, type AuthCopy } from '@/content/auth'
 import { completeExternalLogin } from '@/features/auth/authSlice'
 import { AuthLayout, AuthPanel } from '@/layouts/AuthLayout'
+import { takeReturnTo } from '@/lib/navigation'
 import { linkPasswordSchema, type LinkPasswordValues } from './schemas'
 
 type Failure = keyof AuthCopy['callback']['errors']
@@ -40,7 +41,7 @@ export default function AuthCallbackPage() {
   useEffect(() => {
     if (state.linkToken || state.error) return
     void dispatch(completeExternalLogin(null)).then((result) => {
-      if (completeExternalLogin.fulfilled.match(result)) navigate('/app', { replace: true })
+      if (completeExternalLogin.fulfilled.match(result)) navigate(takeReturnTo(), { replace: true })
       else setFailure('unfinished')
     })
   }, [dispatch, navigate, state])
@@ -56,7 +57,7 @@ export default function AuthCallbackPage() {
               try {
                 const { access_token } = await authApi.confirmGoogleLink(state.linkToken!, password)
                 const result = await dispatch(completeExternalLogin(access_token))
-                if (completeExternalLogin.fulfilled.match(result)) navigate('/app', { replace: true })
+                if (completeExternalLogin.fulfilled.match(result)) navigate(takeReturnTo(), { replace: true })
               } catch (error) {
                 form.setError('password', { message: errorMessage(error) })
               }

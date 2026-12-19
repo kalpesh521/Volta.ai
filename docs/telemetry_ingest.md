@@ -13,7 +13,9 @@ What happens **after** a tick is a JSON object. Simulator publishes. Worker vali
 
 > The generator never sees Redis or Timescale. Do not mix this file with [simulator.md](./simulator.md) (how one tick is calculated) or [auth.md](./auth.md) (how the user JWT is issued).
 
-**Sister docs:** [Auth](./auth.md) · [Onboarding](./onboarding.md) · [Simulator](./simulator.md) · [Docs hub](./README.md)
+**Sister docs:** [Auth](./auth.md) · [Onboarding](./onboarding.md) · [Simulator](./simulator.md) · [Inverter connectors](./inverter-connectors.md) · [Docs hub](./README.md)
+
+> Real inverters publish on the same route as the simulator, through the connector worker ([inverter-connectors.md](./inverter-connectors.md)). Their records may carry `battery_soc_percent` / `battery_soh_percent` / `battery_energy_available_kwh` = `null` (not reported), plus `field_quality` and `vendor_extra`.
 
 ---
 

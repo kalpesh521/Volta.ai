@@ -5,10 +5,12 @@ import {
   buildTrigger,
   DEFAULT_DRAFT,
   describeDraft,
+  describeTrigger,
   draftName,
   generatedName,
   surplusKw,
   systemKind,
+  usesBatteryLevel,
   type BuilderDevice,
   type HomeSystem,
   type RuleDraft,
@@ -151,5 +153,22 @@ describe('describeDraft', () => {
     expect(text).toContain('between 10:00 and 14:00')
     expect(text).toContain('Nothing switches until you confirm')
     expect(text).toContain('not again within 60 minutes')
+  })
+})
+
+describe('a battery home whose inverter does not report the battery level', () => {
+  const NO_LEVEL: HomeSystem = { ...HYBRID, socReported: false }
+
+  it('offers only the spare-solar trigger', () => {
+    expect(availableTriggers('hybrid', false)).toEqual(['surplus'])
+    expect(availableTriggers('hybrid')).toEqual(['surplus', 'battery_above', 'battery_below'])
+    expect(usesBatteryLevel(NO_LEVEL)).toBe(false)
+  })
+
+  it('never builds a rule on the battery level, even from a battery draft', () => {
+    const trigger = buildTrigger(draft({ trigger: 'battery_above' }), NO_LEVEL, HEATER)
+    expect(JSON.stringify(trigger)).not.toContain('battery.soc_percent')
+    expect(trigger).toEqual({ kind: 'compare', metric: 'surplus.export_and_charge_kw', op: '>=', value: 2 })
+    expect(describeTrigger(draft(), NO_LEVEL, HEATER)).not.toMatch(/battery is at/)
   })
 })

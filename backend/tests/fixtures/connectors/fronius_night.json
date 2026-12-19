@@ -1,0 +1,7 @@
+{"Body": {"Data": {
+  "Inverters": {"1": {"Battery_Mode": "normal", "DT": 1, "P": 0.0, "SOC": 55.0}},
+  "Site": {"BackupMode": false, "BatteryStandby": false, "E_Total": 1530450.0, "Meter_Location": "grid",
+           "Mode": "bidirectional", "P_Akku": 450.0, "P_Grid": 50.0, "P_Load": -500.0, "P_PV": null,
+           "rel_Autonomy": 90.0, "rel_SelfConsumption": null},
+  "Version": "12"}},
+ "Head": {"RequestArguments": {}, "Status": {"Code": 0, "Reason": "", "UserMessage": ""}, "Timestamp": "2026-12-19T23:05:00+05:30"}}

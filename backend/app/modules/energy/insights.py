@@ -156,7 +156,7 @@ def live_snapshot_text(
     timestamp: datetime,
     solar_kw: float,
     load_kw: float,
-    battery_soc_percent: float,
+    battery_soc_percent: float | None,
     battery_status: str,
     grid_status: str,
     import_kw: float,
@@ -171,9 +171,11 @@ def live_snapshot_text(
         grid_flow = f"importing {import_kw:.2f} kW"
     else:
         grid_flow = "idle"
+    # None = the inverter does not report the level; saying "0%" would read as an empty battery.
+    level = "level not reported" if battery_soc_percent is None else f"{battery_soc_percent:.0f}%"
     return (
         f"At {stamp}: solar {solar_kw:.2f} kW, load {load_kw:.2f} kW, "
-        f"battery {battery_soc_percent:.0f}% ({battery_status}), "
+        f"battery {level} ({battery_status}), "
         f"grid {grid_status} ({grid_flow}). "
         f"Energy balance {energy_balance_status}. Data quality {data_quality}."
     )

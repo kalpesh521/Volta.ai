@@ -51,6 +51,14 @@ class DocumentOut(BaseModel):
     created_at: datetime
     quarantined_chunk_count: int = Field(default=0, description="Chunks withheld from retrieval as instruction-like text.")
     masked_value_count: int = Field(default=0, description="Personal values masked in the searchable text.")
+    extraction_method: Literal["text", "ocr", "mixed"] = Field(
+        default="text", description="text: text file or PDF text layer; ocr: read from a photo or scan; mixed: both."
+    )
+    extraction_quality: Literal["good", "low"] = Field(
+        default="good", description="low: OCR confidence was low or pages were skipped, so some text may be missing."
+    )
+    ocr_confidence: float | None = Field(default=None, description="Mean OCR word confidence 0-100; null without OCR.")
+    ocr_page_count: int = Field(default=0, description="Pages read with OCR.")
     bill: BillOut | None = None
     reviews: list[ReviewOut] = Field(default_factory=list)
     versions: list[VersionOut] = Field(default_factory=list)

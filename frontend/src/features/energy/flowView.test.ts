@@ -4,7 +4,9 @@ import {
   GRID_FREQUENCY_RANGE_HZ,
   GRID_VOLTAGE_RANGE_V,
   anyMetered,
+  anySimulated,
   applianceRows,
+  applianceStatus,
   buildPowerCurve,
   curveSegments,
   describeNetworkParts,
@@ -428,25 +430,88 @@ describe('applianceRows', () => {
       device_priority: 0,
     }) as LiveEnergy['devices'][number]
 
-  it('never claims a modelled device is off: simulator readings are "not metered"', () => {
-    const rows = applianceRows(profile, live({ source: 'simulator', devices: [reading('fr', 0)] }))
+  it('shows simulator readings as simulated, with the state the simulator reports', () => {
+    const rows = applianceRows(profile, live({ source: 'simulator', devices: [reading('fr', 0.15), reading('wm', 0)] }))
     expect(rows.map((r) => r.name)).toEqual(['Refrigerator', 'Washing machine']) // critical first
-    expect(rows.every((r) => r.state.kind === 'not_metered')).toBe(true)
     expect(rows[0]).toMatchObject({ critical: true, ratedKw: 0.15 })
+    expect(rows[0]!.state).toEqual({ kind: 'simulated', activity: 'on', running: true, kw: 0.15 })
+    expect(rows[1]!.state).toEqual({ kind: 'simulated', activity: 'off', running: false, kw: 0 })
+    expect(anySimulated(rows)).toBe(true)
+    expect(anyMetered(rows)).toBe(false)
   })
 
-  it('shows the real state only for a measured reading of that exact device', () => {
+  it('marks real per-device readings as metered and devices without a reading as "no reading"', () => {
     const rows = applianceRows(profile, live({ source: 'smart_plug', devices: [reading('wm', 1.8)] }))
-    expect(rows.find((r) => r.id === 'wm')!.state).toEqual({ kind: 'metered', running: true, kw: 1.8 })
+    expect(rows.find((r) => r.id === 'wm')!.state).toEqual({ kind: 'metered', activity: 'on', running: true, kw: 1.8 })
     expect(rows.find((r) => r.id === 'fr')!.state).toEqual({ kind: 'not_metered' })
+    expect(anyMetered(rows)).toBe(true)
+    expect(anySimulated(rows)).toBe(false)
   })
 
-  it('is empty without a profile', () => {
+  it('reads standby and device-specific states, falling back to the power draw', () => {
+    const standby = { ...reading('wm', 0.002), current_state: 'standby' }
+    const compressor = { ...reading('fr', 0.12), current_state: 'compressor_on' }
+    const rows = applianceRows(profile, live({ source: 'simulator', devices: [standby, compressor] }))
+    expect(rows.find((r) => r.id === 'wm')!.state).toMatchObject({ activity: 'standby', running: false })
+    expect(rows.find((r) => r.id === 'fr')!.state).toMatchObject({ activity: 'on', running: true })
+  })
+
+  it('lists a device the live feed reports even if the profile does not', () => {
+    const heater = { ...reading('wh', 2), device_name: 'Water heater', rated_power_kw: 3 }
+    const rows = applianceRows(profile, live({ source: 'simulator', devices: [heater] }))
+    expect(rows.map((r) => r.id)).toEqual(['fr', 'wh', 'wm'])
+    expect(applianceRows(null, live({ source: 'simulator', devices: [heater] })).map((r) => r.name)).toEqual([
+      'Water heater',
+    ])
+  })
+
+  it('is empty with no profile and no live devices', () => {
     expect(applianceRows(null, live())).toEqual([])
+    expect(applianceRows(null, null)).toEqual([])
   })
 
-  it('knows when nothing is metered (the card is then hidden)', () => {
-    expect(anyMetered(applianceRows(profile, live({ source: 'simulator', devices: [reading('fr', 0)] })))).toBe(false)
-    expect(anyMetered(applianceRows(profile, live({ source: 'smart_plug', devices: [reading('wm', 1.8)] })))).toBe(true)
+  it('words each status', () => {
+    const kw = (v: number) => `${v} kW`
+    expect(applianceStatus({ kind: 'not_metered' }, kw)).toBe('No reading')
+    expect(applianceStatus({ kind: 'simulated', activity: 'on', running: true, kw: 2 }, kw)).toBe('On · 2 kW')
+    expect(applianceStatus({ kind: 'simulated', activity: 'standby', running: false, kw: 0 }, kw)).toBe('Standby')
+    expect(applianceStatus({ kind: 'metered', activity: 'off', running: false, kw: 0 }, kw)).toBe('Off')
+  })
+})
+
+describe('a real inverter with partial data', () => {
+  const partial = (o: LiveOver = {}): LiveEnergy => {
+    const reading = live(o)
+    return {
+      ...reading,
+      data_quality: 'partial',
+      field_quality: { 'battery.soc_percent': 'missing', 'solar.power_kw': 'measured' },
+      battery: { ...reading.battery, soc_percent: null, soh_percent: null, energy_available_kwh: null },
+    }
+  }
+
+  it('still draws the battery from its reported power when the level is null', () => {
+    const model = networkModel(partial({ solar: 3, load: 1, charge: 1.5, exp: 0.5 }), 'hybrid')
+    expect(model.battery).toEqual({ state: 'charging', powerKw: 1.5 })
+    expect(describeNetwork(model).join(' ')).not.toMatch(/0%|NaN/)
+  })
+
+  it('labels appliance readings from a connected inverter as metered, the simulator’s as simulated', () => {
+    const devices: LiveEnergy['devices'] = [
+      {
+        device_id: 'pump',
+        device_name: 'Pump',
+        device_type: 'pump',
+        rated_power_kw: 1,
+        current_state: 'on',
+        current_power_kw: 0.9,
+        energy_interval_kwh: 0,
+        critical: false,
+        controllable: true,
+        device_priority: 1,
+      },
+    ]
+    expect(applianceRows(null, partial({ source: 'solaredge', devices }))[0]!.state.kind).toBe('metered')
+    expect(applianceRows(null, partial({ source: 'simulator', devices }))[0]!.state.kind).toBe('simulated')
   })
 })

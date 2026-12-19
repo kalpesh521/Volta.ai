@@ -1,6 +1,6 @@
 """
   POST /assistant/actions/propose
-  GET  /assistant/actions
+  GET  /assistant/actions?status=&limit=
   GET  /assistant/actions/{proposal_id}
   POST /assistant/actions/{proposal_id}/confirm
   POST /assistant/actions/{proposal_id}/reject
@@ -8,7 +8,7 @@
 
 Do not add `from __future__ import annotations` in this file.
 """
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 
 from app.agents_platform.api.deps import DbScope, get_db_scope
 from app.ai.config import ai_settings
@@ -18,8 +18,8 @@ from app.core.rate_limit import limiter
 from app.models.user import User
 from app.agents_platform.agents.device_action.deps import get_action_service, get_outbox_relay
 from app.agents_platform.agents.device_action.outbox import OutboxRelay, dispatch_now
-from app.agents_platform.agents.device_action.schemas import ActionResponse, ConfirmActionRequest, ProposeActionRequest
-from app.agents_platform.agents.device_action.service import ActionService
+from app.agents_platform.agents.device_action.schemas import ActionResponse, ActionStatus, ConfirmActionRequest, ProposeActionRequest
+from app.agents_platform.agents.device_action.service import LIST_LIMIT_MAX, ActionService
 from app.modules.energy.access import require_my_completed_system
 from app.modules.onboarding.models import SolarSystem
 
@@ -40,11 +40,17 @@ async def propose_action(
 
 @router.get("", response_model=list[ActionResponse], summary="List recent device actions")
 async def list_actions(
+    status: ActionStatus | None = Query(
+        default=None,
+        description="Only actions the user sees in this status. `awaiting_confirmation` = can still be confirmed now.",
+    ),
+    limit: int = Query(default=20, ge=1, le=LIST_LIMIT_MAX),
     current_user: User = Depends(get_current_user),
     system: SolarSystem = Depends(require_my_completed_system),
     service: ActionService = Depends(get_action_service),
 ) -> list[ActionResponse]:
-    return await service.list_for_home(system, current_user.id)
+    """The caller's actions for this home, newest first, with their audit trail and who asked for each one."""
+    return await service.list_for_home(system, current_user.id, status=status, limit=limit)
 
 
 @router.get("/{proposal_id}", response_model=ActionResponse, summary="Get a device action")

@@ -70,6 +70,7 @@ class Probes:
     redis: Probe[dict] = field(default_factory=Probe.not_run)  # value: runtime flag overrides {flag: enabled}
     rabbitmq: Probe[bool] = field(default_factory=Probe.not_run)
     timescale: Probe[bool] = field(default_factory=Probe.not_run)
+    ocr: Probe[str] = field(default_factory=Probe.not_run)  # value: what is missing for OCR ("" = ready)
 
 
 @dataclass(frozen=True)
@@ -541,6 +542,26 @@ def check_semantic_cache(ai: AISettings, core) -> Check:
     )
 
 
+def check_ocr(core, probes: Probes) -> Check:
+    """Photo and scanned-PDF uploads (doc: knowledge extraction): is Tesseract installed with every language pack?"""
+    title = "Document OCR"
+    if not core.KNOWLEDGE_OCR_ENABLED:
+        return Check("knowledge.ocr", title, Status.PASS, "off: photo uploads are refused, scanned PDF pages are skipped")
+    detail = f"provider {core.KNOWLEDGE_OCR_PROVIDER}, languages {core.KNOWLEDGE_OCR_LANGUAGES}"
+    probe = probes.ocr
+    if probe.skipped:
+        return Check("knowledge.ocr", title, Status.WARN, f"{detail}: not checked (--offline)", "run without --offline")
+    if not probe.reached:
+        return Check("knowledge.ocr", title, Status.WARN, f"{detail}: probe failed ({probe.error})", "check the tesseract install")
+    if probe.value:
+        return Check(
+            "knowledge.ocr", title, Status.WARN,
+            f"{detail}: {probe.value}; photo uploads get a 503 until it is fixed",
+            "use the backend image (Dockerfile installs tesseract-ocr and the language packs) or install them",
+        )
+    return Check("knowledge.ocr", title, Status.PASS, f"{detail}: ready")
+
+
 # ------------------------------------------------------------------------------------------------- the run
 
 
@@ -571,6 +592,7 @@ def run_checks(
         check_push(ai),
         check_email(core),
         check_semantic_cache(ai, core),
+        check_ocr(core, probes),
     ]
 
 

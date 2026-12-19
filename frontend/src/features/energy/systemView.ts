@@ -1,4 +1,5 @@
 import type { EnergyProfile, LiveEnergy } from '@/api/endpoints/energy'
+import { isReported } from './reported'
 
 /**
  * One source of truth for how a home's energy is presented: which parts exist for its system type, which way power
@@ -97,6 +98,20 @@ export const formatKw = (kw: number) => `${kw.toFixed(2)} kW`
 export const formatKwh = (kwh: number) => `${kwh.toFixed(Math.abs(kwh) >= 10 ? 1 : 2)} kWh`
 
 /**
+ * Energy stored in the battery right now (kWh): the inverter's figure, else state of charge × capacity, else null when
+ * the inverter reports neither. Never a fake 0.
+ */
+export function storedKwh(
+  battery: Pick<LiveEnergy['battery'], 'energy_available_kwh' | 'soc_percent'>,
+  capacityKwh: number | null | undefined,
+): number | null {
+  if (isReported(battery.energy_available_kwh)) return battery.energy_available_kwh
+  if (isReported(battery.soc_percent) && capacityKwh && capacityKwh > 0)
+    return (battery.soc_percent * capacityKwh) / 100
+  return null
+}
+
+/**
  * Hours the battery can carry the current load before it reaches the reserve.
  * `energy_available_kwh` is the TOTAL stored energy (state of charge × capacity), so the reserve must be subtracted.
  * Returns null when the inputs needed for an honest answer are missing.
@@ -110,8 +125,10 @@ export function backupHoursAboveReserve(
   minLoadKw = 0.1,
 ): number | null {
   if (!live || !profile?.battery_present || profile.battery_capacity_kwh <= 0) return null
+  const stored = storedKwh(live.battery, profile.battery_capacity_kwh)
+  if (stored === null) return null
   const reserveKwh = (profile.battery_capacity_kwh * profile.battery_minimum_soc_percent) / 100
-  const usableKwh = Math.max(0, live.battery.energy_available_kwh - reserveKwh)
+  const usableKwh = Math.max(0, stored - reserveKwh)
   return usableKwh / Math.max(minLoadKw, live.load.power_kw)
 }
 
@@ -123,7 +140,9 @@ export function hoursToFull(
   if (!live || !profile || profile.battery_capacity_kwh <= 0) return null
   const flow = batteryFlow(live)
   if (flow.state !== 'charging') return null
-  const missingKwh = Math.max(0, profile.battery_capacity_kwh - live.battery.energy_available_kwh)
+  const stored = storedKwh(live.battery, profile.battery_capacity_kwh)
+  if (stored === null) return null
+  const missingKwh = Math.max(0, profile.battery_capacity_kwh - stored)
   return missingKwh / flow.powerKw
 }
 

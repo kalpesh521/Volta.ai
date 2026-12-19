@@ -7,7 +7,6 @@ calculator. The pure parts (`compare_bill`, `meter_profile`) take plain values s
 """
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -52,7 +51,6 @@ from app.modules.energy.service import EnergyService
 from app.modules.knowledge.bills import BillFields, extract_bill_fields
 from app.modules.knowledge.enums import UserDocType
 from app.modules.knowledge.errors import KnowledgeNotFoundError
-from app.modules.knowledge.extract import extract_pages
 from app.modules.knowledge.service import KnowledgeService
 from app.modules.onboarding.enums import SystemType
 from app.modules.onboarding.models import SolarSystem
@@ -395,11 +393,8 @@ class BillingService:
         if document.doc_type != UserDocType.ELECTRICITY_BILL.value:
             raise AppError("Only an electricity bill can be checked.", code="not_a_bill")
         system = await self._system_for(user_id, document.household_id)
-        data, _, filename = self._knowledge.read_file(document)
-        try:
-            pages = await asyncio.to_thread(extract_pages, filename, data)
-        except Exception:  # an unreadable file is a result, not a server error
-            pages = []
+        # Same extraction as at upload, so a photographed or scanned bill is read with OCR here too.
+        pages = await self._knowledge.read_text_pages(document)  # an unreadable file gives no pages, not an error
         fields = extract_bill_fields("\n".join(page.text for page in pages))
         home = tariff_from_system(system)
         household = system.household_id if system else None

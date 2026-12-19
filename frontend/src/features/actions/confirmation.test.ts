@@ -89,6 +89,9 @@ describe('countdown', () => {
     expect(remainingMs('2026-12-04T09:59:00Z', now)).toBe(0)
     expect(remainingMs(null, now)).toBe(0)
     expect(remainingMs('not a date', now)).toBe(0)
+    // A zone-less server time is UTC, not the browser's local time.
+    expect(remainingMs('2026-12-04T10:01:30', now)).toBe(90_000)
+    expect(remainingMs('2026-12-04T15:31:30+05:30', now)).toBe(90_000)
   })
 
   it('maps the remaining time onto the window, clamped', () => {

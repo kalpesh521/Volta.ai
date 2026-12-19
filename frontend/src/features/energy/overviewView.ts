@@ -18,6 +18,7 @@ import {
   hasGrid,
   hoursToFull,
   isGridDown,
+  storedKwh,
   type SystemKind,
 } from './systemView'
 import { buildWeekSeries, type DayInput, type WeekBar } from './weekSeries'
@@ -120,7 +121,9 @@ export function batteryOutlook(
   if (hours * 60 < 1) return { kind: 'at_reserve', reservePct }
   if (flow.state !== 'discharging' && !isGridDown(live)) {
     const reserveKwh = (profile.battery_capacity_kwh * reservePct) / 100
-    return { kind: 'holding', aboveReserveKwh: Math.max(0, live.battery.energy_available_kwh - reserveKwh), reservePct }
+    // backupHoursAboveReserve already returned null when the stored energy is unknown.
+    const stored = storedKwh(live.battery, profile.battery_capacity_kwh) ?? reserveKwh
+    return { kind: 'holding', aboveReserveKwh: Math.max(0, stored - reserveKwh), reservePct }
   }
   return { kind: 'lasts', hours, until: hours <= 24 ? clockAfter(hours, now, timeZone) : null, reservePct }
 }

@@ -11,6 +11,7 @@ docs/
 ├── onboarding.md              Post-signup solar wizard
 ├── simulator.md               Tick physics + live dashboard
 ├── telemetry_ingest.md        RabbitMQ → worker → Timescale + Redis
+├── inverter-connectors.md     Real inverters (SolarEdge, Fronius, webhook) → normalizer → ingest
 ├── ai_architecture.md         AI assistant design (LangChain + LangGraph)
 ├── ai_implementation_report.md  What was built, setup, evals, cost
 ├── auth.html · onboarding.html · simulator.html · telemetry-ingest.html

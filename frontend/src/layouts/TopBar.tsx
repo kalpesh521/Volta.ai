@@ -5,6 +5,7 @@ import { BrandMark } from '@/components/app/Brand'
 import { FreshnessBadge } from '@/components/app/FreshnessBadge'
 import { WeatherChip } from '@/components/app/WeatherChip'
 import { BellIcon, LogoutIcon, MoonIcon, SearchIcon, SunIcon } from '@/components/ui/icons'
+import { PendingActionsIndicator } from '@/features/actions/components/PendingActions'
 import { selectUser } from '@/features/auth/authSlice'
 import { useSession } from '@/features/auth/sessionContext'
 import { HomeSwitcher } from '@/features/household/HomeSwitcher'
@@ -46,6 +47,8 @@ export function TopBar() {
         />
       </form>
       <div className="flex-1" />
+      {/* First after the spacer, so appearing or disappearing never moves the controls to its right. */}
+      <PendingActionsIndicator />
       <HomeSwitcher />
       <FreshnessBadge />
       <WeatherChip className="hidden md:inline-flex" />

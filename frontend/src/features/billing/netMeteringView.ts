@@ -25,7 +25,15 @@ export type NetMeteringView =
       notes: string[]
     }
 
-/** What the Bills page shows for the net-metering bank. Never invents a figure: missing values show as "—". */
+/**
+ * Whether the net-metering card is worth showing. A home without a grid tariff has nothing to bank, so the card
+ * is hidden rather than explaining an empty one; while loading (no data yet) it is shown with a skeleton.
+ */
+export function isNetMeteringShown(data: Pick<NetMetering, 'applicable' | 'settlement_mode'> | undefined) {
+  return !(data && !data.applicable && data.settlement_mode == null)
+}
+
+/** What the Bills & documents page shows for the net-metering bank. Never invents a figure: missing as "—". */
 export function netMeteringView(data: NetMetering): NetMeteringView {
   const cycle = data.this_cycle
   if (!data.applicable || !cycle || !data.cycle || data.banked_kwh_now == null) {

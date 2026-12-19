@@ -65,6 +65,12 @@ class KnowledgeDocument(Base):
     # Ingest-side safety summary, shown to the reviewer (tracker 3.8).
     quarantined_chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     masked_value_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # How the text was read (text | ocr | mixed) and how well (good | low). `ocr_confidence` is the mean Tesseract
+    # word confidence (0-100) over the OCR'd pages, null when nothing was OCR'd.
+    extraction_method: Mapped[str] = mapped_column(String(8), nullable=False, default="text", server_default="text")
+    extraction_quality: Mapped[str] = mapped_column(String(8), nullable=False, default="good", server_default="good")
+    ocr_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ocr_page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), default=_utcnow, nullable=False
     )

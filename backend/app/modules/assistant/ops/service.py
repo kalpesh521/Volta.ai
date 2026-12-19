@@ -54,9 +54,11 @@ class HomeOpsService:
         surplus = round(live.solar.power_kw - live.load.power_kw, 3)
         profile = build_simulator_profile(system)
         reserve = profile.battery_minimum_soc_percent
+        # None SoC = the inverter does not report it: no backup estimate rather than one built on a guess.
+        soc = live.battery.soc_percent if profile.battery_present and live.battery is not None else None
         usable = None
-        if profile.battery_present and live.battery is not None:
-            usable = profile.battery_capacity_kwh * max(0.0, live.battery.soc_percent - reserve) / 100.0
+        if soc is not None:
+            usable = profile.battery_capacity_kwh * max(0.0, soc - reserve) / 100.0
         devices = [
             DeviceOption(
                 device=item.device_type,
@@ -67,7 +69,6 @@ class HomeOpsService:
             )
             for item in live.devices
         ]
-        soc = float(live.battery.soc_percent) if profile.battery_present and live.battery is not None else None
         return RecommendationOut(
             surplus_kw=surplus,
             backup_hours=estimate_backup_hours(usable_kwh=usable, load_kw=live.load.power_kw),
@@ -198,7 +199,7 @@ class HomeOpsService:
     async def evaluate(self, system: SolarSystem, user_id: uuid.UUID) -> list[AutomationResult]:
         live = await self._live(system)
         surplus = None if live is None else round(live.solar.power_kw - live.load.power_kw, 3)
-        soc = None if live is None or live.battery is None else float(live.battery.soc_percent)
+        soc = None if live is None or live.battery is None else live.battery.soc_percent
         rules = await self._db.execute(
             select(AutomationRule).where(
                 AutomationRule.user_id == user_id,

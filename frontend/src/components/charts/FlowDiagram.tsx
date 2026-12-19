@@ -1,5 +1,6 @@
 import { useReducedMotion } from 'motion/react'
 import type { LiveEnergy } from '@/api/endpoints/energy'
+import { isReported, percentOrDash } from '@/features/energy/reported'
 import { formatNumber } from '@/lib/format'
 
 type Node = {
@@ -32,7 +33,8 @@ export function FlowDiagram({ live, compact = false }: { live: LiveEnergy | unde
   const home = live?.load.power_kw ?? 0
   const charge = (live?.battery.charge_power_kw ?? 0) - (live?.battery.discharge_power_kw ?? 0)
   const grid = (live?.grid.import_power_kw ?? 0) - (live?.grid.export_power_kw ?? 0)
-  const soc = live?.battery.soc_percent ?? 0
+  // null = not reported by the inverter: no fill and a dash, never an empty battery.
+  const soc = live && isReported(live.battery.soc_percent) ? live.battery.soc_percent : null
   const on = (kw: number) => Math.abs(kw) > 0.02
 
   const nodes: Node[] = [
@@ -58,7 +60,7 @@ export function FlowDiagram({ live, compact = false }: { live: LiveEnergy | unde
       x: 340,
       color: '#FF6A13',
       value: `${charge >= 0 ? '+' : ''}${formatNumber(charge, 2)} kW`,
-      caption: live ? `${Math.round(soc)}%` : undefined,
+      caption: live ? percentOrDash(soc) : undefined,
       active: on(charge),
     },
     {
@@ -159,7 +161,7 @@ export function FlowDiagram({ live, compact = false }: { live: LiveEnergy | unde
               <rect x="-5" y="-7" width="10" height="16" rx="1" />
             </clipPath>
           )}
-          {node.key === 'battery' && (
+          {node.key === 'battery' && soc !== null && (
             <rect
               x="-5"
               y={-7 + 16 * (1 - soc / 100)}

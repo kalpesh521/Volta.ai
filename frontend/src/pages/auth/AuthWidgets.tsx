@@ -1,11 +1,14 @@
 import { authApi } from '@/api/endpoints/auth'
 import { authContent } from '@/content/auth'
+import { rememberReturnTo } from '@/lib/navigation'
 
-export function GoogleButton({ label }: { label?: string }) {
+/** `next` is where to land after Google sign-in; it survives the round trip via `rememberReturnTo`. */
+export function GoogleButton({ label, next = null }: { label?: string; next?: string | null }) {
   const t = authContent.common
   return (
     <a
       href={authApi.googleLoginUrl()}
+      onClick={() => rememberReturnTo(next)}
       className="flex h-11 w-full items-center justify-center gap-2.5 rounded-[10px] border border-line-strong bg-surface text-[14px] font-medium text-ink transition-colors hover:border-silver hover:bg-surface-2/40"
     >
       <svg viewBox="0 0 24 24" className="size-4" aria-hidden>

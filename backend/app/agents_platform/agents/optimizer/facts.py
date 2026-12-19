@@ -100,8 +100,10 @@ def build_facts(result: OptimizationResult) -> dict[str, Any]:
     }
     if battery:
         facts["battery"] = battery
-        facts["final_battery_soc_percent"] = _pct(totals.final_soc_percent or 0.0)
-        facts["baseline_final_battery_soc_percent"] = _pct(base.final_soc_percent or 0.0)
+        facts["final_battery_soc_percent"] = None if totals.final_soc_percent is None else _pct(totals.final_soc_percent)
+        facts["baseline_final_battery_soc_percent"] = (
+            None if base.final_soc_percent is None else _pct(base.final_soc_percent)
+        )
     return facts
 
 

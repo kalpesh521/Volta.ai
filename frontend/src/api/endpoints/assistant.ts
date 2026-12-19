@@ -8,9 +8,39 @@ export type AnswerBody = {
   data_time: string | null
 }
 
+export type ActionStatus =
+  | 'rejected'
+  | 'awaiting_confirmation'
+  | 'expired'
+  | 'cancelled'
+  | 'queued'
+  | 'applied'
+  | 'failed'
+
+/** Where a proposal came from: Ask Suryaa in the app, or an outside AI assistant connected over MCP. */
+export type ActionOrigin = 'app' | 'mcp'
+
+/** A document the outside assistant read before asking (MCP only; see docs/multi-agent/23-mcp-server.md §3). */
+export type ProvenanceSource = {
+  kind: string
+  ref: string
+  title: string
+  page: number | null
+  trust: 'trusted' | 'untrusted'
+}
+
+/** The provenance gate's verdict on an MCP proposal: `warn` means the request may have been planted by a document. */
+export type ActionProvenance = {
+  verdict: 'allow' | 'warn'
+  reasons: string[]
+  sources: ProvenanceSource[]
+}
+
+export type ActionAuditEntry = { event: string; command_id: string | null; created_at: string }
+
 export type ActionProposal = {
   proposal_id: string
-  status: 'rejected' | 'awaiting_confirmation' | 'expired' | 'cancelled' | 'queued' | 'applied' | 'failed'
+  status: ActionStatus
   device: string | null
   command: string | null
   duration_minutes: number | null
@@ -20,6 +50,25 @@ export type ActionProposal = {
   checks: Record<string, 'pass' | 'fail' | 'not_applicable' | 'blocked' | 'off'>
   message: string
   expires_at: string | null
+  // The fields below are optional on the wire: older responses (and chat answers) leave them out.
+  /** Defaults to 'app' when absent. */
+  origin?: ActionOrigin
+  /** The MCP client's name, e.g. "claude-desktop". */
+  origin_client?: string | null
+  /** The request as it was written. */
+  request_text?: string | null
+  /** MCP proposals only. */
+  provenance?: ActionProvenance | null
+  created_at?: string | null
+  audit?: ActionAuditEntry[]
+}
+
+export type ListActionsParams = {
+  /** Only this status; `awaiting_confirmation` returns only rows that can still be confirmed. Omit for any status. */
+  status?: ActionStatus
+  /** 1..50 on the server. */
+  limit?: number
+  householdId?: string | null
 }
 
 export type SupervisorResponse = {
@@ -134,6 +183,13 @@ export const assistantApi = {
     request<void>(`/v2/assistant/memory/${id}`, { method: 'DELETE', query: homeQuery(householdId) }),
   clearMemory: (householdId?: string | null) =>
     request<{ deleted: number }>('/v2/assistant/memory', { method: 'DELETE', query: homeQuery(householdId) }),
+  /** The caller's device actions, newest first, from any source (Ask Suryaa or an MCP assistant). */
+  listActions: ({ status, limit, householdId }: ListActionsParams = {}) =>
+    request<ActionProposal[]>('/assistant/actions', {
+      query: { status, limit, household_id: householdId },
+    }),
+  getAction: (proposalId: string, householdId?: string | null) =>
+    request<ActionProposal>(`/assistant/actions/${proposalId}`, { query: homeQuery(householdId) }),
   /** `householdId` is the home the proposal was made for (the server also accepts any of the caller's homes). */
   confirmAction: (proposalId: string, confirmed: boolean, householdId?: string | null) =>
     request<ActionProposal>(`/assistant/actions/${proposalId}/confirm`, {

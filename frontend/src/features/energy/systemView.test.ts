@@ -8,6 +8,7 @@ import {
   formatKwh,
   gridFlow,
   hoursToFull,
+  storedKwh,
   systemKind,
 } from './systemView'
 
@@ -115,5 +116,36 @@ describe('formatting', () => {
     expect(formatKwh(5.244)).toBe('5.24 kWh')
     expect(formatKwh(21.44)).toBe('21.4 kWh')
     expect(clockAfter(2, new Date('2026-11-29T14:00:00Z'), 'Asia/Kolkata')).toBe('21:30')
+  })
+})
+
+describe('battery values the inverter does not report (null)', () => {
+  const profile = { battery_present: true, battery_capacity_kwh: 10, battery_minimum_soc_percent: 20 }
+  const unreported = (over: { charge?: number; discharge?: number; soc?: number | null }) => {
+    const reading = live({ charge: over.charge, discharge: over.discharge })
+    return {
+      ...reading,
+      battery: { ...reading.battery, energy_available_kwh: null, soh_percent: null, soc_percent: over.soc ?? null },
+    }
+  }
+
+  it('storedKwh never turns null into 0: inverter figure, else level × capacity, else null', () => {
+    expect(storedKwh({ energy_available_kwh: 4, soc_percent: null }, 10)).toBe(4)
+    expect(storedKwh({ energy_available_kwh: null, soc_percent: 60 }, 10)).toBe(6)
+    expect(storedKwh({ energy_available_kwh: null, soc_percent: null }, 10)).toBeNull()
+    expect(storedKwh({ energy_available_kwh: null, soc_percent: 60 }, 0)).toBeNull()
+  })
+
+  it('gives no backup or time-to-full estimate instead of "0 h"', () => {
+    expect(backupHoursAboveReserve(unreported({ discharge: 1 }), profile)).toBeNull()
+    expect(hoursToFull(unreported({ charge: 2 }), profile)).toBeNull()
+  })
+
+  it('falls back to the reported level when only the stored energy is missing', () => {
+    expect(backupHoursAboveReserve(unreported({ discharge: 1, soc: 60 }), profile)).toBeCloseTo(4)
+  })
+
+  it('still reports the battery direction from its power, which most inverters do send', () => {
+    expect(batteryFlow(unreported({ charge: 1.5 }))).toEqual({ state: 'charging', powerKw: 1.5 })
   })
 })

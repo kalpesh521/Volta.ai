@@ -23,7 +23,11 @@ from app.agents_platform.erasure import ERASED, KEPT, NOT_PERSONAL, UserDataEras
 from app.agents_platform.history.models import AssistantFeedback, AssistantMessage
 from app.agents_platform.memory_store.models import UserMemoryItem
 from app.agents_platform.memory_store.service import MemoryService
+from app.connectors.models import HomeDataConnection
 from app.core.database import Base
+from app.mcp_server.audit import ToolCallRecord, ToolOutcome
+from app.mcp_server.audit_models import McpToolCall
+from app.mcp_server.oauth.models import McpOAuthClient, McpOAuthGrant, McpOAuthRefreshToken
 from app.models.auth_provider import AuthProvider
 from app.models.email_verification_token import EmailVerificationToken
 from app.models.password_reset_token import PasswordResetToken
@@ -119,6 +123,7 @@ async def populate(db, p: Person, storage: DocumentStorage) -> None:
     db.add(HomeAlertState(household_id=home, state={"low_battery": {"armed": False}}))
     db.add(NotificationPreference(user_id=uid, categories={"updates": {"in_app": True, "email": False}}, quiet_start="22:00", quiet_end="07:00"))
     db.add(AutomationHomeSettings(household_id=home, paused=True, paused_at=NOW))
+    db.add(HomeDataConnection(household_id=home, provider="webhook", webhook_token_hash=uuid.uuid4().hex * 2))
     db.add(DeviceCommandOutbox(command_id=f"cmd-{p.key}", household_id=home, user_id=uid, payload_json="{}"))
     db.add(DeviceOverride(household_id=home, device="water_heater", command="on", command_id=f"cmd-{p.key}", proposal_id=p.proposal_id))
     db.add(ActionProposal(id=p.proposal_id, user_id=uid, household_id=home, question="Run the water heater now.", status="queued"))
@@ -143,6 +148,20 @@ async def populate(db, p: Person, storage: DocumentStorage) -> None:
     db.add(PasswordResetToken(user_id=uid, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
     db.add(EmailVerificationToken(user_id=uid, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
     db.add(SupportRequest(reference=new_reference(), user_id=uid, name="T", email=p.user.email, topic="general", subject="Help", message="Please help with my bill."))
+    db.add(
+        ToolCallRecord.from_call(
+            created_at=NOW, user_id=uid, household_id=home, client_id="claude-desktop", client_name=None, token_id=f"jti-{p.key}",
+            tool="search_knowledge", outcome=ToolOutcome.OK, error_code=None, duration_ms=12, arguments={"query": "my bill"},
+        ).to_row()
+    )
+    oauth_client = McpOAuthClient(
+        client_id=f"client-{p.key}", client_name="Claude", redirect_uris=["http://127.0.0.1:1/cb"],
+        grant_types=["authorization_code", "refresh_token"], scope="energy:read", token_endpoint_auth_method="none",
+    )
+    grant = McpOAuthGrant(id=uuid.uuid4(), user_id=uid, household_id=home, client_id=oauth_client.client_id, scopes="energy:read")
+    db.add(oauth_client)
+    db.add(grant)
+    db.add(McpOAuthRefreshToken(grant_id=grant.id, token_hash=uuid.uuid4().hex * 2, expires_at=NOW + timedelta(days=1)))
     await db.flush()
 
 
@@ -161,6 +180,7 @@ def owned(p: Person) -> dict[str, tuple]:
         "notification_preferences": (NotificationPreference, NotificationPreference.user_id == uid),
         "assistant_feedback": (AssistantFeedback, AssistantFeedback.user_id == uid),
         "automation_home_settings": (AutomationHomeSettings, AutomationHomeSettings.household_id.in_(home)),
+        "home_data_connections": (HomeDataConnection, HomeDataConnection.household_id.in_(home)),
         "assistant_conversations": (AssistantConversation, AssistantConversation.user_id == uid),
         "assistant_messages": (AssistantMessage, AssistantMessage.user_id == uid),
         "device_command_outbox": (DeviceCommandOutbox, DeviceCommandOutbox.user_id == uid),
@@ -175,6 +195,12 @@ def owned(p: Person) -> dict[str, tuple]:
         "grid_configs": (GridConfig, GridConfig.system_id == p.system_id),
         "tracked_appliances": (TrackedAppliance, TrackedAppliance.system_id == p.system_id),
         "support_requests": (SupportRequest, SupportRequest.user_id == uid),
+        "mcp_tool_calls": (McpToolCall, McpToolCall.user_id == uid),
+        "mcp_oauth_grants": (McpOAuthGrant, McpOAuthGrant.user_id == uid),
+        "mcp_oauth_refresh_tokens": (
+            McpOAuthRefreshToken,
+            McpOAuthRefreshToken.grant_id.in_(select(McpOAuthGrant.id).where(McpOAuthGrant.user_id == uid)),
+        ),
         "auth_providers": (AuthProvider, AuthProvider.user_id == uid),
         "refresh_tokens": (RefreshToken, RefreshToken.user_id == uid),
         "password_reset_tokens": (PasswordResetToken, PasswordResetToken.user_id == uid),

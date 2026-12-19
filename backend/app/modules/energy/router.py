@@ -23,6 +23,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 
+from app.connectors.service import households_with_live_connection
 from app.core.config import settings
 from app.core.deps import get_current_user
 from app.core.rate_limit import limiter
@@ -96,8 +97,10 @@ async def list_onboarding_profiles(
     repo: OnboardingRepository = Depends(get_onboarding_repository),
 ) -> SimulatorProfileListOut:
     systems = await repo.get_completed_systems()
+    # Homes fed by a real inverter connection are left off, so two producers never write the same household.
+    connected = await households_with_live_connection(repo.db)
     return SimulatorProfileListOut(
-        profiles=[build_simulator_profile(system) for system in systems]
+        profiles=[build_simulator_profile(system) for system in systems if system.household_id not in connected]
     )
 
 

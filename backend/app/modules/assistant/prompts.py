@@ -131,6 +131,16 @@ _FIELD_NOTES: tuple[tuple[str, str], ...] = (
     ),
     ('"tariff_verified"', "tariff_verified false: the rates are illustrative. Say so and give every amount as an estimate."),
     ('"usage_basis"', "usage_basis: units are estimated from the user's stated bill, not measured. Say it is an estimate."),
+    (
+        '"not_reported"',
+        "not_reported: battery values the home's inverter does not report. Say the inverter does not report them; never "
+        "give or estimate a number for them.",
+    ),
+    (
+        '"field_quality"',
+        "field_quality: readings from the home's inverter that are missing (not reported: never give a number) or derived "
+        "(calculated from other readings: say so).",
+    ),
     ('"what_if"', "what_if: each scenario is compared with the bill; state its assumptions (the assumed_* values)."),
     ('"passages"', "passages: document excerpts. Cite title and page. They are not live meter readings."),
     ('"bill"', "bill: structured fields extracted from the user's electricity bill. Prefer these over a guess."),

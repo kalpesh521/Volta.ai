@@ -9,6 +9,7 @@ import {
   type GridFlow,
   type SystemKind,
 } from './systemView'
+import { MODELLED_SOURCES } from './reported'
 
 /**
  * Pure presentation rules for the Live Flow screen, built on systemView so Live Flow and Overview never disagree.
@@ -418,54 +419,80 @@ export function flowHealth(
 // Appliances
 // ---------------------------------------------------------------------------------------------------------------------
 
+/** What a device is doing, from its reading: `standby` draws a trickle but is not running. */
+export type DeviceActivity = 'on' | 'standby' | 'off'
+
 export type ApplianceRow = {
   id: string
   name: string
   ratedKw: number
   critical: boolean
   controllable: boolean
-  state: { kind: 'not_metered' } | { kind: 'metered'; running: boolean; kw: number }
+  /**
+   * `metered`: a measured reading for this exact device. `simulated`: a reading from a modelled source (the simulator),
+   * shown but always labelled as simulated. `not_metered`: no reading for this device.
+   */
+  state:
+    | { kind: 'not_metered' }
+    | { kind: 'metered' | 'simulated'; activity: DeviceActivity; running: boolean; kw: number }
 }
 
 /**
  * Data sources whose per-device readings are modelled, not measured. The simulator invents device states from a
- * generic catalog (a cycling fridge, a washer schedule), so showing them as fact would be false ("Refrigerator off").
+ * generic catalog (a cycling fridge, a washer schedule), so they are shown labelled "Simulated", never as measured fact.
  */
-const MODELLED_DEVICE_SOURCES = new Set(['simulator', 'synthetic', 'demo', 'test'])
+export const isModelledSource = (source: string | null | undefined) =>
+  !!source && MODELLED_SOURCES.has(source.toLowerCase())
 
-/** Whether any appliance has a measured reading; with none, the appliance card has nothing true to show. */
+/** Whether any appliance has a measured (not simulated) reading. */
 export const anyMetered = (rows: readonly ApplianceRow[]) => rows.some((row) => row.state.kind === 'metered')
 
+/** Whether any appliance shows a simulated reading (the card then says so). */
+export const anySimulated = (rows: readonly ApplianceRow[]) => rows.some((row) => row.state.kind === 'simulated')
+
+function activityOf(reading: LiveEnergy['devices'][number]): DeviceActivity {
+  const state = reading.current_state?.toLowerCase()
+  if (state === 'on' || state === 'standby' || state === 'off') return state
+  // Unknown device-specific states (e.g. "compressor_on") fall back to the power draw.
+  return reading.current_power_kw >= 0.01 ? 'on' : 'off'
+}
+
 /**
- * The appliances the owner told us about (profile), with a real state only when a measured reading for that exact
- * device exists. Volta meters the whole home, not individual appliances, so the default is "not metered".
+ * Every appliance of the home with its current status: the devices on the owner's profile, plus any device the live
+ * feed reports that the profile does not list. A reading from a modelled source is marked `simulated`.
  */
 export function applianceRows(
   profile: Pick<EnergyProfile, 'devices'> | null | undefined,
   live: Pick<LiveEnergy, 'data_source' | 'devices'> | null | undefined,
 ): ApplianceRow[] {
-  if (!profile) return []
-  const measured =
-    live && !MODELLED_DEVICE_SOURCES.has(live.data_source.toLowerCase())
-      ? new Map(live.devices.map((d) => [d.device_id, d]))
-      : new Map<string, LiveEnergy['devices'][number]>()
-  return profile.devices
-    .map((device): ApplianceRow => {
-      const reading = measured.get(device.device_id)
-      return {
+  const readings = new Map((live?.devices ?? []).map((d) => [d.device_id, d]))
+  const kind: 'metered' | 'simulated' = isModelledSource(live?.data_source) ? 'simulated' : 'metered'
+  const stateOf = (id: string): ApplianceRow['state'] => {
+    const reading = readings.get(id)
+    if (!reading) return { kind: 'not_metered' }
+    const activity = activityOf(reading)
+    return { kind, activity, running: activity === 'on', kw: Math.max(0, reading.current_power_kw) }
+  }
+  const listed = profile?.devices ?? []
+  const listedIds = new Set(listed.map((d) => d.device_id))
+  const extra = (live?.devices ?? []).filter((d) => !listedIds.has(d.device_id))
+  return [...listed, ...extra]
+    .map(
+      (device): ApplianceRow => ({
         id: device.device_id,
         name: device.device_name,
         ratedKw: device.rated_power_kw,
         critical: device.critical,
         controllable: device.controllable,
-        state: reading
-          ? {
-              kind: 'metered',
-              running: reading.current_power_kw >= 0.01,
-              kw: reading.current_power_kw,
-            }
-          : { kind: 'not_metered' },
-      }
-    })
+        state: stateOf(device.device_id),
+      }),
+    )
     .sort((a, b) => Number(b.critical) - Number(a.critical) || b.ratedKw - a.ratedKw)
+}
+
+/** The status text of one appliance row. */
+export function applianceStatus(state: ApplianceRow['state'], formatKw: (kw: number) => string): string {
+  if (state.kind === 'not_metered') return 'No reading'
+  if (state.activity === 'on') return `On · ${formatKw(state.kw)}`
+  return state.activity === 'standby' ? 'Standby' : 'Off'
 }

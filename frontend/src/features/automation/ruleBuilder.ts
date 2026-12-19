@@ -33,7 +33,15 @@ export type RuleDraft = {
   window: TimeWindow | null
 }
 
-export type HomeSystem = { kind: SystemKind; batteryReserve: number }
+export type HomeSystem = {
+  kind: SystemKind
+  batteryReserve: number
+  /**
+   * False when the home has a battery but its inverter does not report the battery level (live `soc_percent` is
+   * null): no rule can then depend on the level. Omitted = reported.
+   */
+  socReported?: boolean
+}
 
 export type BuilderDevice = {
   id: string
@@ -75,9 +83,13 @@ export function systemKind(systemType: string | null | undefined, batteryPresent
 
 export const hasBattery = (kind: SystemKind) => kind !== 'on_grid'
 
-/** Triggers a home can use: battery triggers need a battery. */
-export const availableTriggers = (kind: SystemKind): TriggerKind[] =>
-  hasBattery(kind) ? ['surplus', 'battery_above', 'battery_below'] : ['surplus']
+/** A battery home whose inverter reports the battery level: only then can a rule use it. */
+export const usesBatteryLevel = (system: Pick<HomeSystem, 'kind' | 'socReported'>) =>
+  hasBattery(system.kind) && system.socReported !== false
+
+/** Triggers a home can use: battery triggers need a battery whose level the inverter reports. */
+export const availableTriggers = (kind: SystemKind, socReported = true): TriggerKind[] =>
+  usesBatteryLevel({ kind, socReported }) ? ['surplus', 'battery_above', 'battery_below'] : ['surplus']
 
 /** A device's rated power as a usable threshold: at least 0.1 kW (a 0 kW threshold is always true), 2 decimals. */
 export const surplusKw = (device: BuilderDevice | undefined) =>
@@ -88,7 +100,7 @@ export const surplusKw = (device: BuilderDevice | undefined) =>
 const compare = (metric: string, op: '>=' | '<=', value: number): Condition => ({ kind: 'compare', metric, op, value })
 
 export function buildTrigger(draft: RuleDraft, system: HomeSystem, device: BuilderDevice | undefined): Condition {
-  const trigger = hasBattery(system.kind) ? draft.trigger : 'surplus'
+  const trigger = usesBatteryLevel(system) ? draft.trigger : 'surplus'
   if (trigger === 'battery_above') return compare('battery.soc_percent', '>=', draft.socThreshold)
   if (trigger === 'battery_below') return compare('battery.soc_percent', '<=', draft.socThreshold)
   const kw = surplusKw(device)
@@ -97,6 +109,8 @@ export function buildTrigger(draft: RuleDraft, system: HomeSystem, device: Build
     system.kind === 'hybrid'
       ? compare('surplus.export_and_charge_kw', '>=', kw)
       : compare('surplus.solar_minus_load_kw', '>=', kw)
+  // Without a reported level the floor could never be checked (the server rejects the metric), so it is left out.
+  if (!usesBatteryLevel(system)) return spare
   return { kind: 'all', conditions: [spare, compare('battery.soc_percent', '>=', draft.socFloor)] }
 }
 
@@ -165,7 +179,7 @@ export function buildRule(
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 export function describeTrigger(draft: RuleDraft, system: HomeSystem, device: BuilderDevice | undefined): string {
-  const trigger = hasBattery(system.kind) ? draft.trigger : 'surplus'
+  const trigger = usesBatteryLevel(system) ? draft.trigger : 'surplus'
   if (trigger === 'battery_above') return `the battery is at ${draft.socThreshold}% or more`
   if (trigger === 'battery_below') return `the battery is at ${draft.socThreshold}% or less`
   const kw = `${surplusKw(device)} kW`
@@ -174,6 +188,7 @@ export function describeTrigger(draft: RuleDraft, system: HomeSystem, device: Bu
     system.kind === 'hybrid'
       ? `spare solar (export plus battery charging) is at least ${kw}`
       : `solar exceeds your home's use by at least ${kw}`
+  if (!usesBatteryLevel(system)) return spare
   return `${spare} and the battery is at ${draft.socFloor}% or more`
 }
 

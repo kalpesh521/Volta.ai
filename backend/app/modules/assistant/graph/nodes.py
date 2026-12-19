@@ -158,6 +158,7 @@ def analyze(state: AssistantState, runtime: Runtime[AssistantRuntime]) -> dict[s
         context.data_time,
         now=ctx.now(),
         threshold_seconds=ctx.settings.AI_STALE_DATA_SECONDS,
+        data_source=context.live_energy.data_source if context.live_energy else None,
     )
     appliance = ApplianceType(state["appliance"]) if state.get("appliance") else None
     bundle = run_analytics(

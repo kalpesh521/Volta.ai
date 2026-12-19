@@ -9,6 +9,13 @@ import {
   hasGrid,
   type SystemKind,
 } from '@/features/energy/systemView'
+import { isReported, percentOrDash } from '@/features/energy/reported'
+
+/** A home of unknown kind has a battery when the inverter reports one (stored energy or a level above zero). */
+const reportsBattery = (battery: LiveEnergy['battery']) =>
+  battery.status.toLowerCase() !== 'unavailable' &&
+  ((isReported(battery.energy_available_kwh) && battery.energy_available_kwh > 0) ||
+    (isReported(battery.soc_percent) && battery.soc_percent > 0))
 
 /** `detail` is a second, smaller line (e.g. the battery's state under its charge). */
 export type ContextRow = { label: string; value: string; detail?: string }
@@ -21,11 +28,17 @@ export function liveContextRows(live: LiveEnergy | undefined, kind: SystemKind |
   if (!live) return []
   const rows: ContextRow[] = [{ label: 'Solar', value: formatKw(live.solar.power_kw) }]
   // Unknown kind: show the battery only when the inverter reports one.
-  if (hasBattery(kind) || (kind === null && live.battery.energy_available_kwh > 0)) {
+  // A null level means the inverter does not report it: show a dash, never 0%.
+  if (hasBattery(kind) || (kind === null && reportsBattery(live.battery))) {
     const flow = batteryFlow(live)
     const state =
       flow.state === 'idle' ? 'Idle' : `${BATTERY_STATE_LABEL[flow.state]} ${formatKw(flow.powerKw)}`
-    rows.push({ label: 'Battery', value: `${Math.round(live.battery.soc_percent)}%`, detail: state })
+    const soc = live.battery.soc_percent
+    rows.push({
+      label: 'Battery',
+      value: percentOrDash(soc),
+      detail: isReported(soc) ? state : `${state} · level not reported by your inverter`,
+    })
   }
   rows.push({ label: 'Home load', value: formatKw(live.load.power_kw) })
   if (hasGrid(kind) || kind === null) {

@@ -6,6 +6,7 @@ export const STALE_AFTER_MS = 5 * 60_000
 /** The weather feed updates hourly; older than this it is stale. */
 export const WEATHER_STALE_AFTER_MS = 2 * 60 * 60_000
 
+/** "partial" (a real inverter that reports some values, not all) is healthy; only these mean broken data. */
 const UNHEALTHY_QUALITY = new Set(['missing', 'disconnected', 'degraded'])
 const BATTERY_FAULT_STATES = new Set(['fault', 'error', 'disconnected', 'offline'])
 
@@ -46,6 +47,9 @@ export function dataSources(
   else if (live?.battery.fault_code) battery = { name: 'Battery', state: 'fault', detail: `Code ${live.battery.fault_code}` }
   else if (live && BATTERY_FAULT_STATES.has(live.battery.status.toLowerCase()))
     battery = { name: 'Battery', state: 'fault', detail: live.battery.status }
+  // A level the inverter does not report is not a fault and never a low battery: the source is fine, just partial.
+  else if (fresh && live && live.battery.soc_percent === null)
+    battery = { name: 'Battery', state: 'ok', detail: 'Level not reported' }
   else battery = { name: 'Battery', state: fresh ? 'ok' : 'stale' }
 
   const meter: DataSource =

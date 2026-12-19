@@ -16,6 +16,7 @@ from app.core.metrics import track_ws_connection
 from app.core.cors import is_allowed_origin
 from app.core.database import AsyncSessionLocal
 from app.core.security import TokenType, decode_token
+from app.modules.assistant.domain.freshness import stale_threshold_seconds
 from app.modules.auth.repositories.user_repository import UserRepository
 from app.modules.energy.schemas import _HOUSEHOLD_ID_PATTERN, TelemetryRecord
 from app.modules.energy.service import stamp_onboarding_place, to_live
@@ -31,6 +32,7 @@ _LEGACY_HOUSEHOLDS = frozenset({"home_001"})
 
 # The snapshot sent on (re)connect is the last stored tick, which can be hours old
 # (read back from Timescale). Older than this, it is flagged so no client shows it as live.
+# A real connector polls every 5-15 min, so its ticks get the wider `stale_threshold_seconds` window.
 SNAPSHOT_STALE_AFTER = timedelta(minutes=2)
 
 
@@ -40,13 +42,14 @@ def telemetry_frame(
     """
     One `telemetry` message. `snapshot` marks the replay of the stored latest
     tick on connect; `stale` is true when that tick is older than
-    SNAPSHOT_STALE_AFTER. Pushed ticks are fresh by construction.
+    SNAPSHOT_STALE_AFTER (widened for a real connector's source). Pushed ticks are fresh by construction.
 
     `record` duplicates `live` and is kept only for the static energy console
     (public/energy-console.html), which still reads it; the React app reads `live`.
     """
     at = now or datetime.now(timezone.utc)
-    stale = snapshot and at - record.timestamp > SNAPSHOT_STALE_AFTER
+    limit = stale_threshold_seconds(record.data_source, int(SNAPSHOT_STALE_AFTER.total_seconds()))
+    stale = snapshot and (at - record.timestamp).total_seconds() > limit
     return {
         "type": "telemetry",
         "snapshot": snapshot,

@@ -254,6 +254,10 @@ async def test_the_export_holds_everything_of_the_user_and_nothing_of_anyone_els
     assert data["recommendations"] and data["reports"] and data["notifications"]
     assert data["device_actions"][0]["id"] == me.proposal_id
     assert data["support_requests"][0]["subject"] == "Help"
+    [activity] = data["ai_client_activity"]
+    assert activity["household_id"] == me.household_id and activity["tool"] == "search_knowledge"
+    assert activity["arg_keys"] == ["query"] and len(activity["args_digest"]) == 64
+    assert "my bill" not in json.dumps(activity)  # the call's arguments are never stored, so never exported
 
 
 async def test_the_export_needs_a_signed_in_user(client: AsyncClient):

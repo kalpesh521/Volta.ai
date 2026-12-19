@@ -1,5 +1,6 @@
-import { createBrowserRouter, type RouteObject } from 'react-router'
+import { createBrowserRouter, redirect, type RouteObject } from 'react-router'
 import { RedirectIfAuthed, RequireAdmin, RequireAuth, RequireOnboarded } from '@/features/auth/guards'
+import { LEGACY_BILLS_REDIRECT } from '@/features/documents/library'
 import { RouteError } from './RouteError'
 
 const page = (load: () => Promise<{ default: React.ComponentType }>): Pick<RouteObject, 'lazy'> => ({
@@ -52,6 +53,8 @@ export const router = createBrowserRouter([
         element: <RequireAuth />,
         children: [
           { path: '/onboarding/:step?', ...page(() => import('@/pages/onboarding/OnboardingPage')) },
+          // OAuth consent for AI apps: signed-in only, outside the app shell (it lists the user's homes itself).
+          { path: '/oauth/consent', ...page(() => import('@/pages/oauth/ConsentPage')) },
           {
             element: <RequireOnboarded />,
             children: [
@@ -63,15 +66,17 @@ export const router = createBrowserRouter([
                   { path: 'flow', ...page(() => import('@/pages/app/LiveFlowPage')) },
                   { path: 'suryaa', ...page(() => import('@/pages/app/SuryaaPage')) },
                   { path: 'insights', ...page(() => import('@/pages/app/InsightsPage')) },
-                  { path: 'bills', ...page(() => import('@/pages/app/BillsPage')) },
+                  // Bills and documents share one page now; old links and bookmarks land on its bill filter.
+                  { path: 'bills', loader: () => redirect(LEGACY_BILLS_REDIRECT) },
                   { path: 'bills/what-if', ...page(() => import('@/pages/app/WhatIfPage')) },
                   { path: 'recommendations', ...page(() => import('@/pages/app/RecommendationsPage')) },
                   { path: 'automation', ...page(() => import('@/pages/app/AutomationPage')) },
                   { path: 'automation/new', ...page(() => import('@/pages/app/RuleBuilderPage')) },
                   { path: 'alerts', ...page(() => import('@/pages/app/AlertsPage')) },
                   { path: 'alerts/outage', ...page(() => import('@/pages/app/OutagePage')) },
+                  { path: 'actions', ...page(() => import('@/pages/app/ActionsPage')) },
                   { path: 'reports', ...page(() => import('@/pages/app/ReportsPage')) },
-                  { path: 'documents', ...page(() => import('@/pages/app/DocumentsPage')) },
+                  { path: 'documents', ...page(() => import('@/pages/app/BillsDocumentsPage')) },
                   {
                     path: 'settings',
                     lazy: async () => ({
@@ -81,10 +86,15 @@ export const router = createBrowserRouter([
                       { index: true, ...page(() => import('@/pages/app/settings/ProfileSettings')) },
                       { path: 'tariff', ...page(() => import('@/pages/app/settings/TariffSettings')) },
                       {
+                        path: 'connection',
+                        ...page(() => import('@/pages/app/settings/ConnectionSettings')),
+                      },
+                      {
                         path: 'notifications',
                         ...page(() => import('@/pages/app/settings/NotificationSettings')),
                       },
                       { path: 'access', ...page(() => import('@/pages/app/settings/AccessSettings')) },
+                      { path: 'ai-apps', ...page(() => import('@/pages/app/settings/AiAppsSettings')) },
                     ],
                   },
                   {

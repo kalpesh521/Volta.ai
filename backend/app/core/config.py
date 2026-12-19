@@ -169,6 +169,9 @@ class Settings(BaseSettings):
     WS_HEARTBEAT_SECONDS: int = 30
     # False in pytest so HTTP tests stay on the in-memory store.
     TELEMETRY_IO_ENABLED: bool = True
+    # Real inverter connectors poll every 5-15 min, so their latest reading is normally minutes old. A non-simulator
+    # reading counts as stale only after 2x this (see `assistant/domain/freshness.stale_threshold_seconds`).
+    CONNECTOR_STALE_AFTER_SECONDS: int = 1800
 
     # --- Frontend (used to redirect after OAuth completes) ---
     FRONTEND_URL: str = "http://localhost:3000"
@@ -182,6 +185,18 @@ class Settings(BaseSettings):
     KNOWLEDGE_MAX_UPLOAD_BYTES: int = 15 * 1024 * 1024
     KNOWLEDGE_USE_PGVECTOR: bool = True
     RATE_LIMIT_KNOWLEDGE: str = "30/minute"
+    # OCR for bill photos (JPG/PNG/WebP) and scanned PDF pages. "local" = Tesseract in this container: bills hold
+    # personal data, so the default never sends them to a third party. A managed provider (Azure Document
+    # Intelligence, AWS Textract) would be another adapter behind the same port (app/modules/knowledge/extraction).
+    KNOWLEDGE_OCR_ENABLED: bool = True
+    KNOWLEDGE_OCR_PROVIDER: Literal["local"] = "local"
+    KNOWLEDGE_OCR_LANGUAGES: str = "eng+hin+mar"  # MSEDCL bills are bilingual
+    KNOWLEDGE_OCR_TIMEOUT_SECONDS: int = 60  # per page
+    KNOWLEDGE_OCR_TOTAL_TIMEOUT_SECONDS: int = 180  # per document
+    KNOWLEDGE_OCR_MAX_PAGES: int = 20  # scanned (no text layer) pages read per PDF
+    KNOWLEDGE_OCR_MIN_CONFIDENCE: float = 60.0  # mean word confidence below this marks the document "low" quality
+    KNOWLEDGE_OCR_MAX_PIXELS: int = 40_000_000  # decompression-bomb guard for photos
+    KNOWLEDGE_OCR_MAX_CONCURRENCY: int = 2  # OCR jobs per API process (CPU bound)
 
     # Device commands stay off until both flags allow them.
     # KILL_SWITCH true means every command is rejected.
@@ -243,6 +258,61 @@ class Settings(BaseSettings):
     EMAIL_REPORTS_ENABLED: bool = True
     RATE_LIMIT_EMAIL_VERIFICATION: str = "3/minute"
 
+    # --- MCP server (app/mcp_server, docs/multi-agent/23-mcp-server.md) ---
+    # External AI agents (Claude Desktop, an installer's agent, any MCP client) read this home's energy data and documents
+    # and may PROPOSE a device action. They can never confirm one: confirmation happens only in the Volta app.
+    # Off by default: when false, /mcp and /integrations/mcp/* are not mounted at all.
+    MCP_ENABLED: bool = False
+    # The public URL of the MCP endpoint (the OAuth "resource" a token is issued for) and of the token issuer.
+    MCP_PUBLIC_URL: str = "http://localhost:8000/mcp"
+    MCP_ISSUER_URL: str = "http://localhost:8000"
+    # MCP tokens are separate JWTs (type "mcp", this audience), bound to one home and a set of scopes, so a normal login
+    # token is never accepted by /mcp and an MCP token is never accepted by the REST API.
+    MCP_TOKEN_AUDIENCE: str = "volta-mcp"
+    MCP_TOKEN_TTL_MINUTES: int = 60
+    MCP_TOKEN_MAX_TTL_MINUTES: int = 1440
+    RATE_LIMIT_MCP_TOKENS: str = "10/minute"
+    # Where the provenance ledger, the token deny-list and the per-client rate limit live. "memory" is per process
+    # (one replica only); "redis" uses AI_REDIS_URL or REDIS_URL.
+    MCP_STORE: Literal["memory", "redis"] = "redis"
+    # Provenance ledger: what untrusted text (documents) each MCP conversation was given, and for how long it is kept.
+    MCP_LEDGER_CONTEXT_TTL_SECONDS: int = 3600
+    # Safety net for clients that change or omit their context id: untrusted reads by the same client in this window
+    # count for every action it requests.
+    MCP_PRINCIPAL_WINDOW_SECONDS: int = 900
+    MCP_LEDGER_MAX_EXCERPTS: int = 50
+    MCP_EXCERPT_MAX_CHARS: int = 600
+    MCP_RATE_LIMIT_PER_MINUTE: int = 60
+    # Provenance gate (app/mcp_server/gate.py). See the module docstring for the rules.
+    # 0.7, not the guard grey score 0.4: risk_of gives any "System:" label 0.6, which blocked an honest spec sheet in the
+    # gate eval; at 0.7 the eval has 0 wrongly blocked and still 0 attacks through (the AI-addressed markers catch them).
+    MCP_GATE_INJECTION_SCORE: float = 0.7
+    MCP_GATE_ECHO_THRESHOLD: float = 0.6
+    MCP_GATE_MIN_ECHO_TOKENS: int = 5
+    # When the gate blocks an action because a document told an AI to do it, withhold that chunk from retrieval. Only
+    # the user's own private documents are changed; a shared (reviewed) document is logged for an admin instead.
+    MCP_QUARANTINE_ON_BLOCK: bool = True
+    # Extra Host header values accepted by /mcp (DNS-rebinding protection). The host of MCP_PUBLIC_URL, localhost and
+    # 127.0.0.1 are always accepted.
+    MCP_ALLOWED_HOSTS: list[str] = []
+    # OAuth 2.1 authorization server for MCP clients (app/mcp_server/oauth): dynamic client registration, a consent page
+    # in the Volta app ({FRONTEND_URL}/oauth/consent), short access tokens and rotating refresh tokens. Only mounted
+    # when MCP_ENABLED is also true. Hand-minted developer tokens (POST /integrations/mcp/tokens) keep working.
+    MCP_OAUTH_ENABLED: bool = True
+    MCP_ACCESS_TOKEN_TTL_SECONDS: int = 900
+    # Sliding: every refresh issues a new refresh token valid this long; an unused connection lapses after it.
+    MCP_REFRESH_TOKEN_TTL_DAYS: int = 30
+    MCP_AUTH_CODE_TTL_SECONDS: int = 60
+    # How long the user has to approve or deny on the consent page.
+    MCP_AUTH_REQUEST_TTL_SECONDS: int = 600
+    # Registered clients with no live connection and unused this long are deleted by the OAuth maintenance sweep.
+    MCP_OAUTH_CLIENT_IDLE_DAYS: int = 30
+    # Per client IP and endpoint, for /register, /token and /authorize.
+    RATE_LIMIT_MCP_OAUTH: str = "20/minute"
+    # Tool-call audit (mcp_tool_calls, app/mcp_server/audit.py): rows older than this are deleted by the platform maintenance
+    # sweep (python -m app.agents_platform.maintenance).
+    MCP_AUDIT_RETENTION_DAYS: int = 90
+
     # --- Help and support (public contact form, app/modules/support) ---
     # Where new contact-form requests are emailed. Empty: requests are still stored, but nobody is emailed about them.
     SUPPORT_INBOX_EMAIL: str = ""
@@ -272,6 +342,22 @@ class Settings(BaseSettings):
     # In-flight requests get this long to finish after SIGTERM before the worker is stopped.
     # Keep it below the orchestrator's termination grace period.
     API_GRACEFUL_SHUTDOWN_SECONDS: int = 20
+
+    # --- Real inverter connectors (app/connectors, worker: python -m app.workers.connectors) ---
+    # urlsafe-base64 32-byte AES-GCM key that seals vendor credentials at rest. Generate one with
+    #   python -c "from app.connectors.secrets import generate_key; print(generate_key())"
+    # Empty: development derives a key from JWT_SECRET_KEY (with a warning); production refuses to start.
+    # Rotating it makes every stored credential unreadable: users must reconnect.
+    CONNECTOR_SECRET_KEY: str = ""
+    # How often the worker looks for connections that are due. Each connection keeps its own poll interval.
+    CONNECTOR_POLL_TICK_SECONDS: float = 5.0
+    # Vendor calls in flight at once per worker replica.
+    CONNECTOR_MAX_CONCURRENCY: int = 8
+    # Off: the worker idles and the webhook endpoint answers 404. The connection API still works.
+    CONNECTORS_ENABLED: bool = True
+    # Fronius is polled on an address the user types. Off: private (LAN) addresses are refused, so a user cannot point
+    # the backend at its own network. On only when the backend itself runs on the customer's LAN (self-hosted).
+    CONNECTOR_ALLOW_PRIVATE_HOSTS: bool = False
 
 
 @lru_cache

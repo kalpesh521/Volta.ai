@@ -176,3 +176,31 @@ describe('dataSources', () => {
     expect(state(sources, 'Weather service')).toBe('stale')
   })
 })
+
+describe('battery level not reported by the inverter (null)', () => {
+  const unreported = { battery: { soc_percent: null } as LiveEnergy['battery'], load: { power_kw: 1 } as LiveEnergy['load'] }
+
+  it('gives no backup estimate rather than an empty battery', () => {
+    expect(outagePlan(unreported, profile())).toEqual({ kind: 'level_unknown', reservePercent: 20 })
+  })
+
+  it('a home without a battery is still "no battery", whatever the level says', () => {
+    expect(outagePlan(unreported, profile({ battery_present: false }))).toEqual({ kind: 'no_battery' })
+  })
+
+  it('never marks the battery as faulty or low because the level is missing', () => {
+    const now = new Date('2026-12-04T06:30:00Z')
+    const reading = {
+      timestamp: '2026-12-04T06:29:00Z',
+      data_quality: 'partial',
+      battery: { status: 'charging', fault_code: null, soc_percent: null },
+      grid: { status: 'available' },
+      weather: null,
+      devices: [],
+    } as unknown as LiveEnergy
+    const sources = dataSources(reading, { batteryPresent: true, gridConnected: true, now })
+    expect(sources.find((s) => s.name === 'Battery')).toEqual({ name: 'Battery', state: 'ok', detail: 'Level not reported' })
+    // "partial" data from a real inverter is healthy, not an inverter fault.
+    expect(sources.find((s) => s.name === 'Inverter')?.state).toBe('ok')
+  })
+})

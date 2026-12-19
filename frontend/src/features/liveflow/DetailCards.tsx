@@ -2,11 +2,15 @@ import { memo, type ReactNode } from 'react'
 import type { EnergyProfile, LiveEnergy } from '@/api/endpoints/energy'
 import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
+import { NotReported } from '@/components/app/NotReported'
 import { Skeleton } from '@/components/app/States'
 import { LockIcon } from '@/components/ui/icons'
+import { ACTIVITY_DOT, activityOf } from '@/features/liveflow/appliances'
 import {
   GRID_FREQUENCY_RANGE_HZ,
   GRID_VOLTAGE_RANGE_V,
+  anySimulated,
+  applianceStatus,
   rangeStatus,
   solarShareText,
   type ApplianceRow,
@@ -23,7 +27,9 @@ import {
   formatKw,
   formatKwh,
   hoursToFull,
+  storedKwh,
 } from '@/features/energy/systemView'
+import { NOT_REPORTED, NOT_REPORTED_DASH, isReported } from '@/features/energy/reported'
 import { cn } from '@/lib/cn'
 
 type Peak = ReturnType<typeof peakHour>
@@ -87,7 +93,11 @@ export function BatteryCard({
   const capacity = profile?.battery_capacity_kwh ?? 0
   const toFull = hoursToFull(live, profile)
   const backup = backupHoursAboveReserve(live, profile)
-  const atReserve = reservePct !== null && live.battery.soc_percent <= reservePct + 0.5
+  const soc = live.battery.soc_percent
+  const soh = live.battery.soh_percent
+  const stored = storedKwh(live.battery, capacity)
+  // An unreported level is never "at the reserve".
+  const atReserve = reservePct !== null && isReported(soc) && soc <= reservePct + 0.5
   const fault = live.battery.fault_code
 
   let timing: ReactNode = null
@@ -110,9 +120,9 @@ export function BatteryCard({
         {backup < 24 && <> · until {clockAfter(backup, now, timeZone)}</>}
       </>
     )
-  } else if (reservePct !== null && capacity > 0) {
+  } else if (reservePct !== null && capacity > 0 && stored !== null) {
     // Idle on a grid-powered home: say what is in reserve, not a hypothetical "lasts until".
-    const above = Math.max(0, live.battery.energy_available_kwh - (capacity * reservePct) / 100)
+    const above = Math.max(0, stored - (capacity * reservePct) / 100)
     timing = `Holding ${formatKwh(above)} above the ${Math.round(reservePct)}% reserve`
   }
 
@@ -132,12 +142,19 @@ export function BatteryCard({
       }
     >
       <Headline
-        value={`${Math.round(live.battery.soc_percent)}`}
-        unit="% charged"
+        value={isReported(soc) ? `${Math.round(soc)}` : NOT_REPORTED_DASH}
+        unit={isReported(soc) ? '% charged' : undefined}
         caption={
-          flow.state === 'idle'
-            ? 'Idle — not charging or discharging'
-            : `${BATTERY_STATE_LABEL[flow.state]} · ${formatKw(flow.powerKw)}`
+          <>
+            {flow.state === 'idle'
+              ? 'Idle — not charging or discharging'
+              : `${BATTERY_STATE_LABEL[flow.state]} · ${formatKw(flow.powerKw)}`}
+            {!isReported(soc) && (
+              <span className="mt-0.5 block text-[11px] text-mute">
+                Battery level: {NOT_REPORTED.toLowerCase()}
+              </span>
+            )}
+          </>
         }
       />
       {timing && (
@@ -155,9 +172,13 @@ export function BatteryCard({
         <Row
           label="Stored"
           value={
-            capacity > 0
-              ? `${formatKwh(live.battery.energy_available_kwh)} of ${formatKwh(capacity)}`
-              : formatKwh(live.battery.energy_available_kwh)
+            stored === null ? (
+              <NotReported />
+            ) : capacity > 0 ? (
+              `${formatKwh(stored)} of ${formatKwh(capacity)}`
+            ) : (
+              formatKwh(stored)
+            )
           }
         />
         {reservePct !== null && (
@@ -170,7 +191,7 @@ export function BatteryCard({
             }
           />
         )}
-        <Row label="Health" value={`${Math.round(live.battery.soh_percent)}%`} />
+        <Row label="Health" value={isReported(soh) ? `${Math.round(soh)}%` : <NotReported />} />
         <Row
           label="Temperature"
           value={
@@ -327,50 +348,86 @@ export function HomeCard({ model, today, peak }: { model: NetworkModel; today: T
   )
 }
 
-/** Only rendered when at least one appliance is metered (see `anyMetered`). */
-export const AppliancesCard = memo(function AppliancesCard({ rows }: { rows: ApplianceRow[] }) {
-  const anyMetered = rows.some((row) => row.state.kind === 'metered')
+/** Every appliance of the home with its status. Simulated readings are labelled as such, never shown as measured. */
+export const AppliancesCard = memo(function AppliancesCard({
+  rows,
+  id,
+  className,
+}: {
+  rows: ApplianceRow[]
+  /** Anchor for `/app/flow#appliances`; the page focuses the card when opened with it. */
+  id?: string
+  className?: string
+}) {
+  const simulated = anySimulated(rows)
+  const running = rows.filter((row) => row.state.kind !== 'not_metered' && row.state.running).length
   return (
-    <Card title="Your appliances">
+    <Card
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      className={cn('scroll-mt-20 outline-none focus-visible:ring-2 focus-visible:ring-volta/50', className)}
+      title="Your appliances"
+      action={
+        rows.length > 0 && (
+          <span className="flex items-center gap-2">
+            <span className="text-[11px] text-mute">
+              {running} of {rows.length} on
+            </span>
+            {simulated && <Badge tone="yellow">Simulated</Badge>}
+          </span>
+        )
+      }
+    >
       {!rows.length ? (
-        <p className="text-[12px] text-mute">No appliances on this home's profile yet.</p>
+        <p className="text-[12px] text-mute">No appliances on this home&apos;s profile yet.</p>
       ) : (
         <>
-          {!anyMetered && (
+          {simulated && (
             <p className="mb-2 text-[12px] text-mute">
-              Volta measures your whole home, not each appliance, so we can&apos;t tell which ones are
-              running.
+              This home is fed by the simulator, so these states are simulated, not measured. Commands you confirm
+              still change them.
             </p>
           )}
-          <ul className="divide-y divide-line">
-            {rows.map((row) => (
-              <li key={row.id} className="flex items-center justify-between gap-3 py-2.5 text-[12px]">
-                <span className="flex min-w-0 items-center gap-2 text-ink">
-                  {row.critical ? (
-                    <LockIcon
-                      size={13}
-                      className="shrink-0 text-volta-ink"
-                      role="img"
-                      aria-label="Essential"
-                      aria-hidden={false}
-                    />
-                  ) : (
-                    <span className="w-[13px] shrink-0" aria-hidden />
-                  )}
-                  <span className="truncate">{row.name}</span>
-                  <span className="shrink-0 font-mono text-[11px] text-mute">
-                    {formatKw(row.ratedKw)} rated
+          <ul className="divide-y divide-line" aria-label="Appliance status">
+            {rows.map((row) => {
+              const activity = activityOf(row)
+              const status = applianceStatus(row.state, formatKw)
+              return (
+                <li key={row.id} className="flex items-center justify-between gap-3 py-2.5 text-[12px]">
+                  <span className="flex min-w-0 items-center gap-2 text-ink">
+                    {row.critical ? (
+                      <LockIcon
+                        size={13}
+                        className="shrink-0 text-volta-ink"
+                        role="img"
+                        aria-label="Essential"
+                        aria-hidden={false}
+                      />
+                    ) : (
+                      <span className="w-[13px] shrink-0" aria-hidden />
+                    )}
+                    <span className="truncate">{row.name}</span>
+                    <span className="hidden shrink-0 font-mono text-[11px] text-mute sm:inline">
+                      {formatKw(row.ratedKw)} rated
+                    </span>
+                    {row.controllable && !row.critical && (
+                      <span className="hidden shrink-0 rounded border border-line px-1.5 text-[10px] text-mute sm:inline">
+                        Remote control
+                      </span>
+                    )}
                   </span>
-                </span>
-                <span className="shrink-0 font-mono text-ink-2">
-                  {row.state.kind === 'not_metered'
-                    ? 'Not metered'
-                    : row.state.running
-                      ? `On · ${formatKw(row.state.kw)}`
-                      : 'Off'}
-                </span>
-              </li>
-            ))}
+                  <span
+                    className={cn(
+                      'flex shrink-0 items-center gap-1.5 font-mono',
+                      activity === 'on' ? 'text-success-ink' : 'text-ink-2',
+                    )}
+                  >
+                    <span className={cn('h-2 w-2 rounded-full', ACTIVITY_DOT[activity])} aria-hidden />
+                    {status}
+                  </span>
+                </li>
+              )
+            })}
           </ul>
           {rows.some((row) => row.critical) && (
             <p className="mt-2 flex items-center gap-1.5 text-[11px] text-mute">

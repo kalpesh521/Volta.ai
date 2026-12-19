@@ -59,6 +59,7 @@ def observation_from_live(live: LiveEnergyOut | None) -> Observation:
     weather = live.weather
     return Observation(
         reading_at=live.timestamp,
+        data_source=live.data_source,
         data_quality=live.data_quality,
         grid_status=live.grid.status,
         soc_percent=live.battery.soc_percent if live.battery is not None else None,

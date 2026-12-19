@@ -1,4 +1,5 @@
 import type { EnergyProfile, LiveEnergy } from '@/api/endpoints/energy'
+import { isReported } from '@/features/energy/reported'
 import { formatDuration } from '@/features/energy/systemView'
 
 /** Battery → AC conversion losses of a typical hybrid inverter. */
@@ -12,6 +13,8 @@ type ProfileDevice = EnergyProfile['devices'][number]
 
 export type OutagePlan =
   | { kind: 'no_battery' }
+  /** A battery is installed but the inverter does not report its level: no estimate rather than a fake "0 h". */
+  | { kind: 'level_unknown'; reservePercent: number }
   | {
       kind: 'battery'
       socPercent: number
@@ -36,7 +39,8 @@ export const clampPercent = (value: number) => Math.min(100, Math.max(0, Number.
  * Backup for a power cut, honestly:
  * hours = usable energy above the reserve × inverter efficiency ÷ (critical load + inverter idle draw).
  * The reserve is the profile's `battery_minimum_soc_percent`, the same number the backend alerts use.
- * Returns null until both the live reading and the profile have loaded.
+ * Returns null until both the live reading and the profile have loaded; `level_unknown` when the inverter does not
+ * report the battery level (null is never treated as an empty battery).
  */
 export function outagePlan(
   live: Pick<LiveEnergy, 'battery' | 'load'> | null | undefined,
@@ -58,6 +62,7 @@ export function outagePlan(
   if (!profile.battery_present || profile.battery_capacity_kwh <= 0) return { kind: 'no_battery' }
   if (!live) return null
   const reservePercent = clampPercent(profile.battery_minimum_soc_percent)
+  if (!isReported(live.battery.soc_percent)) return { kind: 'level_unknown', reservePercent }
   const socPercent = clampPercent(live.battery.soc_percent)
   const usableKwh = (profile.battery_capacity_kwh * Math.max(0, socPercent - reservePercent)) / 100
   const essentials = profile.devices.filter((d) => d.critical)

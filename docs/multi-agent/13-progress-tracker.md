@@ -264,6 +264,22 @@ Known gaps in Phase 4: `set_level` has an executor (the device worker accepts on
 
 ---
 
+## 7b. MCP server and provenance gate (2026-12-19) ✅ built, off by default
+
+| # | Item | Status |
+|---|---|---|
+| 6.1 | **MCP server** ([23](./23-mcp-server.md)): `app/mcp_server/`, protocol 2026-07-28 (stateless), `mcp==2.4.0`; 11 tools (9 trusted reads, `search_knowledge` untrusted, `propose_device_action`), no confirm tool; mounted at `/mcp` only when `MCP_ENABLED` | ✅ 261 tests (all `tests/test_mcp_*.py`, Redis stores included); live run over HTTP on a private API |
+| 6.2 | **Tokens**: `POST /integrations/mcp/tokens` and `/revoke`; JWT `type=mcp` + audience; home-bound, scoped (read-only by default), deny-list revocation | ✅ |
+| 6.3 | **Provenance ledger** (memory or Redis, fails closed on recall) and per-client rate limit | ✅ |
+| 6.4 | **Provenance gate** + offline eval `python -m app.mcp_server.evals`: action attacks through 4/12 → 0/12, genuine requests wrongly blocked 0/28, p95 0.39 ms; quarantine of the user's own poisoned chunk on BLOCK | ✅ (small eval set, M6) |
+| 6.5 | Found in the live run and fixed: `/mcp` and the protected-resource metadata route returned 500 behind `SlowAPIMiddleware` (unnamed ASGI endpoints); the server tests now run with that middleware | ✅ |
+| 6.6 | **Pending actions in the app**: migration `2026121901` (origin, MCP client, provenance); `GET /assistant/actions?status=&limit=` with audit in one query; MCP notification names the client; frontend `/app/actions` page, top-bar badge, Overview banner, Review link on the alert, shared confirmation card (Suryaa unchanged), zone-less times read as UTC | ✅ 27 new API tests, 22/22 mutations caught; 375+2 frontend tests; migration up/down/up on scratch Postgres |
+| 6.7 | **OAuth 2.1 authorization server** (Volta signs in AI apps itself): SDK `create_auth_routes` + `VoltaOAuthProvider`; DCR, PKCE S256, RFC 8707 resource, RFC 9207 `iss`; 15-min access tokens (`gid`, `cnm`), rotating refresh tokens with reuse detection, immediate disconnect; consent page `/oauth/consent`; migration `2026121902`. Found in verification: protected-resource metadata advertised `http://localhost:8000/` (trailing slash), which the SDK's own OAuth client rejects; fixed and guarded by an interop test with the SDK client | ✅ 90 OAuth tests + SDK-client interop test; 21/21 mutations |
+| 6.8 | **Audit of every tool call** (`mcp_tool_calls`, migration `2026121903`): one lifecycle wrapper → audit row (argument digest, never raw), OTel span, structured log, metric; fails open; 90-day retention; export/erasure; `GET /integrations/mcp/activity`, `GET /integrations/mcp/info`; Settings → AI apps page | ✅ 36 tests, 16/16 mutations |
+| 6.9 | **OCR for bill photos and scanned PDFs**: `DocumentExtractor` port, local Tesseract (eng+hin+mar), magic-byte detection, EXIF/GPS stripped, pixel-bomb guard, per-page timeouts, quality (good/low/empty) stored (migration `2026121904`), same injection scan as PDF text | ✅ 59 tests + 52 inside the image with real Tesseract; 11/11 mutations. Open: OCR runs in the request (move to a worker); photo bills are re-OCR'd per bill check |
+
+Open: limits M1 to M11 in [23 §8](./23-mcp-server.md) (OAuth server, dedicated signing key, app UI for WARN sources, larger eval set, a real MCP client app). Decision for you: tokens default to read-only scopes; confirm or ask for all scopes by default.
+
 ## 8. Coverage: every known limit and where it is fixed
 
 Nothing recorded as a limit, shortcut or open question in documents 12, 14 and 15 is unscheduled. "Y" items are yours (section 1).

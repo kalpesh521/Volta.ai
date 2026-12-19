@@ -322,6 +322,68 @@ def track_ws_connection(channel: str) -> Iterator[None]:
         WS_CONNECTIONS.labels(channel=channel).dec()
 
 
+# --- MCP server (app/mcp_server) ---
+MCP_TOOL_CALLS = Counter(
+    "volta_mcp_tool_calls_total",
+    "MCP tool calls by tool and outcome.",
+    ["tool", "outcome"],  # app.mcp_server.audit.ToolOutcome: ok | warned | blocked | denied | rate_limited | tool_error | error
+)
+MCP_GATE_DECISIONS = Counter(
+    "volta_mcp_gate_decisions_total",
+    "Provenance gate decisions, one increment per rule that fired (rule 'none' for a clean allow).",
+    ["verdict", "rule"],
+)
+MCP_GATE_SECONDS = Histogram(
+    "volta_mcp_gate_seconds",
+    "Time to recall provenance and evaluate the gate for one action request.",
+    buckets=(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25),
+)
+MCP_LEDGER_ERRORS = Counter(
+    "volta_mcp_ledger_errors_total",
+    "Provenance ledger or MCP store operations that failed (the gate then treats provenance as unknown).",
+    ["operation"],  # record | recall | rate_limit | revocation | oauth_state
+)
+MCP_TOKENS = Counter(
+    "volta_mcp_tokens_total",
+    "MCP access tokens issued or revoked.",
+    ["event"],  # issued | revoked
+)
+MCP_AUTH_FAILURES = Counter(
+    "volta_mcp_auth_failures_total",
+    "Bearer tokens refused by the MCP endpoint.",
+    ["reason"],  # invalid | expired | wrong_type | revoked | no_home | inactive_user | store_unavailable
+)
+MCP_AUDIT_WRITE_FAILURES = Counter(
+    "volta_mcp_audit_write_failures_total",
+    "MCP tool-call audit rows that could not be written (the tool result was still returned: the audit fails open).",
+)
+# --- MCP OAuth authorization server (app/mcp_server/oauth) ---
+MCP_OAUTH_REGISTRATIONS = Counter(
+    "volta_mcp_oauth_registrations_total",
+    "Dynamic client registrations by outcome.",
+    ["outcome"],  # registered | rejected
+)
+MCP_OAUTH_AUTHORIZATIONS = Counter(
+    "volta_mcp_oauth_authorizations_total",
+    "Consent decisions on the Volta consent page.",
+    ["decision"],  # approved | denied
+)
+MCP_OAUTH_TOKEN_GRANTS = Counter(
+    "volta_mcp_oauth_token_grants_total",
+    "Access tokens issued by the OAuth token endpoint, by grant type.",
+    ["grant_type"],  # authorization_code | refresh_token
+)
+MCP_OAUTH_REFRESH_REUSE = Counter(
+    "volta_mcp_oauth_refresh_reuse_total",
+    "Already-used refresh tokens presented again (the whole connection is revoked). Alert on any increase.",
+)
+MCP_OAUTH_GRANT_REVOCATIONS = Counter(
+    "volta_mcp_oauth_grant_revocations_total",
+    "MCP connections (OAuth grants) revoked, by reason.",
+    ["reason"],  # user | client | reuse | lapsed
+)
+
+
 def _multiprocess_registry() -> CollectorRegistry | None:
     """With several uvicorn workers (`python -m app.serve`) each process writes its metrics to files in
     PROMETHEUS_MULTIPROC_DIR; a scrape must read all of them, whichever worker answers it."""
@@ -348,3 +410,16 @@ def start_worker_metrics_server(port: int) -> bool:
     start_http_server(port)
     logger.info("worker metrics listening on :%d", port)
     return True
+
+
+# --- Knowledge document extraction / OCR (app/modules/knowledge/extraction) -------------------------------------
+DOCUMENT_EXTRACTIONS = Counter(
+    "volta_knowledge_extractions_total",
+    "Uploads read into text, by detected media type, method and outcome.",
+    ["media_type", "method", "outcome"],  # outcome: good | low | empty | rejected | unavailable | timeout
+)
+OCR_PAGE_SECONDS = Histogram(
+    "volta_knowledge_ocr_page_seconds",
+    "Time to OCR one page (preprocessing, orientation and recognition).",
+    buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120),
+)

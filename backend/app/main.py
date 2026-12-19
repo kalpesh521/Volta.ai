@@ -5,7 +5,7 @@ Wires CORS, rate limiting, centralized exception handling, and feature routers.
 Run locally with:  uvicorn main:app --reload   (backend/main.py re-exports this)
 """
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 import logging
 
 from fastapi import FastAPI
@@ -39,6 +39,7 @@ from app.modules.assistant.router import router as assistant_router
 from app.modules.knowledge.router import router as knowledge_router
 from app.modules.auth.oauth_router import router as oauth_router
 from app.modules.auth.router import router as auth_router
+from app.connectors.router import router as connectors_router
 from app.modules.energy.router import router as energy_router
 from app.modules.assistant.notifications.ws import router as notification_ws_router
 from app.modules.assistant.notifications.preferences_router import router as notification_prefs_router
@@ -46,6 +47,8 @@ from app.modules.energy.ws import router as energy_ws_router
 from app.modules.onboarding.router import router as onboarding_router
 from app.modules.support.router import router as support_router
 from app.modules.billing.router import router as billing_router
+from app.mcp_server.oauth.mount import mount_mcp_oauth
+from app.mcp_server.server import mount_mcp
 from app.webui import router as webui_router
 
 logger = logging.getLogger("volta.app")
@@ -104,6 +107,9 @@ async def lifespan(app: FastAPI):
                 "INGEST_HTTP_ENABLED must be false when ENVIRONMENT=production "
                 "(simulator publishes to RabbitMQ; the worker consumes)"
             )
+        from app.connectors.secrets import connector_key
+
+        connector_key(settings)  # raises without a valid CONNECTOR_SECRET_KEY (inverter credentials at rest)
 
     configure_tracing(ai_settings)
 
@@ -150,7 +156,13 @@ async def lifespan(app: FastAPI):
             if settings.ENVIRONMENT.lower() == "production":
                 raise
 
+    mcp_lifespan = AsyncExitStack()
+    if _mcp is not None:
+        await mcp_lifespan.enter_async_context(_mcp.lifespan())  # the MCP SDK's request task group
+
     yield
+
+    await mcp_lifespan.aclose()
 
     from app.agents_platform.api.deps import get_supervisor_graph
     from app.agents_platform.agents.device_action.deps import get_action_graph
@@ -203,6 +215,7 @@ app.include_router(auth_router)         # /auth/*
 app.include_router(oauth_router)        # /auth/google/*
 app.include_router(notification_prefs_router)  # /auth/me/notification-preferences
 app.include_router(onboarding_router)   # /onboarding/*
+app.include_router(connectors_router)   # /energy/me/connection, /energy/connectors/*  real inverter data
 app.include_router(energy_router)       # /energy/*
 app.include_router(energy_ws_router)    # /ws/energy
 app.include_router(notification_ws_router)  # /ws/notifications
@@ -222,6 +235,10 @@ app.include_router(knowledge_router)    # /knowledge/*  admin and user documents
 app.include_router(support_router)      # /support/contact  public contact form
 app.include_router(billing_router)      # /bills/{id}/check, /energy/me/what-if, /tariffs/presets
 app.include_router(webui_router)        # /ui  temporary energy HTML (not production)
+# /mcp (MCP server for external AI agents) and /integrations/mcp/* (tokens), only when MCP_ENABLED is true.
+_mcp = mount_mcp(app, settings)
+# OAuth sign-in for AI apps (/authorize, /token, /register, /revoke, consent API), when MCP_ENABLED and MCP_OAUTH_ENABLED.
+mount_mcp_oauth(app, settings)
 
 
 if settings.METRICS_ENABLED:

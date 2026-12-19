@@ -86,7 +86,7 @@ export default function LoginPage() {
           </Button>
         </form>
         <Divider />
-        <GoogleButton />
+        <GoogleButton next={params.get('next')} />
         <p className="mt-6 text-center text-[13px] text-ink-2">
           {t.newHere}{' '}
           <Link to="/register" className="font-medium text-accent-ink hover:underline">

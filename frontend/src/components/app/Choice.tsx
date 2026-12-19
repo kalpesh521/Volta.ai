@@ -133,6 +133,60 @@ export function Segmented<T extends string>({
   )
 }
 
+/** Wrapping filter chips with an optional count each; a radio group, so one Tab stop and arrow keys to move. */
+export function ChoiceChips<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T
+  options: readonly { value: T; label: string; count?: number }[]
+  onChange: (value: T) => void
+  label: string
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="flex flex-wrap gap-2"
+      onKeyDown={(event) => onRadioKeyDown(event, options, value, onChange)}
+    >
+      {options.map((option) => {
+        const selected = option.value === value
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            tabIndex={option.value === tabStop(options, value) ? 0 : -1}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              'inline-flex min-h-9 items-center gap-2 rounded-full border px-3.5 text-[12px] font-medium transition-colors',
+              selected
+                ? 'border-volta/50 bg-volta/10 text-ink'
+                : 'border-line text-ink-2 hover:border-line-strong hover:text-ink',
+            )}
+          >
+            {option.label}
+            {option.count !== undefined && (
+              <span
+                className={cn(
+                  'min-w-5 rounded-full px-1.5 text-center font-mono text-[10px] leading-5 tabular',
+                  selected ? 'bg-volta/20 text-accent-ink' : 'bg-surface-2 text-mute',
+                )}
+              >
+                {option.count}
+              </span>
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Slider({
   id,
   value,

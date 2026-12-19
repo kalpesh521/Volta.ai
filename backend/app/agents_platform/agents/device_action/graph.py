@@ -125,7 +125,7 @@ async def load_node(state: dict, runtime: Runtime[ActionRuntime]) -> dict[str, A
     return {
         "owner_ok": str(system.user_id) == state.get("user_id"),
         "battery_present": battery is not None,
-        "soc_percent": float(live.battery.soc_percent) if live is not None else None,
+        "soc_percent": live.battery.soc_percent if live is not None else None,
         "reserve_percent": reserve,
         "rated_power_kw": rated,
         "inverter_capacity_kw": float(system.inverter_capacity_kw),

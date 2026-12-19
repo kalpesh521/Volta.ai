@@ -1,11 +1,14 @@
-import { NavLink } from 'react-router'
+import { NavLink, useLocation } from 'react-router'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { SuryaaOrb } from '@/components/app/Brand'
 import { Modal } from '@/components/app/Modal'
 import { FlowIcon, GearIcon, HomeIcon, MoreIcon } from '@/components/ui/icons'
 import { mobileMoreToggled, selectMobileMoreOpen, suryaaDrawerToggled } from '@/features/ui/uiSlice'
 import { cn } from '@/lib/cn'
-import { NAV_ITEMS } from './navigation'
+import { isAlsoActive, MOBILE_TABS, NAV_ITEMS } from './navigation'
+
+/** Everything not on the bottom bar goes in the More sheet. */
+const MORE_ITEMS = NAV_ITEMS.filter((item) => !(MOBILE_TABS as readonly string[]).includes(item.to))
 
 const tab = ({ isActive }: { isActive: boolean }) =>
   cn(
@@ -17,6 +20,7 @@ export function MobileTabBar() {
   const dispatch = useAppDispatch()
   const moreOpen = useAppSelector(selectMobileMoreOpen)
   const close = () => dispatch(mobileMoreToggled(false))
+  const { pathname } = useLocation()
 
   return (
     <>
@@ -65,22 +69,22 @@ export function MobileTabBar() {
       </nav>
       <Modal open={moreOpen} onClose={close} title="More" variant="sheet">
         <ul className="grid grid-cols-3 gap-2 p-4 pb-[calc(16px+env(safe-area-inset-bottom))]">
-          {NAV_ITEMS.filter(
-            (item) => !['/app', '/app/flow', '/app/suryaa', '/app/automation'].includes(item.to),
-          ).map(({ to, label, icon: Icon }) => (
-            <li key={to}>
+          {MORE_ITEMS.map((item) => (
+            <li key={item.to}>
               <NavLink
-                to={to}
+                to={item.to}
                 onClick={close}
                 className={({ isActive }) =>
                   cn(
-                    'flex min-h-20 flex-col items-center justify-center gap-2 rounded-[14px] border text-[12px]',
-                    isActive ? 'border-volta/40 bg-volta/10 text-ink' : 'border-line text-ink-2',
+                    'flex min-h-20 flex-col items-center justify-center gap-2 rounded-[14px] border px-2 text-center text-[12px]',
+                    isActive || isAlsoActive(item, pathname)
+                      ? 'border-volta/40 bg-volta/10 text-ink'
+                      : 'border-line text-ink-2',
                   )
                 }
               >
-                <Icon size={20} />
-                {label}
+                <item.icon size={20} />
+                {item.label}
               </NavLink>
             </li>
           ))}

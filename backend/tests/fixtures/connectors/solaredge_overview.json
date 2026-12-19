@@ -1,0 +1,9 @@
+{"overview": {
+  "lastUpdateTime": "2026-12-19 10:10:00",
+  "lifeTimeData": {"energy": 761985.75, "revenue": 946.13},
+  "lastYearData": {"energy": 761985.75},
+  "lastMonthData": {"energy": 492736.0},
+  "lastDayData": {"energy": 1630.0},
+  "currentPower": {"power": 4500.0},
+  "measuredBy": "INVERTER"
+}}

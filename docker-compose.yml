@@ -208,6 +208,29 @@ services:
         limits:
           memory: 512m
 
+  connector-worker:
+    # Polls real inverters (SolarEdge cloud, Fronius local API) for homes with a saved connection and publishes the
+    # normalized readings on the simulator's route (telemetry / telemetry.ingest), so ingest needs no vendor knowledge.
+    # Safe to scale: connections are claimed with SELECT ... FOR UPDATE SKIP LOCKED plus a lease.
+    # Needs CONNECTOR_SECRET_KEY in production (backend/.env). Fronius hosts must be reachable from this container;
+    # private LAN addresses are refused unless CONNECTOR_ALLOW_PRIVATE_HOSTS=true (self-hosted only).
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WORKER_METRICS_PORT: "9100"
+      CONNECTORS_ENABLED: ${CONNECTORS_ENABLED:-true}
+    command: ["python", "-m", "app.workers.connectors"]
+    stop_grace_period: 20s
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
   device-worker:
     # Records what the device did with each confirmed command (confirm-before-act flow, docs/ARCHITECTURE.md §4.4).
     # The simulator acknowledges every command on routing key `device.result` (queue `device.results`); this worker moves
@@ -432,13 +455,14 @@ services:
 
   action-maintenance:
     # Hourly housekeeping: expire unanswered device-action proposals, prune old action checkpoints,
-    # and delete chat conversations idle past AI_CONVERSATION_RETENTION_DAYS with their memory.
+    # delete chat conversations idle past AI_CONVERSATION_RETENTION_DAYS with their memory, and clean up
+    # expired MCP OAuth refresh tokens, lapsed connections and idle OAuth clients.
     # Must run at least once per ACTION_CHECKPOINT_RETENTION_HOURS (default 24).
     <<: *backend
     command:
       - sh
       - -c
-      - "while true; do python -m app.agents_platform.agents.device_action.maintenance || true; python -m app.agents_platform.maintenance || true; sleep 3600; done"
+      - "while true; do python -m app.agents_platform.agents.device_action.maintenance || true; python -m app.agents_platform.maintenance || true; python -m app.mcp_server.oauth.maintenance || true; sleep 3600; done"
     healthcheck:
       disable: true
     depends_on:

@@ -1,4 +1,5 @@
 import { ApiError, toApiError } from './errors'
+import { abortError, NETWORK_ERROR_MESSAGE, parseXhrBody, xhrError, type UploadCallbacks } from './uploadProgress'
 
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '/api').replace(/\/$/, '')
 
@@ -93,6 +94,52 @@ export async function requestBlob(path: string, options: RequestOptions = {}): P
   }
   if (!response.ok) throw toApiError(response.status, await readBody(response))
   return response.blob()
+}
+
+export type UploadOptions = UploadCallbacks & { query?: Query; signal?: AbortSignal }
+
+type XhrResult = { status: number; text: string; contentType: string }
+
+function sendXhr(path: string, body: FormData, options: UploadOptions, token: string | null): Promise<XhrResult> {
+  const { query, signal, onProgress, onUploaded } = options
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortError())
+    const xhr = new XMLHttpRequest()
+    const abort = () => xhr.abort()
+    xhr.open('POST', buildUrl(path, query))
+    xhr.withCredentials = true
+    xhr.setRequestHeader('Accept', 'application/json')
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.upload.onprogress = (event) => onProgress?.({ loaded: event.loaded, total: event.lengthComputable ? event.total : 0 })
+    xhr.upload.onload = () => onUploaded?.()
+    xhr.onload = () =>
+      resolve({ status: xhr.status, text: xhr.responseText, contentType: xhr.getResponseHeader('content-type') ?? '' })
+    xhr.onerror = () => reject(new ApiError(0, 'network_error', NETWORK_ERROR_MESSAGE))
+    xhr.ontimeout = xhr.onerror
+    xhr.onabort = () => reject(abortError())
+    xhr.onloadend = () => signal?.removeEventListener('abort', abort)
+    signal?.addEventListener('abort', abort, { once: true })
+    xhr.send(body)
+  })
+}
+
+/**
+ * POST a form with upload progress. Same base URL, auth header, one refresh-and-retry on 401 and error parsing as
+ * `request`, but over XMLHttpRequest so `onProgress` can report bytes sent. Aborting `signal` rejects with an
+ * AbortError, like `fetch`.
+ */
+export async function uploadWithProgress<T>(path: string, body: FormData, options: UploadOptions = {}): Promise<T> {
+  let result = await sendXhr(path, body, options, hooks.getAccessToken())
+  if (result.status === 401) {
+    const token = await hooks.refreshAccessToken()
+    if (!token) {
+      hooks.onSessionExpired()
+      throw xhrError(401, result.text, result.contentType, 'Your session has ended. Please sign in again.')
+    }
+    result = await sendXhr(path, body, options, token)
+  }
+  if (result.status < 200 || result.status >= 300) throw xhrError(result.status, result.text, result.contentType)
+  return parseXhrBody(result.status, result.text, result.contentType) as T
 }
 
 export const getAccessToken = () => hooks.getAccessToken()

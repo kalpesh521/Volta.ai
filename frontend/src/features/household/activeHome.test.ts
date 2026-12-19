@@ -74,6 +74,11 @@ describe('home labels', () => {
     expect(homeChipLabel(list.homes[0]!, list.homes, summary)).toBe('5 kW Hybrid · Pune')
   })
 
+  it('never shows "undefined" when the summary is partial', () => {
+    const partial = { ...summary, system: { ...summary.system, inverter_capacity_kw: undefined } } as unknown as typeof summary
+    expect(homeChipLabel(list.homes[0]!, list.homes, partial)).toBe(`${list.homes[0]!.system_type} · Pune`)
+  })
+
   it('keys stored choices per user', () => {
     expect(activeHomeStorageKey('u1')).toBe('volta-active-home:u1')
   })

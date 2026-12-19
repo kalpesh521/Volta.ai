@@ -15,6 +15,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
+from app.core.metrics import DOCUMENT_EXTRACTIONS
 from app.modules.knowledge.bills import extract_bill_fields
 from app.modules.knowledge.chunking import TextChunk, chunk_pages, embed_input
 from app.modules.knowledge.embeddings import Embedder
@@ -32,8 +33,19 @@ from app.modules.knowledge.errors import (
     DocumentTooLargeError,
     KnowledgeNotFoundError,
     KnowledgeRejectedError,
+    KnowledgeUnavailableError,
 )
-from app.modules.knowledge.extract import ALLOWED_SUFFIXES, MAX_PDF_PAGES, PageText, TooManyPagesError, extract_pages
+from app.modules.knowledge.extraction import get_document_extraction
+from app.modules.knowledge.extraction.errors import (
+    ExtractionError,
+    ImageTooLargeError,
+    OcrTimeoutError,
+    OcrUnavailableError,
+    TooManyPagesError,
+    UnsupportedFileError,
+)
+from app.modules.knowledge.extraction.extractors import DocumentExtraction
+from app.modules.knowledge.extraction.types import PageText, ProcessedUpload, Quality
 from app.modules.knowledge.models import BillExtraction, KnowledgeChunk, KnowledgeDocument, KnowledgeReview
 from app.modules.knowledge.repository import KnowledgeRepository, bill_payload
 from app.modules.knowledge.retrieval import gap_kind, infer_doc_types, rank_passages
@@ -44,12 +56,16 @@ from app.modules.knowledge.storage import DocumentStorage
 logger = logging.getLogger("volta.knowledge")
 
 _MAX_CHUNKS = 400
-_MEDIA = {
-    ".pdf": "application/pdf",
-    ".txt": "text/plain",
-    ".md": "text/markdown",
-    ".markdown": "text/markdown",
-}
+_BYTES_PER_MB = 1024 * 1024
+_PIXELS_PER_MEGAPIXEL = 1_000_000
+EMPTY_IMAGE_MESSAGE = (
+    "We couldn't read any text in this image. Try a sharper, well-lit photo or the PDF from your electricity board."
+)
+EMPTY_FILE_MESSAGE = "No text could be extracted from this file."
+OCR_TIMEOUT_MESSAGE = (
+    "Reading this file took too long. Try a sharper photo, fewer pages, or the PDF from your electricity board."
+)
+UNREADABLE_MESSAGE = "The file could not be read as text."
 
 
 class KnowledgeService:
@@ -68,8 +84,10 @@ class KnowledgeService:
         lexical_candidates: int = 40,
         quarantine_score: float = 0.8,
         rrf_k: int = 60,
+        extraction: DocumentExtraction | None = None,
     ) -> None:
         self._repo = repo
+        self._extraction = extraction or get_document_extraction()
         self._embedder = embedder
         self._storage = storage
         self._max_bytes = max_bytes
@@ -167,6 +185,19 @@ class KnowledgeService:
 
     async def file_for_user(self, user_id: uuid.UUID, document_id: uuid.UUID) -> KnowledgeDocument:
         return await self._owned_private(user_id, document_id)
+
+    async def read_text_pages(self, document: KnowledgeDocument) -> list[PageText]:
+        """
+        The stored file read again through the same extraction as at upload (OCR included), for callers that need
+        the unmasked text such as the bill check. An unreadable file gives no pages, not an error.
+        """
+        data, _, filename = self.read_file(document)
+        try:
+            processed = await asyncio.to_thread(self._extraction.process, filename, data)
+        except ExtractionError:
+            logger.warning("knowledge text re-read failed id=%s", document.id, exc_info=True)
+            return []
+        return processed.result.pages
 
     async def delete_private(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
         document = await self._owned_private(user_id, document_id)
@@ -315,16 +346,17 @@ class KnowledgeService:
             raise KnowledgeRejectedError("The file is empty.")
         if len(data) > self._max_bytes:
             raise DocumentTooLargeError(
-                f"File is larger than {self._max_bytes // (1024 * 1024)} MB."
+                f"File is larger than {self._max_bytes // _BYTES_PER_MB} MB."
             )
-        suffix = _suffix(filename)
-        if suffix not in ALLOWED_SUFFIXES:
-            raise KnowledgeRejectedError("Upload a PDF, TXT, or Markdown file.")
-        # Parsing, chunking and screening are CPU work: run them in a worker thread, not on the event loop.
-        pages, chunks, screens = await asyncio.to_thread(self._prepare, filename, data)
+        # Detection, OCR, chunking and screening are CPU work: run them in a worker thread, not on the event loop.
+        # OCR runs inside this request, bounded by KNOWLEDGE_OCR_TIMEOUT_SECONDS per page and the per-document total.
+        processed, chunks, screens = await asyncio.to_thread(self._prepare, filename, data)
+        # What is stored is the processed file: for a photo, re-encoded without EXIF/GPS metadata.
+        stored, content_type, extraction = processed.file.data, processed.file.content_type, processed.result
+        pages = extraction.pages
 
         scope = scope_for(doc_type)
-        digest = hashlib.sha256(data).hexdigest()
+        digest = hashlib.sha256(stored).hexdigest()
         duplicate = await self._repo.find_duplicate(
             scope=scope.value, owner_user_id=user_id, doc_type=doc_type.value, sha256=digest
         )
@@ -342,11 +374,11 @@ class KnowledgeService:
         document_id = uuid.uuid4()
         group_id = replaces.version_group_id if replaces else document_id
         version = replaces.version_number + 1 if replaces else 1
-        storage_key = f"{scope.value}/{user_id}/{document_id}{suffix}"
+        storage_key = f"{scope.value}/{user_id}/{document_id}{content_type.suffix}"
         vectors = await self._embedder.embed_documents(
             [embed_input(title, doc_type.value, chunk.page_start, screen.text) for chunk, screen in zip(chunks, screens)]
         )
-        self._storage.save(storage_key, data)
+        self._storage.save(storage_key, stored)
         try:
             document = KnowledgeDocument(
                 id=document_id,
@@ -357,10 +389,10 @@ class KnowledgeService:
                 household_id=household_id,
                 title=title,
                 original_filename=Path(filename).name[-255:],
-                media_type=_MEDIA[suffix],
+                media_type=content_type.value,
                 storage_key=storage_key,
                 sha256=digest,
-                byte_size=len(data),
+                byte_size=len(stored),
                 brand=brand,
                 discom=discom,
                 effective_date=effective_date,
@@ -371,6 +403,10 @@ class KnowledgeService:
                 chunk_count=len(chunks),
                 quarantined_chunk_count=sum(screen.quarantined for screen in screens),
                 masked_value_count=sum(screen.masked_values for screen in screens),
+                extraction_method=extraction.method.value,
+                extraction_quality=extraction.quality.value,
+                ocr_confidence=extraction.mean_confidence,
+                ocr_page_count=len(extraction.ocr_pages),
             )
             document.chunks = [
                 KnowledgeChunk(
@@ -387,7 +423,7 @@ class KnowledgeService:
                 for chunk, screen in zip(chunks, screens)
             ]
             if doc_type is DocType.ELECTRICITY_BILL:
-                fields = extract_bill_fields("\n".join(page.text for page in pages))
+                fields = extract_bill_fields(extraction.text)
                 if fields.any_found:
                     document.bill = BillExtraction(
                         user_id=user_id,
@@ -407,41 +443,55 @@ class KnowledgeService:
         except Exception:
             self._storage.delete(storage_key)
             raise
+        # Metadata only: never any document text.
         logger.info(
-            "knowledge upload id=%s scope=%s type=%s status=%s chunks=%d user=%s",
+            "knowledge upload id=%s scope=%s type=%s status=%s chunks=%d media=%s method=%s quality=%s ocr_conf=%s user=%s",
             document.id,
             document.scope,
             document.doc_type,
             document.status,
             document.chunk_count,
+            document.media_type,
+            document.extraction_method,
+            document.extraction_quality,
+            document.ocr_confidence,
             user_id,
         )
         return document
 
-    def _prepare(self, filename: str, data: bytes) -> tuple[list[PageText], list[TextChunk], list[ChunkScreen]]:
-        """Text pages, chunks and their screens for an upload, or a KnowledgeRejectedError a homeowner can act on."""
-        try:
-            pages = extract_pages(filename, data, max_pages=MAX_PDF_PAGES)
-        except TooManyPagesError as exc:
+    def _prepare(self, filename: str, data: bytes) -> tuple[ProcessedUpload, list[TextChunk], list[ChunkScreen]]:
+        """The processed file, its chunks and their screens, or an AppError a homeowner can act on."""
+        processed = self._extract(filename, data)
+        if processed.result.quality is Quality.EMPTY:
             raise KnowledgeRejectedError(
-                f"This PDF has {exc.pages} pages. Upload one with at most {exc.limit} pages."
-            ) from exc
-        except Exception as exc:
-            raise KnowledgeRejectedError("The file could not be read as text.") from exc
-        if not pages:
-            raise KnowledgeRejectedError("No text could be extracted from this file.")
-        chunks = chunk_pages(pages, size=self._chunk_chars, overlap=self._chunk_overlap)
+                EMPTY_IMAGE_MESSAGE if processed.file.content_type.is_image else EMPTY_FILE_MESSAGE
+            )
+        chunks = chunk_pages(processed.result.pages, size=self._chunk_chars, overlap=self._chunk_overlap)
         if not chunks:
-            raise KnowledgeRejectedError("No text could be extracted from this file.")
+            raise KnowledgeRejectedError(EMPTY_FILE_MESSAGE)
         if len(chunks) > _MAX_CHUNKS:
             raise KnowledgeRejectedError("This document is too long to index. Split it and upload the parts.")
         # Screen before anything is embedded or stored: personal data is masked, instruction-like text is scored.
+        # OCR text is untrusted exactly like a PDF text layer and takes this same path.
         screens = [screen_chunk(chunk.text, quarantine_score=self._quarantine_score) for chunk in chunks]
         if all(screen.quarantined for screen in screens):
             raise KnowledgeRejectedError(
                 "This document is made of instructions aimed at AI systems, not of content, so it cannot be used."
             )
-        return pages, chunks, screens
+        return processed, chunks, screens
+
+    def _extract(self, filename: str, data: bytes) -> ProcessedUpload:
+        try:
+            processed = self._extraction.process(filename, data)
+        except ExtractionError as exc:
+            DOCUMENT_EXTRACTIONS.labels("unknown", "none", _failure_outcome(exc)).inc()
+            raise _app_error_for(exc) from exc
+        except Exception as exc:  # a parser bug on a hostile file is still the user's unreadable file, not a 500
+            DOCUMENT_EXTRACTIONS.labels("unknown", "none", "rejected").inc()
+            raise KnowledgeRejectedError(UNREADABLE_MESSAGE) from exc
+        result = processed.result
+        DOCUMENT_EXTRACTIONS.labels(processed.file.content_type.value, result.method.value, result.quality.value).inc()
+        return processed
 
     async def _publish(self, document: KnowledgeDocument) -> None:
         document.status = ReviewStatus.PUBLISHED.value
@@ -547,6 +597,10 @@ class KnowledgeService:
             byte_size=document.byte_size,
             quarantined_chunk_count=document.quarantined_chunk_count,
             masked_value_count=document.masked_value_count,
+            extraction_method=document.extraction_method,
+            extraction_quality=document.extraction_quality,
+            ocr_confidence=document.ocr_confidence,
+            ocr_page_count=document.ocr_page_count,
             created_at=document.created_at,
             bill=bill,
             reviews=reviews,
@@ -564,10 +618,29 @@ class KnowledgeService:
         return parsed
 
 
-def _suffix(filename: str) -> str:
-    name = (filename or "").lower()
-    dot = name.rfind(".")
-    return name[dot:] if dot >= 0 else ""
+def _failure_outcome(exc: ExtractionError) -> str:
+    if isinstance(exc, OcrUnavailableError):
+        return "unavailable"
+    if isinstance(exc, OcrTimeoutError):
+        return "timeout"
+    return "rejected"
+
+
+def _app_error_for(exc: ExtractionError) -> Exception:
+    """The HTTP error for an extraction failure. Messages are written for a homeowner, never technical."""
+    if isinstance(exc, UnsupportedFileError):
+        return KnowledgeRejectedError(str(exc))
+    if isinstance(exc, TooManyPagesError):
+        kind = "scanned pages (pages without text)" if exc.scanned else "pages"
+        return KnowledgeRejectedError(f"This PDF has {exc.pages} {kind}. Upload one with at most {exc.limit} {kind}.")
+    if isinstance(exc, ImageTooLargeError):
+        limit = exc.limit // _PIXELS_PER_MEGAPIXEL
+        return DocumentTooLargeError(f"This photo is too large. Upload a photo under {limit} megapixels.")
+    if isinstance(exc, OcrUnavailableError):
+        return KnowledgeUnavailableError(str(exc))
+    if isinstance(exc, OcrTimeoutError):
+        return KnowledgeRejectedError(OCR_TIMEOUT_MESSAGE)
+    return KnowledgeRejectedError(UNREADABLE_MESSAGE)
 
 
 def _clean(value: str | None) -> str | None:

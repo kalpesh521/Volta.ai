@@ -316,3 +316,29 @@ describe('homeGreeting', () => {
     expect(homeGreeting(undefined, NOW, TZ)).toBe('Good evening.')
   })
 })
+
+describe('batteryOutlook with values the inverter does not report', () => {
+  const unreported = (over: { charge?: number; discharge?: number; load?: number }) => {
+    const reading = live(over)
+    return { ...reading, battery: { ...reading.battery, energy_available_kwh: null, soc_percent: null } }
+  }
+
+  it('is unknown (no "At the reserve", no "Holding 0 kWh") when neither stored energy nor level is reported', () => {
+    for (const reading of [unreported({ discharge: 1 }), unreported({ charge: 2 }), unreported({ load: 1 })]) {
+      const o = batteryOutlook(reading, battery, NOW, TZ)
+      expect(o).toEqual({ kind: 'unknown' })
+      expect(batteryOutlookText(o)).toBeNull()
+    }
+  })
+
+  it('uses the reported level when only the stored energy is missing', () => {
+    const reading = live({ load: 1 })
+    const o = batteryOutlook(
+      { ...reading, battery: { ...reading.battery, energy_available_kwh: null, soc_percent: 60 } },
+      battery,
+      NOW,
+      TZ,
+    )
+    expect(batteryOutlookText(o)).toBe('Holding 4.00 kWh above the 20% reserve')
+  })
+})

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Navigate, Outlet, useLocation } from 'react-router'
+import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { SuryaaOrb } from '@/components/app/Brand'
 import { ErrorState } from '@/components/app/States'
@@ -10,6 +10,7 @@ import { activeHomeStorageKey, resolveActiveHome } from '@/features/household/ac
 import { householdSelected } from '@/features/household/householdSlice'
 import { useHousehold } from '@/features/household/useHousehold'
 import { useHomes, useOnboardingStatus } from '@/features/onboarding/queries'
+import { loginPathFor, safeNext } from '@/lib/navigation'
 import { readStorage } from '@/lib/storage'
 import { bootstrapSession, selectAuthStatus, selectUser } from './authSlice'
 
@@ -64,7 +65,7 @@ export function RequireAuth() {
   const location = useLocation()
   if (status === 'unknown') return <Splash />
   if (status === 'anonymous')
-    return <Navigate to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} replace />
+    return <Navigate to={loginPathFor(location.pathname + location.search)} replace />
   return (
     <HouseholdGate>
       <Outlet />
@@ -72,10 +73,12 @@ export function RequireAuth() {
   )
 }
 
+/** Sign-in pages: a user who is already signed in goes straight to where they were heading (`?next=`). */
 export function RedirectIfAuthed() {
   const status = useAppSelector(selectAuthStatus)
+  const [params] = useSearchParams()
   if (status === 'unknown') return <Splash />
-  if (status === 'authenticated') return <Navigate to="/app" replace />
+  if (status === 'authenticated') return <Navigate to={safeNext(params.get('next'))} replace />
   return <Outlet />
 }
 

@@ -4,15 +4,17 @@ import { cn } from '@/lib/cn'
 
 const TABS = [
   { to: '/app/settings', label: 'Profile & home', end: true },
+  { to: '/app/settings/connection', label: 'Solar system connection' },
   { to: '/app/settings/tariff', label: 'Tariff' },
   { to: '/app/settings/notifications', label: 'Notifications' },
   { to: '/app/settings/access', label: 'Privacy & data' },
+  { to: '/app/settings/ai-apps', label: 'AI apps' },
 ]
 
 export default function SettingsLayout() {
   return (
     <>
-      <PageHeader title="Settings" subtitle="Your profile, home, tariff, notifications and privacy." />
+      <PageHeader title="Settings" subtitle="Your profile, home, inverter connection, tariff, notifications, privacy and connected AI apps." />
       <div className="grid gap-[14px] lg:grid-cols-[210px_1fr]">
         <nav aria-label="Settings" className="flex gap-2 overflow-x-auto scrollbar-none lg:flex-col lg:gap-1">
           {TABS.map((tab) => (

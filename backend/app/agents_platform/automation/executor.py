@@ -39,9 +39,10 @@ from app.agents_platform.automation.mapping import notification_for
 from app.agents_platform.automation.models import AutomationRuleDef
 from app.agents_platform.automation.readings import Reading
 from app.agents_platform.automation.state import RuleState
-from app.agents_platform.automation.evaluator import evaluate_all
+from app.agents_platform.automation.evaluator import DEFAULT_CONFIG, EvalConfig, evaluate_all
 from app.agents_platform.automation.home_settings import is_home_paused
 from app.core.metrics import AUTOMATION_EVALUATIONS, AUTOMATION_FIRINGS
+from app.modules.assistant.domain.freshness import stale_threshold_seconds
 from app.modules.assistant.notifications.deliver import save_notification
 
 logger = logging.getLogger("volta.automation")
@@ -134,7 +135,11 @@ class RuleExecutor:
 
         rules = {key: item.rule for key, item in loaded.items()}
         states = {key: item.state for key, item in loaded.items()}
-        new_states, firings = evaluate_all(list(rules.values()), states, reading, now)
+        # A polled inverter connector reports every 5-15 min: its readings stay usable for longer than a simulator tick.
+        config = EvalConfig(
+            stale_limit_seconds=stale_threshold_seconds(reading.data_source, int(DEFAULT_CONFIG.stale_limit_seconds))
+        )
+        new_states, firings = evaluate_all(list(rules.values()), states, reading, now, config)
         result.evaluated = len(rules)
         AUTOMATION_EVALUATIONS.labels(outcome="evaluated").inc()
 

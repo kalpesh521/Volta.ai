@@ -8,6 +8,7 @@ import { LockIcon } from '@/components/ui/icons'
 import { isGridDown } from '@/features/alerts/grid'
 import { formatBackup, outagePlan, projection, type OutagePlan } from '@/features/alerts/outage'
 import { useEnergyProfile, useHomeTimeZone, useLiveEnergy } from '@/features/energy/queries'
+import { NOT_REPORTED } from '@/features/energy/reported'
 import { formatNumber } from '@/lib/format'
 
 const BACK_LINK =
@@ -45,10 +46,30 @@ export default function OutagePage() {
         <Skeleton className="h-48 w-full" />
       ) : plan.kind === 'no_battery' ? (
         <NoBackup />
+      ) : plan.kind === 'level_unknown' ? (
+        <LevelUnknown reservePercent={plan.reservePercent} />
       ) : (
         <BatteryBackup plan={plan} timeZone={timeZone} measuredKw={live?.load.power_kw ?? null} />
       )}
     </div>
+  )
+}
+
+function LevelUnknown({ reservePercent }: { reservePercent: number }) {
+  return (
+    <Card className="items-center border-volta/40 text-center">
+      <p className="text-[11px] tracking-[0.12em] text-mute uppercase">Backup during a power cut</p>
+      <p className="mt-2 font-mono text-[48px] leading-none font-semibold text-ink tabular" title={NOT_REPORTED}>
+        —
+      </p>
+      <p className="mx-auto mt-4 max-w-[520px] text-[13px] text-ink-2">
+        Your inverter does not report the battery level, so Volta can’t estimate how long it would last.
+      </p>
+      <p className="mx-auto mt-2 max-w-[520px] text-[12px] text-mute">
+        Your battery keeps a {Math.round(reservePercent)}% reserve for backup. Check the level in your inverter’s
+        own app.
+      </p>
+    </Card>
   )
 }
 

@@ -99,7 +99,9 @@ class ForecastAgent:
         )
         result = await forecast(inputs, port, now)
         facts = result.to_facts()
-        freshness = assess_freshness(live.timestamp, now=now, threshold_seconds=self._stale)
+        freshness = assess_freshness(
+            live.timestamp, now=now, threshold_seconds=self._stale, data_source=getattr(live, "data_source", None)
+        )
 
         return AgentResult(
             agent=self.name,

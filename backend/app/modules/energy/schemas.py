@@ -117,11 +117,12 @@ class EnergyFlows(ExtensibleModel):
 
 
 class BatteryStatusOut(BaseModel):
-    soc_percent: float
-    soh_percent: float
+    # None = the inverter does not report this value (see `LiveEnergyOut.field_quality`); never 0.
+    soc_percent: float | None
+    soh_percent: float | None
     charge_power_kw: float
     discharge_power_kw: float
-    energy_available_kwh: float
+    energy_available_kwh: float | None
     status: str
     temperature_c: float | None = None
     fault_code: str | None = None
@@ -176,11 +177,12 @@ class TelemetryRecord(ExtensibleModel):
     home_consumption_today_kwh: float = Field(ge=0)
     home_consumption_total_kwh: float = Field(ge=0)
 
-    battery_soc_percent: float
-    battery_soh_percent: float
+    # None = the home has a battery but its inverter does not report this value. Never read None as 0.
+    battery_soc_percent: float | None
+    battery_soh_percent: float | None
     battery_charge_power_kw: float = Field(ge=0)
     battery_discharge_power_kw: float = Field(ge=0)
-    battery_energy_available_kwh: float = Field(ge=0)
+    battery_energy_available_kwh: float | None = Field(default=None, ge=0)
     battery_status: str = Field(min_length=1, max_length=32)
 
     grid_status: str = Field(min_length=1, max_length=32)
@@ -209,6 +211,12 @@ class TelemetryRecord(ExtensibleModel):
     battery_charge_interval_kwh: float = Field(default=0.0, ge=0)
     battery_discharge_interval_kwh: float = Field(default=0.0, ge=0)
 
+    # Real-inverter provenance (connectors/normalizer.py): field name → measured | derived | missing.
+    # Empty for the simulator, whose every field is generated.
+    field_quality: dict[str, str] = Field(default_factory=dict)
+    # Vendor fields we do not model; kept apart so they never shadow a canonical name.
+    vendor_extra: dict[str, Any] = Field(default_factory=dict)
+
     @field_validator("timestamp", mode="before")
     @classmethod
     def _parse_timestamp(cls, value: datetime | str) -> datetime:
@@ -220,9 +228,9 @@ class TelemetryRecord(ExtensibleModel):
 
     @field_validator("battery_soc_percent", "battery_soh_percent", mode="before")
     @classmethod
-    def _clamp_battery_percent(cls, value: float | None) -> float:
+    def _clamp_battery_percent(cls, value: float | None) -> float | None:
         if value is None:
-            return 0.0
+            return None
         return min(100.0, max(0.0, float(value)))
 
     @field_validator("weather", mode="before")
@@ -295,6 +303,8 @@ class LiveEnergyOut(BaseModel):
     scenario: str | None = None
     warnings: list[str] = Field(default_factory=list)
     text: str = ""
+    # TelemetryRecord field name -> measured | derived | missing. Empty for the simulator.
+    field_quality: dict[str, str] = Field(default_factory=dict)
 
 
 class HistoryOut(BaseModel):

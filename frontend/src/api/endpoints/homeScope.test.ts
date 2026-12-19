@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FakeXhr } from '../fakeXhr.testutil'
 import { assistantApi } from './assistant'
 import { automationsApi, type Rule } from './automations'
+import { connectorsApi } from './connectors'
 import { knowledgeApi } from './knowledge'
 import { notificationsApi } from './notifications'
 import { recommendationsApi } from './recommendations'
@@ -40,9 +42,15 @@ const perHomeCalls: [string, () => Promise<unknown>][] = [
   ['automation delete', () => automationsApi.remove('a1', HOME)],
   ['action confirm', () => assistantApi.confirmAction('p1', true, HOME)],
   ['action reject', () => assistantApi.rejectAction('p1', HOME)],
+  ['actions list', () => assistantApi.listActions({ status: 'awaiting_confirmation', householdId: HOME })],
+  ['action read', () => assistantApi.getAction('p1', HOME)],
   ['memory list', () => assistantApi.memory(HOME)],
   ['conversations of a home', () => assistantApi.conversationsForHome(HOME)],
   ['documents list', () => knowledgeApi.list(HOME)],
+  ['inverter connection', () => connectorsApi.connection(HOME)],
+  ['inverter connection test', () => connectorsApi.test({ provider: 'fronius', credentials: {} }, HOME)],
+  ['inverter connection save', () => connectorsApi.save({ provider: 'fronius', credentials: {} }, HOME)],
+  ['inverter disconnect', () => connectorsApi.disconnect(HOME)],
 ]
 
 describe('per-home API calls', () => {
@@ -64,15 +72,22 @@ describe('per-home API calls', () => {
     expect(calls[0]!.url.searchParams.get('limit')).toBe('30')
   })
 
+  // Uploads go over XMLHttpRequest for progress, so they are checked on the fake XHR rather than fetch.
   it('uploads a document to the active home as a form field', async () => {
+    FakeXhr.reset()
+    FakeXhr.autoRespond = { status: 201, body: '{}' }
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
     await knowledgeApi.upload(new File(['x'], 'bill.pdf'), 'electricity_bill', 'March bill', HOME)
-    const form = calls[0]!.init.body as FormData
+    const form = FakeXhr.last().body as FormData
     expect(form.get('household_id')).toBe(HOME)
     expect(form.get('doc_type')).toBe('electricity_bill')
   })
 
   it('uploads without a home field when none is selected', async () => {
+    FakeXhr.reset()
+    FakeXhr.autoRespond = { status: 201, body: '{}' }
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
     await knowledgeApi.upload(new File(['x'], 'bill.pdf'), 'electricity_bill', 'March bill', null)
-    expect((calls[0]!.init.body as FormData).has('household_id')).toBe(false)
+    expect((FakeXhr.last().body as FormData).has('household_id')).toBe(false)
   })
 })

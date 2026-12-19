@@ -21,6 +21,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from app.modules.assistant.domain.freshness import SIMULATOR_SOURCE
+
 
 class Detail(StrEnum):
     HARDWARE = "hardware"
@@ -65,7 +67,7 @@ _DETAIL_FIELDS: dict[str, dict[Detail, tuple[str, ...]]] = {
 }
 
 _ALWAYS_DROP: dict[str, tuple[str, ...]] = {
-    "live_energy": ("timestamp", "data_source", "location", "timezone"),
+    "live_energy": ("timestamp", "location", "timezone"),
     "battery": ("timestamp",),
     "grid": ("timestamp",),
     "devices": ("timestamp",),
@@ -114,6 +116,10 @@ def project_facts(facts: dict[str, Any], details: frozenset[Detail] | set[Detail
 
     for appliance in household.get("appliances", []):
         _drop(appliance, ("type", "critical", "controllable"))
+
+    if live and live.get("data_source") == SIMULATOR_SOURCE:
+        # Only a real inverter's source helps an answer ("your SolarEdge does not report battery health").
+        live.pop("data_source")
 
     if live and live.get("warnings"):
         # Simulator balance warnings repeat energy_balance_status / energy_balance_error_kw.

@@ -8,7 +8,9 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.modules.knowledge import service as knowledge_service
-from app.modules.knowledge.extract import TooManyPagesError, extract_pages
+from app.modules.knowledge.extraction.errors import TooManyPagesError
+from app.modules.knowledge.extraction.extractors import DocumentExtraction, ExtractionLimits, build_registry
+from app.modules.knowledge.extraction.pdf import read_text_layer
 from app.modules.knowledge.models import KnowledgeDocument
 from app.modules.knowledge.router import content_disposition, download_headers
 from app.modules.knowledge.storage import DocumentStorage
@@ -157,13 +159,15 @@ def _blank_pdf(pages: int) -> bytes:
 
 def test_a_pdf_over_the_page_cap_is_refused_before_any_text_is_extracted():
     with pytest.raises(TooManyPagesError) as caught:
-        extract_pages("big.pdf", _blank_pdf(4), max_pages=3)
+        read_text_layer(_blank_pdf(4), max_pages=3)
     assert caught.value.pages == 4 and caught.value.limit == 3
-    assert extract_pages("ok.pdf", _blank_pdf(3), max_pages=3) == []  # blank pages: within the cap, no text
+    layer = read_text_layer(_blank_pdf(3), max_pages=3)  # blank pages: within the cap, no text
+    assert [page.text for page in layer] == ["", "", ""]
 
 
 async def test_upload_over_the_page_cap_gets_a_plain_message(client, storage_dir, monkeypatch):
-    monkeypatch.setattr(knowledge_service, "MAX_PDF_PAGES", 2)
+    capped = DocumentExtraction(build_registry(None, ExtractionLimits(max_pages=2)))
+    monkeypatch.setattr(knowledge_service, "get_document_extraction", lambda: capped)
     headers = await auth_headers(client, "docs-pages@example.com")
     response = await client.post(
         DOCS, headers=headers, data={"doc_type": "installation_warranty", "title": "Huge"},
@@ -177,13 +181,13 @@ async def test_parsing_runs_in_a_worker_thread(client, storage_dir, monkeypatch)
     import threading
 
     seen: list[str] = []
-    real = knowledge_service.extract_pages
+    real = DocumentExtraction.process
 
-    def spy(*args, **kwargs):
+    def spy(self, *args, **kwargs):
         seen.append(threading.current_thread().name)
-        return real(*args, **kwargs)
+        return real(self, *args, **kwargs)
 
-    monkeypatch.setattr(knowledge_service, "extract_pages", spy)
+    monkeypatch.setattr(DocumentExtraction, "process", spy)
     headers = await auth_headers(client, "docs-thread@example.com")
     assert (await _upload(client, headers, "thread.txt", WARRANTY)).status_code == 201
     assert seen and seen[0] != threading.main_thread().name

@@ -31,11 +31,23 @@ export type WeatherRecord = {
   data_quality?: string
 }
 
+/** How a live value was obtained: read from the inverter, worked out from other values, or not reported at all. */
+export type FieldQuality = 'measured' | 'derived' | 'missing'
+
+/** "simulator" for demo data, else the connected inverter's provider ("solaredge", "fronius", "webhook", ...). */
+export type DataSource = 'simulator' | 'solaredge' | 'fronius' | 'webhook' | (string & {})
+
 export type LiveEnergy = {
   household_id: string
   timestamp: string
-  data_source: string
+  data_source: DataSource
+  /** "measured" / "partial" for a real inverter; the simulator sends its own values. */
   data_quality: string
+  /**
+   * Per-field quality keyed by dotted path (e.g. "battery.soc_percent"). Empty for simulator data; older payloads
+   * omit it.
+   */
+  field_quality?: Record<string, FieldQuality>
   solar: { power_kw: number; energy_today_kwh: number; energy_total_kwh: number; energy_interval_kwh: number }
   load: {
     power_kw: number
@@ -44,11 +56,14 @@ export type LiveEnergy = {
     consumption_interval_kwh: number
   }
   battery: {
-    soc_percent: number
-    soh_percent: number
+    /** null = not reported by the inverter. Never show or compute it as 0. */
+    soc_percent: number | null
+    /** null = not reported by the inverter. */
+    soh_percent: number | null
     charge_power_kw: number
     discharge_power_kw: number
-    energy_available_kwh: number
+    /** Total stored energy; null = not reported by the inverter. */
+    energy_available_kwh: number | null
     status: string
     temperature_c: number | null
     fault_code: string | null

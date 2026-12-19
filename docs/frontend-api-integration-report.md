@@ -32,7 +32,7 @@ Status of every React screen as of 28 Nov 2026: which backend APIs it calls, whi
 | Live Flow | `/app/flow` | live (`grid.available`, `flows.grid_to_battery_kw`, `flows.solar_curtailed_kw`), `GET /energy/me/hourly` (refetched every 5 min), `GET /energy/me/daily` (today's kWh, same source as Overview), `GET /energy/me/profile` | — |
 | Ask Suryaa | `/app/suryaa` | `POST /v2/assistant/me/ask/stream`, `GET /v2/assistant/conversations` (+ `/{id}/messages`), `GET /v2/assistant/memory`, `POST /assistant/actions/{id}/confirm` / `reject` | Feedback 👍/👎 is live (2026-12-04): `POST /v2/assistant/conversations/{id}/feedback`, with reason chips on 👎. |
 | Insights | `/app/insights` | `GET /energy/me/forecast?hours=24` (forecast band with its day total = sum of the curve, battery plan for hybrid/off-grid with the reserve line, top-3 best times with ₹ per run; per-card status and notes), `GET /energy/me/profile` | — (self-sufficiency, 14-day import/export and monthly comparison removed: Overview and Reports cover them; banked credits removed until a correct net-metering settlement source exists) |
-| Bills | `/app/bills` | `POST/GET /knowledge/documents` (doc_type `electricity_bill`, `bill` fields), `GET /bills/{document_id}/check` (newest bill: expected from meter data on the shared tariff engine vs the amount payable; flagged only above max(₹100, 5%), with explanation lines), tariff tiles from `GET /onboarding/summary` (export tile by settlement mode, ToD tile only when the tariff has windows) | — (live 2026-12-04, agent E) |
+| Bills & documents (bill part; merged 2026-12-19, `/app/bills` → `/app/documents?type=bill`) | `/app/documents` | `POST/GET /knowledge/documents` (doc_type `electricity_bill`, `bill` fields), `GET /bills/{document_id}/check` (newest bill: expected from meter data on the shared tariff engine vs the amount payable; flagged only above max(₹100, 5%), with explanation lines), tariff tiles from `GET /onboarding/summary` (export tile by settlement mode, ToD tile only when the tariff has windows) | — (live 2026-12-04, agent E) |
 | What-if | `/app/bills/what-if` | `POST /energy/me/what-if` (home's tariff, location yield, 30-day load and hourly shape, meter type; separate panel/battery payback, NPV, IRR, 25-year cash flow, PM Surya Ghar toggle, assumptions list), `GET /tariffs/presets` (optional price-on preset) | — (live 2026-12-04, agent E; `lib/whatIf.ts` keeps only display helpers and the signed-out landing teaser) |
 | Recommendations | `/app/recommendations` | `GET /v2/assistant/recommendations` (open list: new/seen, not expired, not snoozed), `GET …/history?days=30` (acted + dismissed incl. expired, `acted_count`), `POST …/{id}/acted`, `/dismiss`, `/snooze?hours=4` | — ("Realised savings" removed: nothing measures it) |
 | Automation | `/app/automation` | `GET /v2/assistant/automations`, `POST …/{id}/pause` / `resume`, `DELETE …/{id}`, `GET/PUT /v2/assistant/automation-settings` (per-home kill switch, checked by the executor, propose, confirm and the device outbox) | 4 automation modes — (kill switch live 2026-12-04, agent I) |
@@ -79,6 +79,20 @@ Status of every React screen as of 28 Nov 2026: which backend APIs it calls, whi
   - new settings `AUTH_COOKIE_NAME`, `AUTH_COOKIE_PATH`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`
   - `.env`: `FRONTEND_URL=http://localhost:5173` and `AUTH_COOKIE_PATH=/api/auth`
   - `.env.example` documents all of these
+- **Device actions waiting for confirmation, and who asked for them** (2026-12-19). Proposals can now come from an MCP client (`propose_device_action`) as well as the app, so the app needs a "waiting for you" list that says where each one came from.
+  - `GET /assistant/actions` takes `status` (`rejected | awaiting_confirmation | expired | cancelled | queued | applied | failed`, optional) and `limit` (1–50, default 20; out of range or an unknown status is the usual 400 `validation_error`). `household_id` works as before. Newest first; only the caller's own proposals for that home.
+    - `status=awaiting_confirmation` returns only proposals that can be confirmed right now: past-deadline rows are left out (they read as `expired`), and a confirmation in progress still counts as waiting.
+    - `status=expired` returns proposals the sweep marked expired and those past their deadline that it has not reached yet.
+  - Each list item now includes its `audit` events (before, the list returned `audit: []`). They are loaded in one query.
+  - `ActionResponse` (list, `GET /assistant/actions/{id}`, propose, confirm/reject) has new fields:
+    - `origin`: `"app"` or `"mcp"`
+    - `origin_client`: the MCP client name, e.g. `"claude-desktop"`; null for the app
+    - `request_text`: the request as written, for "Asked: …"
+    - `provenance`: MCP proposals only, `{verdict: "allow" | "warn", reasons: string[], sources: [{kind, ref, title, page, trust: "trusted" | "untrusted"}]}`. A `block` verdict never creates a proposal, so it never appears here.
+    - `created_at`
+  - The `action_waiting_confirmation` notification's `ref_id` is still the proposal id. For an MCP proposal its body names the client: "Confirm turning on the water heater (requested by claude-desktop via MCP)."
+  - Storage: migration `2026121901` adds `action_proposals.origin` (default `'app'`), `origin_client` and `provenance_json`, plus the index `ix_action_proposals_pending (user_id, household_id, status)`.
+  - Tests: `backend/tests/test_action_pending_api.py`, plus origin assertions in `test_mcp_tools.py` and `test_mcp_server.py`.
 
 ## To run it end to end
 

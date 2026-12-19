@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS telemetry_ticks (
     payload JSONB NOT NULL,
     solar_power_kw DOUBLE PRECISION NOT NULL,
     home_load_power_kw DOUBLE PRECISION NOT NULL,
-    battery_soc_percent DOUBLE PRECISION NOT NULL,
+    battery_soc_percent DOUBLE PRECISION,
     grid_import_power_kw DOUBLE PRECISION NOT NULL,
     grid_export_power_kw DOUBLE PRECISION NOT NULL,
     solar_energy_interval_kwh DOUBLE PRECISION NOT NULL,
@@ -246,6 +246,16 @@ class TimescaleTelemetryStore:
                     await conn.execute(
                         text("SELECT create_hypertable('telemetry_ticks', 'time', if_not_exists => TRUE)")
                     )
+
+        # Real inverters may not report SoC (NULL = unknown, never 0). Tables created before that allowed it keep a
+        # NOT NULL constraint; dropping it is a catalog-only change, so it is cheap on every size of table.
+        soc_nullable = await self._scalar(
+            "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' "
+            "AND table_name = 'telemetry_ticks' AND column_name = 'battery_soc_percent'"
+        )
+        if soc_nullable == "NO":
+            async with self._ddl_step("nullable battery_soc_percent") as conn:
+                await conn.execute(text("ALTER TABLE telemetry_ticks ALTER COLUMN battery_soc_percent DROP NOT NULL"))
 
         compression_enabled = await self._scalar(
             "SELECT compression_enabled FROM timescaledb_information.hypertables "

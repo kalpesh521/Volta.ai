@@ -1,0 +1,8 @@
+{"Body": {"Data": {
+  "Inverters": {"1": {"Battery_Mode": "normal", "DT": 1, "E_Day": null, "E_Total": 1530000.0, "E_Year": null, "P": 3200.0, "SOC": 72.5}},
+  "Site": {"BackupMode": false, "BatteryStandby": false, "E_Day": null, "E_Total": 1530000.0, "E_Year": null,
+           "Meter_Location": "grid", "Mode": "bidirectional",
+           "P_Akku": -800.0, "P_Grid": -1100.0, "P_Load": -1300.0, "P_PV": 3200.0,
+           "rel_Autonomy": 100.0, "rel_SelfConsumption": 65.6},
+  "Version": "12"}},
+ "Head": {"RequestArguments": {}, "Status": {"Code": 0, "Reason": "", "UserMessage": ""}, "Timestamp": "2026-12-19T10:15:30+05:30"}}

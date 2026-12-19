@@ -1,3 +1,14 @@
+/**
+ * Server timestamps are UTC, but some come back without a zone (SQLite, older rows).
+ * `Date.parse` would read those as local time, so mark them as UTC first.
+ */
+export function asUtc(iso: string): string {
+  return /(Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`
+}
+
+/** Epoch milliseconds of a server timestamp (zone-less values read as UTC); NaN when unparseable. */
+export const parseServerTime = (iso: string): number => Date.parse(asUtc(iso))
+
 export const isoDate = (date: Date) => {
   const y = date.getFullYear()
   const m = String(date.getMonth() + 1).padStart(2, '0')

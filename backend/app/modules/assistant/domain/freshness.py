@@ -4,6 +4,10 @@ Stale-data guard.
 A recommendation built on old telemetry is worse than no recommendation, so
 the workflow downgrades confidence and warns when data is older than
 `AI_STALE_DATA_SECONDS`.
+
+That threshold assumes the simulator's push-every-few-seconds feed. A real inverter connector polls the vendor
+every 5-15 minutes, so its latest reading is normally minutes old: any other `data_source` is held to
+2 x `CONNECTOR_STALE_AFTER_SECONDS` instead (`stale_threshold_seconds`).
 """
 from __future__ import annotations
 
@@ -11,6 +15,28 @@ from datetime import datetime, timezone
 from enum import StrEnum
 
 from pydantic import BaseModel
+
+from app.core.config import settings
+
+
+SIMULATOR_SOURCE = "simulator"
+
+
+def stale_threshold_seconds(
+    data_source: str | None, base_seconds: int, *, connector_stale_after_seconds: int | None = None
+) -> int:
+    """
+    How old a reading from `data_source` may be before it is stale.
+
+    The simulator, and a reading whose source is unknown, keep `base_seconds`. Any other source (a polled inverter
+    connector or a webhook) may be up to 2 x `CONNECTOR_STALE_AFTER_SECONDS` old, and never less than `base_seconds`.
+    """
+    source = (data_source or "").strip().lower()
+    if not source or source == SIMULATOR_SOURCE:
+        return int(base_seconds)
+    if connector_stale_after_seconds is None:
+        connector_stale_after_seconds = settings.CONNECTOR_STALE_AFTER_SECONDS
+    return max(int(base_seconds), 2 * int(connector_stale_after_seconds))
 
 
 class FreshnessStatus(StrEnum):
@@ -44,7 +70,10 @@ def assess_freshness(
     *,
     now: datetime,
     threshold_seconds: int,
+    data_source: str | None = None,
 ) -> DataFreshness:
+    """`threshold_seconds` is the simulator threshold; pass `data_source` to widen it for a real connector."""
+    threshold_seconds = stale_threshold_seconds(data_source, threshold_seconds)
     if data_time is None:
         return DataFreshness(
             status=FreshnessStatus.MISSING,

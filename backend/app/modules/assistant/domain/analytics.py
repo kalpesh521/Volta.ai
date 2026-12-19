@@ -172,14 +172,18 @@ def calculate_energy_independence(daily: DailyFacts) -> EnergyIndependence:
     )
 
 
-def battery_headroom_kwh(battery: BatteryFacts, household: HouseholdFacts | None) -> float:
-    """Energy above the reserve SOC the owner wants to keep."""
+def battery_headroom_kwh(battery: BatteryFacts, household: HouseholdFacts | None) -> float | None:
+    """Energy above the reserve SOC the owner wants to keep. None when the inverter does not report the SOC."""
+    if battery.soc_percent is None:
+        return None
     reserve = household.battery_minimum_soc_percent if household else 20.0
     capacity = household.battery_capacity_kwh if household else 0.0
     if capacity > 0:
         return round(max(0.0, capacity * (battery.soc_percent - reserve) / 100.0), 3)
     if battery.soc_percent <= 0:
         return 0.0
+    if battery.energy_available_kwh is None:
+        return None
     above = max(0.0, (battery.soc_percent - reserve) / battery.soc_percent)
     return round(battery.energy_available_kwh * above, 3)
 
@@ -194,6 +198,13 @@ def calculate_backup_duration(
         return BackupDuration(battery_present=False, note="This home has no battery backup.")
     reserve = household.battery_minimum_soc_percent if household else 20.0
     usable = battery_headroom_kwh(battery, household)
+    if usable is None:
+        return BackupDuration(
+            battery_present=True,
+            reserve_soc_percent=reserve,
+            load_kw=load_kw,
+            note="The inverter does not report the battery level, so backup duration cannot be estimated.",
+        )
     if load_kw is None or load_kw <= 0.05:
         return BackupDuration(
             battery_present=True,
@@ -328,7 +339,7 @@ def detect_energy_anomalies(
             )
         if household is not None and household.battery_present:
             reserve = household.battery_minimum_soc_percent
-            if battery.soc_percent < reserve - 1:
+            if battery.soc_percent is not None and battery.soc_percent < reserve - 1:
                 add(
                     "battery_below_reserve",
                     Severity.WARNING,
@@ -344,7 +355,12 @@ def detect_energy_anomalies(
                 Severity.WARNING,
                 "Power is being exported although the meter is configured for no export.",
             )
-        if battery is not None and household.battery_present and battery.status != "unavailable":
+        if (
+            battery is not None
+            and household.battery_present
+            and battery.status != "unavailable"
+            and battery.soc_percent is not None
+        ):
             reserve = household.battery_minimum_soc_percent
             if grid.import_kw > 0.1 and battery.soc_percent > reserve + 10 and battery.discharge_kw < 0.05:
                 add(

@@ -133,16 +133,21 @@ class LiveFacts(BaseModel):
     consumption_lifetime_kwh: float | None = None
     scenario: str | None = None
     warnings: list[str] = Field(default_factory=list)
+    # Real inverters only: the readings that were derived or not reported (measured ones are left out to keep the
+    # prompt small). None for the simulator and for a reading with every field measured, so those prompts are unchanged.
+    field_quality: dict[str, str] | None = None
 
 
 class BatteryFacts(BaseModel):
     timestamp: datetime | None = None
-    soc_percent: float
-    soh_percent: float
+    # None = the inverter does not report it; `not_reported` names those so the answer says so instead of guessing.
+    soc_percent: float | None = None
+    soh_percent: float | None = None
     status: str
     charge_kw: float
     discharge_kw: float
-    energy_available_kwh: float
+    energy_available_kwh: float | None = None
+    not_reported: list[str] | None = None
     temperature_c: float | None = None
     fault_code: str | None = None
 
@@ -372,18 +377,25 @@ def live_facts(live: LiveEnergyOut) -> LiveFacts:
         consumption_lifetime_kwh=_r(live.load.consumption_total_kwh, 1),
         scenario=live.scenario,
         warnings=live.warnings[:5],
+        field_quality={name: quality for name, quality in live.field_quality.items() if quality != "measured"} or None,
     )
 
 
 def battery_facts(battery: BatteryStatusOut, timestamp: datetime | None) -> BatteryFacts:
     return BatteryFacts(
         timestamp=timestamp,
-        soc_percent=_r(battery.soc_percent, 1) or 0.0,
-        soh_percent=_r(battery.soh_percent, 1) or 0.0,
+        soc_percent=_r(battery.soc_percent, 1),
+        soh_percent=_r(battery.soh_percent, 1),
         status=battery.status,
         charge_kw=_r(battery.charge_power_kw, 3) or 0.0,
         discharge_kw=_r(battery.discharge_power_kw, 3) or 0.0,
-        energy_available_kwh=_r(battery.energy_available_kwh, 3) or 0.0,
+        energy_available_kwh=_r(battery.energy_available_kwh, 3),
+        not_reported=[
+            name
+            for name in ("soc_percent", "soh_percent", "energy_available_kwh")
+            if getattr(battery, name) is None
+        ]
+        or None,
         temperature_c=_r(battery.temperature_c, 1),
         fault_code=battery.fault_code,
     )
@@ -529,7 +541,11 @@ def trend_facts(records: Sequence[TelemetryRecord], *, window_minutes: int = 60)
         load_kw_max=_r(max(load), 3) or 0.0,
         battery_soc_start_percent=_r(first.battery_soc_percent, 1),
         battery_soc_now_percent=_r(latest.battery_soc_percent, 1),
-        battery_soc_change_percent=_r(latest.battery_soc_percent - first.battery_soc_percent, 1),
+        battery_soc_change_percent=(
+            None
+            if latest.battery_soc_percent is None or first.battery_soc_percent is None
+            else _r(latest.battery_soc_percent - first.battery_soc_percent, 1)
+        ),
         grid_import_kwh=_r(sum(r.grid_import_interval_kwh for r in covered), 3) or 0.0,
         grid_export_kwh=_r(sum(r.grid_export_interval_kwh for r in covered), 3) or 0.0,
     )

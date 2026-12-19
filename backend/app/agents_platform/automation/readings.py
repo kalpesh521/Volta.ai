@@ -55,15 +55,19 @@ class Reading:
     battery_charge_kw: float | None = None
     device_power_kw: Mapping[str, float | None] = field(default_factory=dict)
     price_import_inr_per_kwh: float | None = None
+    # "simulator" or a real connector (polled every 5-15 min): decides how old a reading may be before it is stale.
+    data_source: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "timestamp", ensure_utc(self.timestamp))
         for f in fields(self):
-            if f.name in {"timestamp", "grid_available", "device_power_kw"}:
+            if f.name in {"timestamp", "grid_available", "device_power_kw", "data_source"}:
                 continue
             object.__setattr__(self, f.name, _finite(getattr(self, f.name)))
         if self.grid_available is not None:
             object.__setattr__(self, "grid_available", bool(self.grid_available))
+        if self.data_source is not None:
+            object.__setattr__(self, "data_source", str(self.data_source).strip().lower() or None)
         object.__setattr__(
             self,
             "device_power_kw",
@@ -94,7 +98,9 @@ def reading_from_record(record: Any, *, price_inr_per_kwh: float | None = None) 
 
     quality = str(_get(record, "data_quality", "") or "").lower()
     if quality in UNUSABLE_DATA_QUALITIES:
-        return Reading(timestamp=timestamp, price_import_inr_per_kwh=price_inr_per_kwh)
+        return Reading(
+            timestamp=timestamp, price_import_inr_per_kwh=price_inr_per_kwh, data_source=_get(record, "data_source")
+        )
 
     status = _get(record, "grid_status")
     grid_available: bool | None = None
@@ -120,6 +126,7 @@ def reading_from_record(record: Any, *, price_inr_per_kwh: float | None = None) 
         battery_charge_kw=_get(record, "battery_charge_power_kw"),
         device_power_kw=device_power,
         price_import_inr_per_kwh=price_inr_per_kwh,
+        data_source=_get(record, "data_source"),
     )
 
 

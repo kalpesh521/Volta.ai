@@ -15,6 +15,8 @@ store, whether or not the ambient workers run.
 
 Stored conversation history (`history/service.py`, on by default) is swept here too: messages older than
 `AI_HISTORY_RETENTION_DAYS`, orphans of a deleted conversation, and every leftover message when the feature is off.
+
+The MCP tool-call audit (`mcp_tool_calls`) is bounded here too: rows older than `MCP_AUDIT_RETENTION_DAYS` are deleted.
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ from app.ai.config import get_ai_settings
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.logging_config import configure_logging
+from app.mcp_server.audit import purge_expired_tool_calls
 
 logger = logging.getLogger("volta.agents.maintenance")
 
@@ -77,6 +80,13 @@ async def purge_ambient(db: AsyncSession, settings_, *, now: datetime | None = N
     return recs, runs, reports
 
 
+async def purge_mcp_audit(db: AsyncSession, *, retention_days: int, now: datetime | None = None) -> int:
+    """Delete MCP tool-call audit rows past their retention window. Returns how many; the caller commits."""
+    removed = await purge_expired_tool_calls(db, retention_days=retention_days, now=now or datetime.now(timezone.utc))
+    logger.info("mcp audit purge removed=%d", removed)
+    return removed
+
+
 async def _run() -> tuple[int, int]:
     """(conversations removed, expired memory items removed)."""
     provider = CheckpointerProvider()
@@ -89,6 +99,7 @@ async def _run() -> tuple[int, int]:
             purged = await purge_memory(session)
             await purge_history(session, get_ai_settings())  # stored answers: retention, orphans, or all when the feature is off
             await purge_ambient(session, get_ai_settings())  # recommendations and reports past their retention window
+            await purge_mcp_audit(session, retention_days=settings.MCP_AUDIT_RETENTION_DAYS)
             await session.commit()
             return removed, purged
     finally:

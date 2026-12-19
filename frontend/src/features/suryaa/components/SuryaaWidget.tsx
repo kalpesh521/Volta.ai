@@ -7,6 +7,7 @@ import { CloseIcon, EditIcon, ExpandIcon, MinimizeIcon } from '@/components/ui/i
 import { selectUser } from '@/features/auth/authSlice'
 import { useLiveSocketStatus } from '@/features/energy/liveSocketContext'
 import { useLiveEnergy } from '@/features/energy/queries'
+import { percentOrDash } from '@/features/energy/reported'
 import { selectSuryaaDrawerOpen, suryaaDrawerToggled } from '@/features/ui/uiSlice'
 import { cn } from '@/lib/cn'
 import { formatNumber } from '@/lib/format'
@@ -26,7 +27,8 @@ function Welcome() {
   const stats = live
     ? [
         { label: 'Solar', value: `${formatNumber(live.solar.power_kw, 2)} kW`, tone: 'text-solar-ink' },
-        { label: 'Battery', value: `${Math.round(live.battery.soc_percent)}%`, tone: 'text-volta-ink' },
+        // A level the inverter does not report shows a dash, never 0%.
+        { label: 'Battery', value: percentOrDash(live.battery.soc_percent), tone: 'text-volta-ink' },
         { label: 'Home', value: `${formatNumber(live.load.power_kw, 2)} kW`, tone: 'text-ink' },
       ].filter((stat) => stat.label !== 'Battery' || kind !== 'on_grid')
     : []

@@ -34,3 +34,13 @@ class DocumentTooLargeError(AppError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
+
+
+class KnowledgeUnavailableError(AppError):
+    """A capability the upload needs (OCR) is not available on this server right now. Retrying later may work."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "ocr_unavailable"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)

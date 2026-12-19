@@ -17,6 +17,15 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# Tesseract OCR for bill photos and scanned PDFs, with English, Hindi and Marathi (MSEDCL bills are bilingual).
+# OSD (orientation detection) ships with tesseract-ocr. Bills stay on this machine: no cloud OCR.
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin tesseract-ocr-mar \
+ && rm -rf /var/lib/apt/lists/*
+# One thread per tesseract process: OCR concurrency is capped by KNOWLEDGE_OCR_MAX_CONCURRENCY, not by OpenMP.
+ENV OMP_THREAD_LIMIT=1
+
 RUN groupadd --system --gid 10001 volta \
  && useradd  --system --uid 10001 --gid volta --home /srv/volta --shell /usr/sbin/nologin volta
 

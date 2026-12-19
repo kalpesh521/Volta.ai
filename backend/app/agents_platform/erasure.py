@@ -12,8 +12,8 @@ What happens, in this order:
 3. The user's rows are deleted, in the caller's transaction (the caller commits): memory, recommendations and their run
    markers, reports, automation rules (the DSL ones and the legacy v1 ones), notifications, conversations and their stored
    history, queued device commands (the outbox), device overrides of the user's homes, action proposals, the private
-   knowledge documents they uploaded (chunks, reviews, bill extraction, and the stored file), and the homes with their
-   battery, grid and appliances.
+   knowledge documents they uploaded (chunks, reviews, bill extraction, and the stored file), the homes with their
+   battery, grid and appliances, and the MCP tool-call audit rows.
 4. The caller then deletes the account row, which takes the sign-in providers and the tokens with it.
 
 Every query is by the user's id (or by the ids of homes that user owns), so nothing of anyone else is touched.
@@ -47,6 +47,9 @@ from app.agents_platform.conversations import AssistantConversation, thread_id_f
 from app.agents_platform.history.models import AssistantFeedback, AssistantMessage
 from app.agents_platform.memory_store.service import MemoryService
 from app.ai.checkpointer import CheckpointerProvider
+from app.connectors.models import HomeDataConnection
+from app.mcp_server.audit_models import McpToolCall
+from app.mcp_server.oauth.models import McpOAuthGrant, McpOAuthRefreshToken
 from app.modules.assistant.notifications.models import HomeAlertState, HomeNotification, NotificationPreference
 from app.modules.assistant.ops.models import AutomationRule
 from app.modules.knowledge.enums import Scope
@@ -82,10 +85,14 @@ ERASED = frozenset(
         "knowledge_reviews",
         "bill_extractions",
         "solar_systems",
+        "home_data_connections",  # the home's inverter connection: encrypted vendor credentials, webhook token digest
         "battery_configs",
         "grid_configs",
         "tracked_appliances",
         "support_requests",  # contact-form messages sent while signed in
+        "mcp_tool_calls",  # the MCP tool-call audit: which AI client called which tool, when (no arguments)
+        "mcp_oauth_grants",  # AI apps the user connected through "Sign in to Volta" (home and approved scopes)
+        "mcp_oauth_refresh_tokens",  # those connections' refresh tokens (hashes), erased with their grants
         "auth_providers",  # with the user row
         "refresh_tokens",
         "password_reset_tokens",
@@ -205,8 +212,18 @@ class UserDataEraser:
         if system_ids:
             for model in (BatteryConfig, GridConfig, TrackedAppliance):
                 report.rows[model.__tablename__] = await self._delete(model, model.system_id.in_(system_ids))
+        if home_ids:
+            report.rows["home_data_connections"] = await self._delete(
+                HomeDataConnection, HomeDataConnection.household_id.in_(home_ids)
+            )
         report.rows["solar_systems"] = await self._delete(SolarSystem, SolarSystem.user_id == user_id)
         report.rows["support_requests"] = await self._delete(SupportRequest, SupportRequest.user_id == user_id)
+        report.rows["mcp_tool_calls"] = await self._delete(McpToolCall, McpToolCall.user_id == user_id)
+        user_grants = select(McpOAuthGrant.id).where(McpOAuthGrant.user_id == user_id)
+        report.rows["mcp_oauth_refresh_tokens"] = await self._delete(
+            McpOAuthRefreshToken, McpOAuthRefreshToken.grant_id.in_(user_grants)
+        )
+        report.rows["mcp_oauth_grants"] = await self._delete(McpOAuthGrant, McpOAuthGrant.user_id == user_id)
 
         logger.info("user data erased rows=%d checkpoint_threads=%d files=%d", report.total_rows, report.checkpoint_threads, report.files)
         return report

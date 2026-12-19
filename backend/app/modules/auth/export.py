@@ -29,6 +29,8 @@ from app.agents_platform.automation.models import AutomationHomeSettings, Automa
 from app.agents_platform.conversations import AssistantConversation
 from app.agents_platform.history.models import AssistantFeedback, AssistantMessage
 from app.agents_platform.memory_store.models import UserMemoryItem
+from app.mcp_server.audit_models import McpToolCall
+from app.mcp_server.oauth.models import McpOAuthClient, McpOAuthGrant
 from app.models.auth_provider import AuthProvider
 from app.models.user import User
 from app.modules.assistant.notifications.models import HomeNotification, NotificationPreference
@@ -64,6 +66,8 @@ EXPORTED: MappingProxyType[str, str] = MappingProxyType(
         "home_notifications": "notifications",
         "action_proposals": "device_actions",
         "support_requests": "support_requests",
+        "mcp_tool_calls": "ai_client_activity (tool calls by connected AI apps; argument keys and digest, never the arguments)",
+        "mcp_oauth_grants": "ai_app_connections (connected AI apps: app name, home, approved scopes, dates)",
     }
 )
 
@@ -71,6 +75,7 @@ EXPORTED: MappingProxyType[str, str] = MappingProxyType(
 NOT_EXPORTED: MappingProxyType[str, str] = MappingProxyType(
     {
         "refresh_tokens": "session secrets (hashed); exporting them helps no one and could help an attacker",
+        "mcp_oauth_refresh_tokens": "AI-app session secrets (hashed); each connection is listed in ai_app_connections",
         "password_reset_tokens": "one-time secrets (hashed)",
         "email_verification_tokens": "one-time secrets (hashed)",
         "knowledge_chunks": "search index derived from the uploaded document; the document itself is listed",
@@ -78,6 +83,10 @@ NOT_EXPORTED: MappingProxyType[str, str] = MappingProxyType(
         "recommender_runs": "internal markers of when recommendations were generated; the recommendations are exported",
         "device_command_outbox": "internal delivery queue of device commands; each command is in device_actions",
         "device_overrides": "internal state of the virtual devices; the commands that caused it are in device_actions",
+        "home_data_connections": (
+            "the home's inverter connection holds vendor credentials and a webhook token digest (secrets); which provider "
+            "is connected and its status are shown in the app"
+        ),
         "home_alert_states": (
             "the alert engine's internal timers (how long a condition has held, cooldowns); the alerts it raised are in "
             "notifications"
@@ -153,7 +162,21 @@ class UserDataExporter:
             "notifications": [row_to_dict(r) for r in await self._rows(HomeNotification, HomeNotification.user_id == uid)],
             "device_actions": [row_to_dict(r) for r in await self._rows(ActionProposal, ActionProposal.user_id == uid)],
             "support_requests": [row_to_dict(r) for r in await self._rows(SupportRequest, SupportRequest.user_id == uid)],
+            "ai_client_activity": [
+                row_to_dict(r) for r in await self._rows(McpToolCall, McpToolCall.user_id == uid, order_by=McpToolCall.created_at)
+            ],
+            "ai_app_connections": await self._ai_app_connections(uid),
         }
+
+    async def _ai_app_connections(self, uid: uuid.UUID) -> list[dict[str, Any]]:
+        """Each AI app connection with the app's self-declared name; no token material exists on these rows."""
+        rows = await self._db.execute(
+            select(McpOAuthGrant, McpOAuthClient.client_name)
+            .join(McpOAuthClient, McpOAuthClient.client_id == McpOAuthGrant.client_id)
+            .where(McpOAuthGrant.user_id == uid)
+            .order_by(McpOAuthGrant.created_at)
+        )
+        return [{**row_to_dict(grant), "client_name": client_name} for grant, client_name in rows.all()]
 
     async def _profile(self, user: User) -> dict[str, Any]:
         providers = await self._rows(AuthProvider, AuthProvider.user_id == user.id)

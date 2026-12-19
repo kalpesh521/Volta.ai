@@ -29,12 +29,21 @@ class ActionProposal(Base):
     command_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Set while the proposal waits for the user. After this time it can no longer be confirmed.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Who asked: "app" (the Volta app, Suryaa chat) or "mcp" (an external MCP client, named in `origin_client`). For MCP
+    # proposals `provenance_json` keeps the provenance gate's verdict, reasons and sources, so the app can show the
+    # user why a request from outside deserves a closer look before they confirm it.
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, default="app", server_default="app")
+    origin_client: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    provenance_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), default=_utcnow, nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), default=_utcnow, onupdate=func.now(), nullable=False
     )
+
+    # Serves "actions waiting for me in this home" (GET /assistant/actions?status=awaiting_confirmation).
+    __table_args__ = (Index("ix_action_proposals_pending", "user_id", "household_id", "status"),)
 
 
 class ActionAuditEvent(Base):

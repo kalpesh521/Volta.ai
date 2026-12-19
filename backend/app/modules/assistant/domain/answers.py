@@ -91,7 +91,10 @@ def _live_sentence(ctx: AIContext) -> str | None:
         return None
     parts = [f"Solar is producing {live.solar_kw:.2f} kW and the home is using {live.load_kw:.2f} kW"]
     if ctx.battery is not None:
-        parts.append(f"battery at {ctx.battery.soc_percent:.0f}% ({ctx.battery.status})")
+        if ctx.battery.soc_percent is None:
+            parts.append(f"battery level not reported by the inverter ({ctx.battery.status})")
+        else:
+            parts.append(f"battery at {ctx.battery.soc_percent:.0f}% ({ctx.battery.status})")
     if ctx.grid is not None:
         if ctx.grid.import_kw > 0.02:
             parts.append(f"importing {ctx.grid.import_kw:.2f} kW from the grid")

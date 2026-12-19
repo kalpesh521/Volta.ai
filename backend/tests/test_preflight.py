@@ -78,7 +78,7 @@ def core(**kw) -> Settings:
 def reached(**kw) -> Probes:
     base = dict(
         postgres=Probe.ok(HEAD), vector_width=Probe.ok(256), stale_documents=Probe.ok(0), redis=Probe.ok({}),
-        rabbitmq=Probe.ok(True), timescale=Probe.ok(True),
+        rabbitmq=Probe.ok(True), timescale=Probe.ok(True), ocr=Probe.ok(""),
     )
     base.update(kw)
     return Probes(**base)

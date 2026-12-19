@@ -96,6 +96,7 @@ class OptimizerPlan:
     warnings: tuple[str, ...]
     live_timestamp: datetime
     now: datetime
+    live_data_source: str | None = None
 
 
 def goal_for(primary_goal: str | None) -> Goal:
@@ -184,7 +185,9 @@ class OptimizerAgent:
             agent=self.name,
             status=AgentStatus.OK,
             facts={"optimizer": facts},
-            freshness=assess_freshness(planned.live_timestamp, now=planned.now, threshold_seconds=self._stale).model_dump(mode="json"),
+            freshness=assess_freshness(
+                planned.live_timestamp, now=planned.now, threshold_seconds=self._stale, data_source=planned.live_data_source
+            ).model_dump(mode="json"),
             analytics_used=["schedule_optimization", "solar_forecast", "tariff_prices"],
             draft=draft,
             warnings=warnings,
@@ -267,7 +270,10 @@ class OptimizerAgent:
             warnings.append("Your sanctioned load is not set, so a typical value was assumed.")
 
         battery = None
-        if profile.battery_present and live.battery is not None:
+        if profile.battery_present and live.battery is not None and live.battery.soc_percent is None:
+            # A plan needs the starting charge; guessing one would schedule energy the battery may not hold.
+            warnings.append("Your inverter does not report the battery level, so this plan leaves the battery out.")
+        elif profile.battery_present and live.battery is not None:
             battery = BatterySpec(
                 usable_capacity_kwh=profile.battery_usable_capacity_kwh,
                 current_soc_percent=live.battery.soc_percent,
@@ -302,6 +308,7 @@ class OptimizerAgent:
             warnings=tuple(warnings),
             live_timestamp=live.timestamp,
             now=now,
+            live_data_source=getattr(live, "data_source", None),
         )
 
     def _needs(self, started: float, why: str) -> AgentResult:

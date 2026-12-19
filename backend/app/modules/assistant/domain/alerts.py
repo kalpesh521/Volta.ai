@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents_platform.agents.forecast.solar import solar_position
+from app.modules.assistant.domain.freshness import stale_threshold_seconds
 
 Priority = Literal["critical", "warning", "info"]
 Category = Literal["alert", "update"]
@@ -42,7 +43,7 @@ INDIA_CENTRE = (22.0, 79.0)
 GRID_OUTAGE_STATES = frozenset({"outage", "off", "disconnected", "islanded", "down", "offline", "unavailable"})
 UNHEALTHY_DATA_QUALITY = frozenset({"missing", "disconnected", "degraded"})
 
-STALE_AFTER_SECONDS = 300  # a reading older than this says nothing about "now"
+STALE_AFTER_SECONDS = 300  # a simulator reading older than this says nothing about "now" (see `_stale_after`)
 INVERTER_OFFLINE_AFTER_SECONDS = 900
 INVERTER_AWAKE_ELEVATION_DEG = 5.0  # inverters wake on irradiance, not at the astronomical sunrise
 
@@ -179,6 +180,7 @@ class Observation:
     """The latest reading of the home, flattened. `reading_at` is None when the home has never sent one."""
 
     reading_at: datetime | None
+    data_source: str | None = None  # "simulator" or a connector provider; a polled connector is fresh for longer
     data_quality: str | None = None
     grid_status: str | None = None
     soc_percent: float | None = None
@@ -229,6 +231,11 @@ def expected_solar_kw(radiation_wm2: float | None, profile: HomeAlertProfile) ->
     if profile.inverter_kw:
         kw = min(kw, profile.inverter_kw)
     return kw
+
+
+def _stale_after(o: Observation) -> int:
+    """How old this observation may be and still describe "now": a polled inverter connector reports every 5-15 min."""
+    return stale_threshold_seconds(o.data_source, STALE_AFTER_SECONDS)
 
 
 def low_battery_trigger(reserve_percent: float) -> float:
@@ -430,11 +437,13 @@ def _health_checks(p: HomeAlertProfile, o: Observation, fresh: bool, at: datetim
     if o.reading_at is not None:
         age = (now - o.reading_at).total_seconds()
         daylight = sun_elevation_deg(now, p) >= INVERTER_AWAKE_ELEVATION_DEG
+        stale_after = _stale_after(o)
         checks.append(
             _Check(
                 "inverter_offline",
-                active=age > INVERTER_OFFLINE_AFTER_SECONDS and daylight,
-                clear=age <= STALE_AFTER_SECONDS,
+                # A connector's normal polling gap is not an offline inverter.
+                active=age > max(INVERTER_OFFLINE_AFTER_SECONDS, stale_after) and daylight,
+                clear=age <= stale_after,
                 at=now,
                 title="Inverter is not sending data",
                 body=(
@@ -493,7 +502,9 @@ def _integrate_day(p: HomeAlertProfile, o: Observation, state: AlertState, now: 
                 state.day_unreliable = True
         elif state.last_reading_at is not None:
             dt = (at - state.last_reading_at).total_seconds()
-            if dt > MAX_INTEGRATION_GAP_SECONDS and (state.prev_expected_kw > 0 or (expected_now or 0.0) > 0):
+            # A polled connector reports every 5-15 min; its normal gap must not mark the day unreliable.
+            max_gap = stale_threshold_seconds(o.data_source, MAX_INTEGRATION_GAP_SECONDS)
+            if dt > max_gap and (state.prev_expected_kw > 0 or (expected_now or 0.0) > 0):
                 state.day_unreliable = True
             else:
                 hours = max(0.0, dt) / 3600.0
@@ -509,7 +520,7 @@ def _integrate_day(p: HomeAlertProfile, o: Observation, state: AlertState, now: 
         state.last_reading_at = at
 
     drafts: list[AlertDraft] = []
-    if (now - at).total_seconds() > STALE_AFTER_SECONDS:
+    if (now - at).total_seconds() > _stale_after(o):
         return drafts
     local = at.astimezone(zone)
     after_sunset = local.hour >= 12 and sun_elevation_deg(at, p) < 0
@@ -552,7 +563,7 @@ def evaluate_home(
     """One evaluation step: the alerts that start now, and the state to keep. Pure; `state` is not modified."""
     nxt = state.model_copy(deep=True)
     o = observation
-    fresh = o.reading_at is not None and (now - o.reading_at).total_seconds() <= STALE_AFTER_SECONDS
+    fresh = o.reading_at is not None and (now - o.reading_at).total_seconds() <= _stale_after(o)
     at = o.reading_at if o.reading_at is not None else now
     drafts: list[AlertDraft] = []
 

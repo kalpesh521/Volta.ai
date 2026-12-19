@@ -38,7 +38,11 @@ export function homeLabel(home: Home, homes: readonly Home[]): string {
 /** System summary like "5 kW Hybrid"; capacity only when the home's summary has loaded. */
 export function homeSystemLabel(home: Home, summary?: OnboardingSummary | null): string {
   const system = summary?.system
-  return system ? `${system.inverter_capacity_kw} kW ${system.system_type}` : home.system_type
+  // A partial summary (an older API, a failed field) must never read "undefined kW undefined".
+  if (system && Number.isFinite(system.inverter_capacity_kw) && system.system_type) {
+    return `${system.inverter_capacity_kw} kW ${system.system_type}`
+  }
+  return home.system_type
 }
 
 /** The top-bar chip text, e.g. "5 kW Hybrid · Pune". */

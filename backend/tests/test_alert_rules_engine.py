@@ -332,3 +332,14 @@ def test_migration_freezes_the_same_deduped_kinds():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module._KINDS == alerts.DEDUPED_ALERT_KINDS
+
+
+def test_a_connector_polling_every_20_minutes_keeps_the_day_reliable():
+    # A polled inverter connector reports every 15-20 min. That gap is normal for it, not missing data.
+    series = [(at, {**kw, "data_source": "solaredge"}) for i, (at, kw) in enumerate(_day(solar_today=1.0)) if i % 2 == 0]
+    fired, state = run(HYBRID, series)
+    assert not state.day_unreliable and kinds(fired).count("underperformance") == 1
+    # The same gap from the simulator still means data went missing.
+    sim = [(at, {**kw, "data_source": "simulator"}) for i, (at, kw) in enumerate(_day(solar_today=1.0)) if i % 2 == 0]
+    fired, state = run(HYBRID, sim)
+    assert state.day_unreliable and "underperformance" not in kinds(fired)

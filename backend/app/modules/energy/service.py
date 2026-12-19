@@ -355,6 +355,7 @@ def to_live(record: TelemetryRecord) -> LiveEnergyOut:
         scenario=str(scenario) if scenario else None,
         warnings=[str(item) for item in warnings],
         text=_live_text(record),
+        field_quality=dict(record.field_quality),
     )
 
 

@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react'
+import { memo, useMemo, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { DailySummary, LiveEnergy } from '@/api/endpoints/energy'
 import { errorMessage } from '@/api/errors'
@@ -12,8 +12,10 @@ import { StatTile } from '@/components/app/StatTile'
 import { GroupedBars, type BarGroup } from '@/components/charts/Bars'
 import { Button, ButtonLink } from '@/components/ui/Button'
 import { BatteryIcon, BellIcon, GridIcon, HomeIcon, ShieldIcon, SunIcon } from '@/components/ui/icons'
+import { PendingActionsBanner } from '@/features/actions/components/PendingActions'
 import { useNotifications } from '@/features/alerts/queries'
 import { selectUser } from '@/features/auth/authSlice'
+import { DataSourceChip, ReconnectAlert } from '@/features/connection/DataSource'
 import { selfPowered } from '@/features/energy/derive'
 import {
   batteryOutlook,
@@ -52,7 +54,10 @@ import {
   systemKind,
   type SystemKind,
 } from '@/features/energy/systemView'
+import { NOT_REPORTED, isReported } from '@/features/energy/reported'
 import { useLiveFreshness } from '@/features/energy/useLiveFreshness'
+import { applianceRows } from '@/features/energy/flowView'
+import { AppliancesGlance } from '@/features/liveflow/AppliancesGlance'
 import { coverageNote, savingsState } from '@/features/energy/weekSeries'
 import { useRecommendationAction, useRecommendations } from '@/features/recommendations/queries'
 import { cn } from '@/lib/cn'
@@ -99,6 +104,14 @@ function Greeting() {
 // Right now: one line, the detail is on Live Flow
 
 const selectNow = (live: LiveEnergy) => ({ solarKw: live.solar.power_kw, homeKw: live.load.power_kw })
+
+/** Every appliance's status at a glance; the full list is on Live Flow. */
+function AppliancesNow() {
+  const { profile } = useSystem()
+  const { data: live } = useLiveEnergy()
+  const rows = useMemo(() => applianceRows(profile, live), [profile, live])
+  return <AppliancesGlance rows={rows} />
+}
 
 function RightNow() {
   const { data: now, error } = useLiveEnergy(selectNow)
@@ -151,14 +164,16 @@ function BatteryTile({ timeZone }: { timeZone: string }) {
   // The battery tile is the one tile that genuinely changes with every reading.
   const { data: live, isPending, error } = useLiveEnergy()
   const flow = live ? batteryFlow(live) : null
+  // null = the inverter does not report the level: a dash, never 0%.
+  const soc = live && isReported(live.battery.soc_percent) ? live.battery.soc_percent : null
   const outlookText = batteryOutlookText(batteryOutlook(live, profile, new Date(), timeZone))
   return (
     <StatTile
       label="Battery"
       icon={<BatteryIcon />}
       loading={isPending && !error}
-      value={live ? String(Math.round(live.battery.soc_percent)) : '—'}
-      unit={live ? '%' : undefined}
+      value={soc !== null ? String(Math.round(soc)) : '—'}
+      unit={soc !== null ? '%' : undefined}
       footerTone="muted"
       footer={
         live && flow ? (
@@ -177,6 +192,7 @@ function BatteryTile({ timeZone }: { timeZone: string }) {
                 : `${BATTERY_STATE_LABEL[flow.state]} · ${formatKw(flow.powerKw)}`}
             </Line>
             {outlookText && <Line>{outlookText}</Line>}
+            {soc === null && <Line>Level: {NOT_REPORTED.toLowerCase()}</Line>}
           </>
         ) : isAwaitingFirstReading(error) ? (
           FIRST_READING_TITLE
@@ -648,10 +664,18 @@ export default function OverviewPage() {
       <PageHeader
         title={<Greeting />}
         subtitle="Here’s how your day is going — energy so far today and over the last week."
-        actions={<HealthBadge kind={kind} />}
+        actions={
+          <>
+            <DataSourceChip />
+            <HealthBadge kind={kind} />
+          </>
+        }
       />
+      <ReconnectAlert />
       <div className="flex flex-col gap-[14px]">
+        <PendingActionsBanner />
         <RightNow />
+        <AppliancesNow />
         <TodayTiles />
         <div className="stagger grid gap-[14px] lg:grid-cols-3">
           <WeekCard kind={kind} exports={exportsToGrid(profile)} />

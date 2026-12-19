@@ -114,18 +114,35 @@ async def probe_timescale(url: str, ssl_required: bool, timeout: float) -> Probe
     return await _guarded(select_one, timeout + 1)
 
 
+async def probe_ocr(core) -> Probe[str]:
+    """What OCR is missing ("" when ready). Runs `tesseract --list-langs` in a thread; not run when OCR is off."""
+    if not core.KNOWLEDGE_OCR_ENABLED:
+        return Probe.not_run()
+    from app.modules.knowledge.extraction import build_ocr_engine
+
+    engine = build_ocr_engine(core)
+    problem = getattr(engine, "problem", None)
+    if problem is None:  # a provider without a local probe: assume ready, its own errors surface on upload
+        return Probe.ok("")
+    try:
+        return Probe.ok(await asyncio.to_thread(problem) or "")
+    except Exception as exc:  # noqa: BLE001 - a probe reports, it never raises
+        return Probe.unreachable(type(exc).__name__)
+
+
 async def probe_all(ai: AISettings, core, *, timeout: float = 3.0) -> Probes:
     """All probes at once. They are independent, so one slow service costs `timeout`, not the sum."""
     redis_url = ai.AI_REDIS_URL.strip() or core.REDIS_URL
-    pg, redis, rabbit, timescale = await asyncio.gather(
+    pg, redis, rabbit, timescale, ocr = await asyncio.gather(
         probe_postgres(timeout),
         probe_redis(redis_url, timeout),
         probe_rabbitmq(core.RABBITMQ_URL, timeout),
         probe_timescale(core.TIMESCALE_DATABASE_URL, core.TIMESCALE_SSL_REQUIRED, timeout),
+        probe_ocr(core),
     )
     postgres, width, _ = pg
     stale: Probe[int] = await probe_stale_documents(ai, timeout) if postgres.reached and width.reached and width.value is not None else Probe.not_run()
-    return Probes(postgres=postgres, vector_width=width, stale_documents=stale, redis=redis, rabbitmq=rabbit, timescale=timescale)
+    return Probes(postgres=postgres, vector_width=width, stale_documents=stale, redis=redis, rabbitmq=rabbit, timescale=timescale, ocr=ocr)
 
 
 def alembic_head() -> str | None:

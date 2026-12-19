@@ -68,3 +68,19 @@ async def test_a_failing_evaluation_is_counted_and_does_not_raise(db_session):
     before = AUTOMATION_EVALUATIONS.labels(outcome="error")._value.get()
     assert await process_payload(tick(), Broken(), scope_of(db_session)) is None
     assert AUTOMATION_EVALUATIONS.labels(outcome="error")._value.get() == before + 1
+
+
+
+@pytest.mark.parametrize("source, fires", [("solaredge", 1), ("simulator", 0)])
+async def test_a_twenty_minute_old_reading_drives_rules_only_for_a_polled_connector(db_session, source, fires):
+    # A connector polls every 5-15 min, so a 20-minute-old reading is its latest real one; a simulator tick that old
+    # is stale and the rule cannot see the battery.
+    from app.agents_platform.automation import reading_from_record
+
+    user = await make_user(db_session)
+    await active(db_session, user, low_battery(soc=20.0))
+    record = {**make_tick(NOW, household_id=HOME, soc=10.0), "data_source": source}
+    reading = reading_from_record(record)
+    assert reading.data_source == source
+    result = await RuleExecutor(cache_seconds=0).process(db_session, HOME, reading, now=NOW + timedelta(minutes=20))
+    assert result.fired == fires

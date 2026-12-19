@@ -5,6 +5,7 @@ import {
   flowStrokeWidth,
   type NetworkModel,
 } from '@/features/energy/flowView'
+import { NOT_REPORTED } from '@/features/energy/reported'
 import { BATTERY_STATE_LABEL, formatKw } from '@/features/energy/systemView'
 import { cn } from '@/lib/cn'
 
@@ -159,6 +160,24 @@ function NodeCircle({
         strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
+      />
+    </g>
+  )
+}
+
+/** The inverter does not report the battery level: a faint dashed ring, never an empty (0%) one. */
+function UnknownSocRing({ at }: { at: Point }) {
+  return (
+    <g transform={`translate(${at.x} ${at.y})`}>
+      <title>{`Battery level: ${NOT_REPORTED.toLowerCase()}`}</title>
+      <circle
+        r={R + 6}
+        fill="none"
+        stroke="currentColor"
+        className="text-ink"
+        strokeOpacity="0.25"
+        strokeWidth="2"
+        strokeDasharray="3 5"
       />
     </g>
   )
@@ -391,7 +410,11 @@ export function EnergyNetwork({
         {/* Battery */}
         {battery && (
           <>
-            {socPercent !== null && <SocRing at={POS.battery} soc={socPercent} reservePct={reservePercent} />}
+            {socPercent !== null ? (
+              <SocRing at={POS.battery} soc={socPercent} reservePct={reservePercent} />
+            ) : (
+              <UnknownSocRing at={POS.battery} />
+            )}
             <NodeCircle at={POS.battery} icon="battery" tone={TONE.battery} dim={battery.state === 'idle'} />
             <Caption
               x={POS.battery.x + R + 18}

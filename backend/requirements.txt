@@ -40,6 +40,12 @@ langchain-anthropic==1.7.5
 langchain-openai==1.6.7
 langchain-google-genai==4.4.0
 
+# --- MCP server (app/mcp_server, protocol 2026-07-28) ---
+# mcp 2.4 accepts starlette>=0.27; pip keeps FastAPI's starlette 0.41 and picks sse-starlette 3.0.3. Do not let
+# an unpinned install pull sse-starlette 4 / starlette 1.x: FastAPI 0.115 does not run on them.
+mcp==2.4.0
+sse-starlette==3.0.3
+
 # --- Observability ---
 opentelemetry-api==1.45.2
 opentelemetry-sdk==1.45.2
@@ -57,6 +63,10 @@ aiosqlite==0.20.0
 
 # --- Documents / RAG ---
 pypdf==5.4.0
+# OCR for bill photos and scanned PDFs (needs the tesseract-ocr binary + eng/hin/mar packs: see Dockerfile).
+Pillow==11.3.0
+pypdfium2==4.30.1
+pytesseract==0.3.13
 
 # --- Misc ---
 python-multipart==0.0.20

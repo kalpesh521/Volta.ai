@@ -43,6 +43,8 @@ npm run dev                                 # http://localhost:5173
 The web app calls the API through its own `/api` proxy (to `http://localhost:8000`), so login cookies work without CORS setup.
 Open http://localhost:5173, click **Get started**, create an account, finish onboarding, and the dashboard fills with live
 simulator data.
+To use a real inverter instead, open **Settings → Solar system connection**, test and save it; the dashboard badge changes
+from "Demo data" to "Live from …" ([docs/inverter-connectors.md](docs/inverter-connectors.md)).
 
 **Contact form emails.** `POST /support/contact` stores every message in `support_requests` (created by the `migrate`
 service on `docker compose up`). To have new requests emailed to your team, set `SUPPORT_INBOX_EMAIL` in `backend/.env`
@@ -77,10 +79,46 @@ docker compose stop                         # keeps all data. `docker compose do
 | Port already in use (8000, 5173, …) | Stop the other process, or set `API_PORT=8010` in a root `.env` and `API_PROXY_TARGET=http://localhost:8010` in `frontend/.env.local`. |
 | Login works but the session is lost on reload | Check `AUTH_COOKIE_PATH=/api/auth` in `backend/.env` and open the app on `localhost:5173`, not `127.0.0.1`. |
 | Dashboard shows "Waiting for data" | The simulator is not sending ticks: `docker compose logs -f simulator ingest-worker`. |
+| A home with a real inverter shows no new data | `docker compose logs -f connector-worker`. Settings → Solar system connection shows the last error. A Fronius on a LAN address is refused unless `CONNECTOR_ALLOW_PRIVATE_HOSTS=true` (self-hosted only); production also needs `CONNECTOR_SECRET_KEY`. |
 
 `./scripts/dev-up.sh` is the older flow that runs uvicorn, the ingest worker and the simulator from your local venvs. Don't use it
 while the Docker `api` service is running: both want port 8000. It starts no other workers, so device commands stay
 "waiting" (no device-worker), and automations, alerts, recommendations, reports and emails don't run: use Docker for those.
+
+## MCP server for external AI agents (optional, off by default)
+
+Lets an MCP client (Claude Desktop, an installer's agent) read one home's energy data and documents and **propose** a
+device action, which only the user can confirm in the app. A provenance gate blocks actions that come from instructions
+inside a document. Design, results and limits: [docs/multi-agent/23-mcp-server.md](docs/multi-agent/23-mcp-server.md).
+
+```bash
+# 1. backend/.env: MCP_ENABLED=true   (then rebuild: the image needs the new `mcp` package)
+docker compose up -d --build --wait
+# 2. smoke test with plain curl (an account that finished onboarding)
+EMAIL=you@example.com PASSWORD='your-password' ./scripts/mcp-smoke.sh
+```
+
+Proposals from an MCP client appear in the app under **Device actions** (`/app/actions`, plus a badge in the top bar)
+with who asked and the gate's warning; confirm or reject them there within 2 minutes. Real device switching also needs
+`DEVICE_CONTROL_ENABLED=true` and `DEVICE_KILL_SWITCH=false` in `backend/.env`.
+
+**Connecting an AI app (OAuth sign-in).** Add `http://localhost:8000/mcp` as a custom MCP server or connector, for example
+`claude mcp add --transport http volta http://localhost:8000/mcp`. Apps that support MCP sign-in (Claude Code, VS Code,
+Cursor, and claude.ai/ChatGPT once the server has a public HTTPS address) open **Sign in to Volta**: log in, pick one
+home, choose permissions, Allow. They get 15-minute tokens that refresh by themselves. Manage connected apps, disconnect
+them (immediately) and see every tool call under **Settings → AI apps** (`/app/settings/ai-apps`). Developer tokens for
+apps without sign-in are on the same page, under Advanced. Every tool call is audited (`mcp_tool_calls`, 90 days).
+
+Tests: `cd backend && MCP_ENABLED=false ./venv/bin/python -m pytest tests/test_mcp_*.py -q` (the suites build their own
+app, so `MCP_ENABLED` must be false for the "not mounted" test); gate eval: `./venv/bin/python -m app.mcp_server.evals`.
+
+### Bill photos and scanned PDFs (OCR)
+
+**Bills & documents** (`/app/documents`, one page for bills, warranties and manuals; `/app/bills` redirects there) accepts PDF, TXT/Markdown and **photos (JPG, PNG, WebP)**. Photos and scanned PDF pages are read with
+local Tesseract OCR (English, Hindi, Marathi) inside the backend container, so bills never leave your server. Photo
+metadata (including GPS) is removed before storage; low-confidence text is flagged; unreadable images are refused with a
+clear message. Settings: `KNOWLEDGE_OCR_*` in `backend/.env.example`. Running the API outside Docker needs the
+`tesseract-ocr` package (plus `tesseract-ocr-hin`, `tesseract-ocr-mar`); without it photos get a 503 and PDFs still work.
 
 ## Run everything with Docker (one command)
 
@@ -98,6 +136,7 @@ docker compose down                    # stop, keep data   (down -v wipes all da
 | `migrate` | one-shot `alembic upgrade head` | n/a |
 | `api` | FastAPI | http://127.0.0.1:8000/docs, `/ui/energy` |
 | `ingest-worker`, `device-worker` | RabbitMQ consumers | n/a |
+| `connector-worker` | Polls real inverters (SolarEdge, Fronius) for homes that connected one in Settings → Solar system connection, and publishes their readings like the simulator does. Homes without a connection stay on the simulator ("Demo data"). See [docs/inverter-connectors.md](docs/inverter-connectors.md) | n/a |
 | `alert-worker` | Checks every home's alerts once a minute (power cut, battery low during a cut, voltage or frequency out of range, inverter offline in daylight, low solar, daily underperformance) and releases emails held by quiet hours. Keep one replica | n/a |
 | `reporter-scheduler` | Weekly and monthly reports: every hour it builds the last complete week (Mon–Sun) and month in IST for each home that has none yet, and emails each new report once (unless the user turned report emails off). A stack that was down catches up on start. Keep one replica | n/a |
 | `automation-worker` | Watches approved rules and notifies with a ready action; also expires rules left waiting for approval for over 24 h | n/a |

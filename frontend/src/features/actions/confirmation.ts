@@ -6,6 +6,7 @@
  *   pass | fail | not_applicable for most checks, and for `kill_switch`
  *   off (device control allowed) | blocked (device control switched off).
  */
+import { asUtc } from '@/lib/dates'
 
 export type CheckStatus = 'pass' | 'fail' | 'not_applicable' | 'blocked' | 'off'
 
@@ -100,7 +101,7 @@ export function actionTitle(command: string | null, device: string | null, level
 /** Milliseconds left until the server's deadline, never negative; 0 when there is no deadline. */
 export function remainingMs(expiresAt: string | null, now: number): number {
   if (!expiresAt) return 0
-  const deadline = Date.parse(expiresAt)
+  const deadline = Date.parse(asUtc(expiresAt))
   return Number.isFinite(deadline) ? Math.max(0, deadline - now) : 0
 }
 

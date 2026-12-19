@@ -24,6 +24,9 @@ const SEVERITY: Record<FeedNotification['priority'], { label: string; border: st
   info: { label: 'Low', border: 'border-l-silver', tone: 'neutral' },
 }
 
+/** A device action proposed (in chat or by an MCP assistant) and waiting for the user; `ref_id` is the proposal. */
+const ACTION_WAITING_KIND = 'action_waiting_confirmation'
+
 const SOURCE_TONE: Record<SourceState, BadgeTone> = { ok: 'green', stale: 'orange', fault: 'red', absent: 'neutral' }
 
 export default function AlertsPage() {
@@ -188,7 +191,12 @@ function FeedCard({ category, title }: { category: FeedCategory; title: string }
                   <span className="shrink-0 font-mono text-[10px] text-mute">{formatTime(alert.created_at)}</span>
                 </div>
                 <div className="mt-2 flex gap-3 text-[12px]">
-                  {category === 'alert' && (
+                  {alert.kind === ACTION_WAITING_KIND ? (
+                    <Link to="/app/actions" className="font-medium text-accent-ink hover:underline">
+                      Review
+                      <span className="sr-only"> the action waiting for confirmation</span>
+                    </Link>
+                  ) : category === 'alert' && (
                     <Link
                       to={`/app/suryaa?q=${encodeURIComponent(`Why: ${alert.title}`)}`}
                       className="text-accent-ink hover:underline"

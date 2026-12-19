@@ -29,3 +29,6 @@ from app.agents_platform.memory_store.models import UserMemoryItem  # noqa: F401
 from app.agents_platform.automation.models import AutomationRuleDef  # noqa: F401
 from app.agents_platform.agents.device_action.models import DeviceCommandOutbox  # noqa: F401
 from app.modules.support.models import SupportRequest  # noqa: F401
+from app.mcp_server.audit_models import McpToolCall  # noqa: F401
+from app.mcp_server.oauth.models import McpOAuthClient, McpOAuthGrant, McpOAuthRefreshToken  # noqa: F401
+from app.connectors.models import HomeDataConnection  # noqa: F401

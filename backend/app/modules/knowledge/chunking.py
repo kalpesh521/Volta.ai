@@ -11,7 +11,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 
-from app.modules.knowledge.extract import PageText
+from app.modules.knowledge.extraction.types import PageText
 
 _SEPARATORS = ("\n\n", "\n", ". ", " ")
 

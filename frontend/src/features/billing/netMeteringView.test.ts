@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { NetMetering } from '@/api/endpoints/billing'
 import { formatInr } from '@/lib/format'
-import { calendarDate, netMeteringView } from './netMeteringView'
+import { calendarDate, isNetMeteringShown, netMeteringView } from './netMeteringView'
 
 const base: NetMetering = {
   household_id: 'home_1',
@@ -74,5 +74,14 @@ describe('netMeteringView', () => {
 
   it('formats calendar dates independent of the browser zone', () => {
     expect(calendarDate('2027-03-31')).toMatch(/^31 Mar 2027$/)
+  })
+})
+
+describe('isNetMeteringShown', () => {
+  it('hides the card only for a home that cannot bank units at all', () => {
+    expect(isNetMeteringShown(undefined)).toBe(true)
+    expect(isNetMeteringShown({ applicable: true, settlement_mode: 'net_metering' })).toBe(true)
+    expect(isNetMeteringShown({ applicable: false, settlement_mode: 'net_billing' })).toBe(true)
+    expect(isNetMeteringShown({ applicable: false, settlement_mode: null })).toBe(false)
   })
 })

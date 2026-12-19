@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router'
 import { errorMessage } from '@/api/errors'
 import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
 import { PageHeader } from '@/components/app/PageHeader'
 import { EmptyState, ErrorState, Skeleton } from '@/components/app/States'
 import {
-  anyMetered,
   applianceRows,
   buildPowerCurve,
   flowHealth,
@@ -27,6 +27,8 @@ import {
 } from '@/features/energy/queries'
 import { SYSTEM_KIND_LABEL, exportsToGrid, systemKind } from '@/features/energy/systemView'
 import { useLiveFreshness } from '@/features/energy/useLiveFreshness'
+import { DataSourceChip, ReconnectAlert } from '@/features/connection/DataSource'
+import { APPLIANCES_ANCHOR } from '@/features/liveflow/appliances'
 import { AppliancesCard, BatteryCard, GridCard, HomeCard, SolarCard } from '@/features/liveflow/DetailCards'
 import { EnergyNetwork } from '@/features/liveflow/EnergyNetwork'
 import { PowerCurve } from '@/features/liveflow/PowerCurve'
@@ -64,25 +66,31 @@ export default function LiveFlowPage() {
   const showBattery = !!model?.battery
   const showGrid = !!model?.grid
   const appliances = useMemo(() => applianceRows(profile, live), [profile, live])
+  const showAppliances = appliances.length > 0
+  useFocusAnchor(APPLIANCES_ANCHOR, showAppliances)
   const health = live && model ? flowHealth(freshness, powerBalance(live, kind), model.unservedKw) : null
 
   const header = (
-    <PageHeader
-      title="Live energy flow"
-      subtitle="What is happening right now, and where your power is going."
-      actions={
-        live && (
-          <>
-            {kind && <Badge tone="neutral">{SYSTEM_KIND_LABEL[kind]} system</Badge>}
-            {health && (
-              <Badge tone={health.tone} dot={health.tone === 'green'}>
-                {health.label}
-              </Badge>
-            )}
-          </>
-        )
-      }
-    />
+    <>
+      <PageHeader
+        title="Live energy flow"
+        subtitle="What is happening right now, and where your power is going."
+        actions={
+          live && (
+            <>
+              <DataSourceChip />
+              {kind && <Badge tone="neutral">{SYSTEM_KIND_LABEL[kind]} system</Badge>}
+              {health && (
+                <Badge tone={health.tone} dot={health.tone === 'green'}>
+                  {health.label}
+                </Badge>
+              )}
+            </>
+          )
+        }
+      />
+      <ReconnectAlert />
+    </>
   )
 
   if (liveError && !live) {
@@ -109,40 +117,45 @@ export default function LiveFlowPage() {
     <>
       {header}
       <div className="flex flex-col gap-[14px]">
-        <Card title="Your energy network">
-          {waiting ? (
-            <Skeleton className="mx-auto h-[300px] w-full max-w-[520px]" />
-          ) : (
-            <div className="flex flex-col gap-2">
-              {old && (
-                <p role="status" className="rounded-lg bg-volta/10 px-3 py-2 text-[12px] text-accent-ink">
-                  {freshness.description} — these values may no longer be current.
-                </p>
-              )}
-              {profileFailed && (
-                <p role="status" className="rounded-lg bg-surface-2/60 px-3 py-2 text-[12px] text-ink-2">
-                  Couldn’t load your system details, so the battery and grid are hidden.
-                </p>
-              )}
-              <EnergyNetwork
-                model={model}
-                socPercent={showBattery ? live.battery.soc_percent : null}
-                reservePercent={showBattery ? (profile?.battery_minimum_soc_percent ?? null) : null}
-                solarPercent={solarPercent}
-                ratedKw={ratedKw}
-              />
-              {model.grid?.state === 'outage' && (
-                <p role="status" className="text-center text-[12px] text-danger-ink">
-                  Grid outage — no power is coming from the grid
-                  {showBattery
-                    ? '; your home runs on solar and the battery'
-                    : '; an on-grid inverter shuts down for safety, so there is no backup'}
-                  .
-                </p>
-              )}
-            </div>
-          )}
-        </Card>
+        {/* The appliances sit beside the network (under it on small screens): what each device is doing is part of
+            "what is happening now", not a footnote below the curve. */}
+        <div className={showAppliances ? 'grid gap-[14px] lg:grid-cols-3' : 'flex flex-col'}>
+          <Card title="Your energy network" className={showAppliances ? 'lg:col-span-2' : undefined}>
+            {waiting ? (
+              <Skeleton className="mx-auto h-[300px] w-full max-w-[520px]" />
+            ) : (
+              <div className="flex flex-col gap-2">
+                {old && (
+                  <p role="status" className="rounded-lg bg-volta/10 px-3 py-2 text-[12px] text-accent-ink">
+                    {freshness.description} — these values may no longer be current.
+                  </p>
+                )}
+                {profileFailed && (
+                  <p role="status" className="rounded-lg bg-surface-2/60 px-3 py-2 text-[12px] text-ink-2">
+                    Couldn’t load your system details, so the battery and grid are hidden.
+                  </p>
+                )}
+                <EnergyNetwork
+                  model={model}
+                  socPercent={showBattery ? live.battery.soc_percent : null}
+                  reservePercent={showBattery ? (profile?.battery_minimum_soc_percent ?? null) : null}
+                  solarPercent={solarPercent}
+                  ratedKw={ratedKw}
+                />
+                {model.grid?.state === 'outage' && (
+                  <p role="status" className="text-center text-[12px] text-danger-ink">
+                    Grid outage — no power is coming from the grid
+                    {showBattery
+                      ? '; your home runs on solar and the battery'
+                      : '; an on-grid inverter shuts down for safety, so there is no backup'}
+                    .
+                  </p>
+                )}
+              </div>
+            )}
+          </Card>
+          {showAppliances && <AppliancesCard id={APPLIANCES_ANCHOR} rows={appliances} />}
+        </div>
 
         {waiting ? (
           <div className="grid gap-[14px] sm:grid-cols-2 xl:grid-cols-4">
@@ -168,7 +181,9 @@ export default function LiveFlowPage() {
               today={today}
               peak={peakHour(points, 'solar')}
             />
-            {model.grid && <GridCard live={live} model={model} today={today} exports={exportsToGrid(profile)} />}
+            {model.grid && (
+              <GridCard live={live} model={model} today={today} exports={exportsToGrid(profile)} />
+            )}
             <HomeCard model={model} today={today} peak={peakHour(points, 'home')} />
           </div>
         )}
@@ -188,9 +203,23 @@ export default function LiveFlowPage() {
             <PowerCurve points={points} showBattery={showBattery} showGrid={showGrid} />
           )}
         </Card>
-
-        {anyMetered(appliances) && <AppliancesCard rows={appliances} />}
       </div>
     </>
   )
+}
+
+/**
+ * React Router does not scroll to `#hash` targets. Once the target is rendered (`ready`), scroll it into view and
+ * focus it, so a link like "All appliances →" lands on the card for keyboard and screen-reader users too.
+ */
+function useFocusAnchor(anchor: string, ready: boolean) {
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (!ready || hash !== `#${anchor}`) return
+    const target = document.getElementById(anchor)
+    if (!target) return
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+    target.focus({ preventScroll: true })
+  }, [anchor, hash, ready])
 }

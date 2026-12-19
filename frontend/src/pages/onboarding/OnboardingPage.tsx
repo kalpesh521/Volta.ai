@@ -37,6 +37,7 @@ import {
   type WizardValues,
 } from '@/features/onboarding/wizardSchema'
 import { cn } from '@/lib/cn'
+import { CONNECTION_PATH } from '@/features/connection/view'
 import { OnboardingPreview } from './OnboardingPreview'
 import { AppliancesStep } from './steps/AppliancesStep'
 import { BatteryStep } from './steps/BatteryStep'
@@ -126,6 +127,8 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
   const { createHome } = useHomeMutations()
   const [submitError, setSubmitError] = useState<string | null>(null)
   const hydrated = useRef(false)
+  // Where "Start monitoring" lands: the dashboard, or the inverter connection page when the owner asked for it.
+  const afterSetup = useRef('/app')
 
   const form = useForm<WizardValues>({
     resolver: zodResolver(wizardSchema),
@@ -203,7 +206,7 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
     if (step === 'appliances') await mutations.saveAppliances.mutateAsync(values.appliances)
     if (step === 'review') {
       if (!editing) await mutations.complete.mutateAsync()
-      navigate('/app', { replace: true })
+      navigate(afterSetup.current, { replace: true })
       return
     }
     go(adjacentStep(step, values.system_type, 1))
@@ -318,11 +321,21 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault()
+                  afterSetup.current = '/app'
                   void onContinue()
                 }}
               >
                 {step === 'review' ? (
-                  <ReviewStep onEdit={go} />
+                  <>
+                    <ReviewStep onEdit={go} />
+                    <ConnectInverterCta
+                      disabled={busy}
+                      onConnectNow={() => {
+                        afterSetup.current = CONNECTION_PATH
+                        void onContinue()
+                      }}
+                    />
+                  </>
                 ) : (
                   (() => {
                     const Body = StepBody[step]
@@ -367,5 +380,30 @@ function OnboardingWizard({ adding }: { adding: boolean }) {
         </main>
       </div>
     </FormProvider>
+  )
+}
+
+/** Optional last step: connect the real inverter now (after saving the setup) or later from Settings. */
+function ConnectInverterCta({ onConnectNow, disabled }: { onConnectNow: () => void; disabled: boolean }) {
+  return (
+    <div className="mt-4 flex flex-col gap-3 rounded-[12px] border border-line p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="text-[13px] font-semibold text-ink">Connect your inverter now or later</p>
+        <p className="mt-1 text-[12px] text-ink-2">
+          Until you do, Volta shows demo data. You can connect it any time in Settings → Solar system
+          connection.
+        </p>
+      </div>
+      <Button
+        type="button"
+        size="xs"
+        variant="subtle"
+        className="shrink-0"
+        disabled={disabled}
+        onClick={onConnectNow}
+      >
+        Save &amp; connect inverter
+      </Button>
+    </div>
   )
 }

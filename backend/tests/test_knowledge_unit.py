@@ -6,7 +6,7 @@ import pytest
 from app.modules.knowledge.bills import extract_bill_fields
 from app.modules.knowledge.chunking import chunk_pages
 from app.modules.knowledge.embeddings import HashingEmbedder
-from app.modules.knowledge.extract import PageText
+from app.modules.knowledge.extraction.types import PageText
 from app.modules.knowledge.retrieval import (
     Candidate,
     build_tsquery,
