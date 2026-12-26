@@ -64,7 +64,7 @@ Detailed history of the AI assistant phases stays in [multi-agent/13-progress-tr
 | T-19 | MCP stop drawn as an MCP diagram (Volta data → MCP hub → any MCP AI app, device lock), labels checked against the real MCP tools; research report on hill-climbing optimisation in `docs/research/hill-climbing-optimization.md` | ✅ | Next candidate from the report: retrieval-tuning eval loop (no chat-model calls) |
 | T-20 | Humanised copy: em/en dashes removed from visible app and landing text, AI answers cleaned by `plain_dashes` (backend) / `plainDashes` (frontend); inverter picker redesigned as cards (`ProviderPicker`); MCP agent label "Your AI assistant" | ✅ | Kept on purpose: "—" as the empty-value placeholder in number tiles; old prototype HTML files in `frontend/public/` not touched |
 | T-17 | Trial without real hardware: a mock inverter that replays realistic vendor responses through the real adapter, worker and UI | ⬜ | Answer to T-06 while no SolarEdge site is available |
-| T-07 | Fix B-01 to B-05, full test suites, repeat the browser check, update docs | 🟡 | B-02 to B-05 fixed (529 frontend tests; connector freshness floor 1 h, same as backend); B-01 after T-04 lands |
+| T-07 | Fix B-01 to B-05, full test suites, repeat the browser check, update docs | ✅ | 2026-12-26: backend 4524 passed (the 4 failures re-run green after the B-08 fix: 3 history tests, 1 one-off timing failure), frontend 553/553, stack rebuilt; browser: est. tags, inverter picker (Growatt live), stops 03/08 clean |
 
 ---
 
@@ -79,8 +79,9 @@ Detailed history of the AI assistant phases stays in [multi-agent/13-progress-tr
 | B-05 | ✅ fixed 2026-12-26 (unit-tested; browser re-check in T-07): Capability list says "Home use — not reported" when it is shown as an estimate | `features/connection/view.ts` | 2026-12-26 |
 | B-06 | ✅ fixed 2026-12-26: False "inverter offline" alert after our own stack was down (tracked as T-01) | alerts | 2026-12-26 |
 | B-07 | ✅ fixed 2026-12-26 (cause: simulator's in-memory "today" counters reset on restart): Daily summary "0.0 kWh" on a day with data (tracked as T-01) | reports | 2026-12-26 |
-| B-08 | 🔴 3 failing tests in `test_conversation_history.py` (history on/off switch reads environment values), plus `test_messages_page_with_limit_and_offset` failing only in full runs (ordering flake) | backend tests | 2026-12-19 |
-| B-09 | 🔴 Password-reset flow `print`s the reset token | `modules/auth/service.py` | 2026-11-21 |
+| B-08 | ✅ Fixed 2026-12-26: history tests pin the switch; turn timestamps never go back (WSL clock steps broke page order) | `history/service.py`, `test_conversation_history.py` | 2026-12-19 |
+| B-10 | 🔴 Backend tests queue real emails on the live broker (591 welcome emails reached Resend in one run) | backend tests / Celery broker | 2026-12-26 |
+| B-09 | ✅ Fixed 2026-12-26: console mail provider redacts link tokens and masks recipients; `EMAIL_CONSOLE_SHOW_LINKS` dev-only | `mail/providers.py` | 2026-11-21 |
 
 ---
 
@@ -89,7 +90,7 @@ Detailed history of the AI assistant phases stays in [multi-agent/13-progress-tr
 | ID | Task | Why |
 |---|---|---|
 | T-08 | Commit the 2026-12-26 round once T-07 passes | Keep `main` releasable |
-| T-09 | Fix B-08 and B-09 | Green suite; no secrets in logs |
+| T-09 | Fix B-08 and B-09 ✅ (2026-12-26) | Green suite; no secrets in logs |
 | T-10 | Fronius DNS-rebinding protection (connect to the checked IP) | Known connector limit |
 | T-11 | Real device control for connector homes (smart plugs, EV chargers: Home Assistant, Tuya or OCPP) | Device actions are virtual for real homes |
 | T-12 | Real-model evaluations from [19-real-model-runbook.md](./multi-agent/19-real-model-runbook.md) (~78 calls for the smallest slice) | Only with your approval and caps (Y-06, Y-12) |

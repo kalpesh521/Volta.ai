@@ -98,7 +98,7 @@ async def test_the_flag_off_sweep_clears_everything_on_postgres():
             await db.commit()
         async with AsyncSession(engine) as db:
             assert json.loads((await db.execute(select(AssistantMessage.answer_json).where(AssistantMessage.user_id == user))).scalar_one())
-            await purge_history(db, AISettings(_env_file=None))
+            await purge_history(db, settings(AI_HISTORY_STORE_ANSWERS=False))
             await db.commit()
             gone = (await db.execute(select(func.count()).select_from(AssistantMessage).where(AssistantMessage.user_id == user))).scalar_one()
             assert gone == 0
