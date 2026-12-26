@@ -6,6 +6,7 @@ import { useAppSelector } from '@/app/hooks'
 import { Badge } from '@/components/app/Badge'
 import { SuryaaOrb } from '@/components/app/Brand'
 import { Card } from '@/components/app/Card'
+import { Estimated } from '@/components/app/Estimated'
 import { PageHeader } from '@/components/app/PageHeader'
 import { EmptyState, ErrorState, Skeleton } from '@/components/app/States'
 import { StatTile } from '@/components/app/StatTile'
@@ -17,6 +18,7 @@ import { useNotifications } from '@/features/alerts/queries'
 import { selectUser } from '@/features/auth/authSlice'
 import { DataSourceChip, ReconnectAlert } from '@/features/connection/DataSource'
 import { selfPowered } from '@/features/energy/derive'
+import { NO_ESTIMATES, estimatedFlags, isEstimated, type EstimatedFlags } from '@/features/energy/estimated'
 import {
   batteryOutlook,
   batteryOutlookText,
@@ -103,7 +105,12 @@ function Greeting() {
 // ---------------------------------------------------------------------------------------------------------------
 // Right now: one line, the detail is on Live Flow
 
-const selectNow = (live: LiveEnergy) => ({ solarKw: live.solar.power_kw, homeKw: live.load.power_kw })
+const selectNow = (live: LiveEnergy) => ({
+  solarKw: live.solar.power_kw,
+  homeKw: live.load.power_kw,
+  solarEstimated: isEstimated(live, 'solar_power_kw'),
+  homeEstimated: isEstimated(live, 'home_load_power_kw'),
+})
 
 /** Every appliance's status at a glance; the full list is on Live Flow. */
 function AppliancesNow() {
@@ -137,8 +144,10 @@ function RightNow() {
         </span>
         {now ? (
           <span className="text-ink-2">
-            Solar <span className="font-mono text-ink tabular">{formatKw(now.solarKw)}</span> · Home{' '}
+            Solar <span className="font-mono text-ink tabular">{formatKw(now.solarKw)}</span>
+            <Estimated show={now.solarEstimated} /> · Home{' '}
             <span className="font-mono text-ink tabular">{formatKw(now.homeKw)}</span>
+            <Estimated show={now.homeEstimated} />
           </span>
         ) : isAwaitingFirstReading(error) ? (
           <span className="text-ink-2">{FIRST_READING_TITLE}</span>
@@ -166,6 +175,7 @@ function BatteryTile({ timeZone }: { timeZone: string }) {
   const flow = live ? batteryFlow(live) : null
   // null = the inverter does not report the level: a dash, never 0%.
   const soc = live && isReported(live.battery.soc_percent) ? live.battery.soc_percent : null
+  const estimated = estimatedFlags(live)
   const outlookText = batteryOutlookText(batteryOutlook(live, profile, new Date(), timeZone))
   return (
     <StatTile
@@ -174,6 +184,7 @@ function BatteryTile({ timeZone }: { timeZone: string }) {
       loading={isPending && !error}
       value={soc !== null ? String(Math.round(soc)) : '—'}
       unit={soc !== null ? '%' : undefined}
+      badge={<Estimated show={soc !== null && estimated.batteryLevel} />}
       footerTone="muted"
       footer={
         live && flow ? (
@@ -187,9 +198,14 @@ function BatteryTile({ timeZone }: { timeZone: string }) {
                     : undefined
               }
             >
-              {flow.state === 'idle'
-                ? 'Idle'
-                : `${BATTERY_STATE_LABEL[flow.state]} · ${formatKw(flow.powerKw)}`}
+              {flow.state === 'idle' ? (
+                'Idle'
+              ) : (
+                <>
+                  {BATTERY_STATE_LABEL[flow.state]} · {formatKw(flow.powerKw)}
+                  <Estimated show={estimated.batteryPower} />
+                </>
+              )}
             </Line>
             {outlookText && <Line>{outlookText}</Line>}
             {soc === null && <Line>Level: {NOT_REPORTED.toLowerCase()}</Line>}
@@ -211,20 +227,23 @@ function GridTile({
   exports,
   loading,
   empty,
+  estimated,
 }: {
   daily: DailySummary | undefined
   exports: boolean
   loading: boolean
   empty: string | null
+  estimated: EstimatedFlags
 }) {
   const { data: outage } = useLiveEnergy(selectGridDown)
   const grid = gridToday(daily)
-  const value = (label: string, kwh: number) => (
+  const value = (label: string, kwh: number, isEstimate: boolean) => (
     <div>
       <dt className="text-[10px] text-mute">{label}</dt>
       <dd className="font-mono text-[17px] leading-none font-semibold text-ink tabular sm:text-[20px]">
         {kwhNumber(kwh)}
         <span className="ml-1 block text-[10px] font-normal text-mute sm:inline">kWh</span>
+        <Estimated show={isEstimate} />
       </dd>
     </div>
   )
@@ -240,8 +259,8 @@ function GridTile({
         <Skeleton className="mt-3 h-7 w-24" />
       ) : grid ? (
         <dl className={cn('mt-2 grid gap-3', exports ? 'grid-cols-2' : 'grid-cols-1')}>
-          {value('Imported', grid.importKwh)}
-          {exports && value('Exported', grid.exportKwh)}
+          {value('Imported', grid.importKwh, estimated.gridImportToday)}
+          {exports && value('Exported', grid.exportKwh, estimated.gridExportToday)}
         </dl>
       ) : (
         <p className="mt-2 font-mono text-[26px] leading-none font-semibold text-ink">—</p>
@@ -265,6 +284,8 @@ function TodayTiles() {
   const savings = savingsState(daily, dailyStatus)
   const share = selfPowered(daily, kind)
   const exports = exportsToGrid(profile)
+  // Daily totals are built from the stored readings: a value the inverter does not report is estimated all day.
+  const { data: estimated = NO_ESTIMATES } = useLiveEnergy(estimatedFlags)
 
   if (profileStatus === 'pending') {
     return (
@@ -292,6 +313,7 @@ function TodayTiles() {
       loading={dailyLoading}
       value={withData ? kwhNumber(withData.solar_generation_kwh) : '—'}
       unit={withData ? 'kWh' : undefined}
+      badge={<Estimated show={!!withData && estimated.solarToday} />}
       footerTone="muted"
       footer={empty ?? (partial ? <Line>Partial · {partial}</Line> : 'Generated since midnight')}
     />
@@ -305,6 +327,7 @@ function TodayTiles() {
       loading={dailyLoading}
       value={withData ? kwhNumber(withData.home_consumption_kwh) : '—'}
       unit={withData ? 'kWh' : undefined}
+      badge={<Estimated show={!!withData && estimated.homeToday} />}
       footerTone="muted"
       footer={
         empty ?? (
@@ -350,13 +373,23 @@ function TodayTiles() {
       loading={dailyLoading}
       value={batteryDay ? kwhNumber(batteryDay.dischargedKwh) : '—'}
       unit={batteryDay ? 'kWh used' : undefined}
+      badge={<Estimated show={!!batteryDay && estimated.batteryUsedToday} />}
       footerTone="muted"
       footer={empty ?? (batteryDay ? `Charged ${formatKwh(batteryDay.chargedKwh)} today` : undefined)}
     />
   )
 
   const battery = <BatteryTile key="battery" timeZone={timeZone} />
-  const grid = <GridTile key="grid" daily={daily} exports={exports} loading={dailyLoading} empty={empty} />
+  const grid = (
+    <GridTile
+      key="grid"
+      daily={daily}
+      exports={exports}
+      loading={dailyLoading}
+      empty={empty}
+      estimated={estimated}
+    />
+  )
 
   const tiles =
     kind === 'off_grid'
@@ -663,7 +696,7 @@ export default function OverviewPage() {
     <>
       <PageHeader
         title={<Greeting />}
-        subtitle="Here’s how your day is going — energy so far today and over the last week."
+        subtitle="Here’s how your day is going: energy so far today and over the last week."
         actions={
           <>
             <DataSourceChip />

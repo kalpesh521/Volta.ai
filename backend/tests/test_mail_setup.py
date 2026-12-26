@@ -89,7 +89,8 @@ def test_send_test_sends_through_the_console_provider_without_the_queue(isolated
     monkeypatch.setattr(settings, "EMAIL_PROVIDER", "console")
     with caplog.at_level("WARNING", logger="volta.mail.console"):
         assert cli.main(["send-test", "--to", "me@example.com", "--template", "password_reset"]) == 0
-    assert "me@example.com" in caplog.text and "reset-password?token=sample" in caplog.text
+    assert "m***@example.com" in caplog.text and "reset-password?token=[redacted]" in caplog.text
+    assert "token=sample" not in caplog.text, "the console provider never logs a link token by default"
 
 
 def test_send_test_reports_a_rejection_without_the_key(isolated, monkeypatch, capsys):

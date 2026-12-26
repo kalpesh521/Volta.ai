@@ -126,7 +126,7 @@ export default function InsightsPage() {
               unit="kWh"
               footer={
                 data.expected_kwh_low != null && data.expected_kwh_high != null
-                  ? `Next ${data.hours} h · likely (range ${formatNumber(data.expected_kwh_low)}–${formatNumber(data.expected_kwh_high)})`
+                  ? `Next ${data.hours} h · likely (range ${formatNumber(data.expected_kwh_low)} to ${formatNumber(data.expected_kwh_high)})`
                   : `Next ${data.hours} h`
               }
               footerTone="muted"

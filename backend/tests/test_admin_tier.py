@@ -29,7 +29,9 @@ ADMIN = "/v2/assistant/admin"
 def platform(client):
     app.dependency_overrides[get_structured_llm] = lambda: FakeStructuredLLM()
     built = build_platform(
-        AISettings(_env_file=None, AI_BUDGET_DAILY_TOKENS_FREE=1000, AI_BUDGET_DAILY_TOKENS_PLUS=5000)
+        AISettings(
+            _env_file=None, PLAN_TIERS_ENABLED=True, AI_BUDGET_DAILY_TOKENS_FREE=1000, AI_BUDGET_DAILY_TOKENS_PLUS=5000
+        )
     )
     app.dependency_overrides[get_platform] = lambda: built
     return built

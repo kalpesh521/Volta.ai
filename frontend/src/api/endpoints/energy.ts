@@ -44,8 +44,8 @@ export type LiveEnergy = {
   /** "measured" / "partial" for a real inverter; the simulator sends its own values. */
   data_quality: string
   /**
-   * Per-field quality keyed by dotted path (e.g. "battery.soc_percent"). Empty for simulator data; older payloads
-   * omit it.
+   * Per-field quality keyed by backend TelemetryRecord field name (e.g. "home_load_power_kw"). Empty for simulator
+   * data; older payloads omit it.
    */
   field_quality?: Record<string, FieldQuality>
   solar: { power_kw: number; energy_today_kwh: number; energy_total_kwh: number; energy_interval_kwh: number }

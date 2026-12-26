@@ -22,6 +22,13 @@ const FIT_HEIGHT = 7.8
 const SCENE_DAMPING = 5
 const CAMERA_DAMPING = 3.5
 const MAX_STEP = 0.5
+/**
+ * Below this width the story copy and card keep their pixel size while the scene between them shrinks, so the
+ * scene slides right (behind the glass card) instead of under the copy.
+ */
+const ROOMY_WIDTH = 1280
+const NARROW_SHIFT = 0.2
+const MAX_NARROW_SHIFT = 0.06
 
 type StageProps = {
   progress: MotionValue<number>
@@ -30,6 +37,10 @@ type StageProps = {
   still: boolean
   children: ReactNode
 }
+
+/** Extra share of the screen width to move the scene right on a narrow desktop. */
+const narrowShift = (width: number) =>
+  MathUtils.clamp(((ROOMY_WIDTH - width) / width) * NARROW_SHIFT, 0, MAX_NARROW_SHIFT)
 
 const easeOutExpo = (t: number) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t))
 
@@ -80,7 +91,7 @@ export function Stage({ progress, zoomScale, allowShift, still, children }: Stag
     right.current.set(Math.cos(cam.azimuth), 0, -Math.sin(cam.azimuth))
     lookAt.current
       .set(cam.targetX, cam.targetY, cam.targetZ)
-      .addScaledVector(right.current, allowShift ? -cam.shift * visibleWidth : 0)
+      .addScaledVector(right.current, allowShift ? -(cam.shift + narrowShift(size.width)) * visibleWidth : 0)
 
     const flat = Math.cos(cam.elevation) * distance
     camera.position.set(

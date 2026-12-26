@@ -65,7 +65,7 @@ export function coverageNote(summary: DailySummary | null | undefined): string |
 export function historyHelper(daysWithData: number, total: number): string | null {
   if (daysWithData >= 2) return null
   const sofar = daysWithData === 0 ? 'no days yet' : '1 day so far'
-  return `Your ${total}-day history fills in as Volta collects data — ${sofar}`
+  return `Your ${total}-day history fills in as Volta collects data (${sofar})`
 }
 
 function describeDay(date: string, isToday: boolean, state: DayState, summary: DailySummary | null) {

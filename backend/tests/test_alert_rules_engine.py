@@ -213,21 +213,23 @@ def test_no_sanctioned_load_means_no_import_alert():
 
 
 # ---- health -----------------------------------------------------------------------------------------------------------
-def test_inverter_offline_after_15_minutes_of_silence_in_daylight_only():
-    reading = obs(NOON - timedelta(minutes=16))
+# inverter_offline is a real-inverter alert: a connector home (polled every 5-15 min, stale after 2 x 30 min) only.
+def test_inverter_offline_after_an_hour_of_connector_silence_in_daylight_only():
+    reading = obs(NOON - timedelta(minutes=61), data_source="solaredge")
     drafts, _ = evaluate_home(HYBRID, reading, AlertState(), NOON)
     assert "inverter_offline" in [d.kind for d in drafts]
-    drafts, _ = evaluate_home(HYBRID, obs(NOON - timedelta(minutes=14)), AlertState(), NOON)
+    drafts, _ = evaluate_home(HYBRID, obs(NOON - timedelta(minutes=59), data_source="solaredge"), AlertState(), NOON)
     assert "inverter_offline" not in [d.kind for d in drafts]
-    drafts, _ = evaluate_home(HYBRID, obs(NIGHT - timedelta(hours=3)), AlertState(), NIGHT)
+    drafts, _ = evaluate_home(HYBRID, obs(NIGHT - timedelta(hours=3), data_source="solaredge"), AlertState(), NIGHT)
     assert drafts == []
 
 
 def test_inverter_offline_clears_when_data_returns_and_can_fire_again():
     state = AlertState()
-    _, state = evaluate_home(HYBRID, obs(NOON - timedelta(minutes=20)), state, NOON)
+    _, state = evaluate_home(HYBRID, obs(NOON - timedelta(minutes=70), data_source="fronius"), state, NOON)
     assert "inverter_offline" in state.latched
-    _, state = evaluate_home(HYBRID, obs(NOON + timedelta(minutes=1)), state, NOON + timedelta(minutes=1))
+    later = NOON + timedelta(minutes=1)
+    _, state = evaluate_home(HYBRID, obs(later, data_source="fronius"), state, later)
     assert "inverter_offline" not in state.latched
 
 

@@ -7,6 +7,7 @@ Both share the stored state, so a manual check is exactly one extra evaluation s
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -15,7 +16,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import EnergyNotFoundError
-from app.modules.assistant.domain.alerts import AlertDraft, AlertState, HomeAlertProfile, Observation, evaluate_home
+from app.modules.assistant.domain.alerts import (
+    AlertDraft,
+    AlertState,
+    HomeAlertProfile,
+    Observation,
+    daily_summary_draft,
+    evaluate_home,
+)
 from app.modules.assistant.notifications.deliver import save_notification
 from app.modules.assistant.notifications.models import HomeAlertState, HomeNotification
 from app.modules.energy.profile import build_simulator_profile
@@ -25,6 +33,10 @@ from app.modules.onboarding.enums import SystemType
 from app.modules.onboarding.models import SolarSystem
 
 Clock = Callable[[], datetime]
+
+logger = logging.getLogger("volta.alerts")
+
+DAILY_SUMMARY_KIND = "daily_energy_summary_ready"
 
 
 def _utcnow() -> datetime:
@@ -105,15 +117,27 @@ class AlertEvaluator:
         self._clock = clock
 
     async def run(
-        self, system: SolarSystem, user_id: uuid.UUID, *, extra: list[AlertDraft] | None = None
+        self,
+        system: SolarSystem,
+        user_id: uuid.UUID,
+        *,
+        extra: list[AlertDraft] | None = None,
+        judge_gaps: bool = True,
     ) -> list[HomeNotification]:
-        """One evaluation step for the home. `extra` drafts (the manual check's insight) are saved alongside."""
+        """
+        One evaluation step for the home. `extra` drafts (the manual check's insight) are saved alongside.
+
+        `judge_gaps=False` holds the missing-data rules (see `evaluate_home`); the worker passes it during its startup
+        grace and while every home is silent.
+        """
         now = self._clock()
         live = await self._live(system)
         profile = alert_profile(system, live)
+        observation = observation_from_live(live)
         state = await load_state(self._db, system.household_id)
-        drafts, state = evaluate_home(profile, observation_from_live(live), state, now)
+        drafts, state = evaluate_home(profile, observation, state, now, judge_gaps=judge_gaps)
         await store_state(self._db, system.household_id, state)
+        drafts = await self._with_stored_daily_summary(drafts, system, profile, observation, now)
         created: list[HomeNotification] = []
         for draft in [*drafts, *(extra or [])]:
             row = await save_notification(
@@ -130,6 +154,48 @@ class AlertEvaluator:
             if row is not None:
                 created.append(row)
         return created
+
+    async def _with_stored_daily_summary(
+        self,
+        drafts: list[AlertDraft],
+        system: SolarSystem,
+        profile: HomeAlertProfile,
+        observation: Observation,
+        now: datetime,
+    ) -> list[AlertDraft]:
+        """
+        Replace the rules' daily-summary placeholder with one built from the day's stored ticks.
+
+        The placeholder quotes the reading's "today" counters, which the producer keeps in memory: after a restart they
+        start again at 0, so on 2026-12-24 every home was told "Solar made 0.0 kWh" at 22:46 although the day had seven
+        hours of readings. The stored ticks survive restarts and carry their own coverage. When they cannot be read the
+        summary is dropped rather than risk a wrong number.
+        """
+        if observation.reading_at is None or not any(d.kind == DAILY_SUMMARY_KIND for d in drafts):
+            return drafts
+        day = observation.reading_at.astimezone(profile.zone).date()
+        try:
+            summary = await self._energy.get_daily(
+                system.household_id, day=day, system=system, now=now, empty_if_no_data=True
+            )
+        except Exception:  # noqa: BLE001 - a summary is optional; the alerts of this step must still be saved
+            logger.exception("daily summary for %s could not be built from stored readings", system.household_id)
+            summary = None
+        replacement = (
+            daily_summary_draft(
+                solar_kwh=summary.solar_generation_kwh,
+                home_kwh=summary.home_consumption_kwh,
+                reading_count=summary.reading_count,
+                covered_minutes=summary.covered_minutes,
+                expected_minutes=summary.expected_minutes,
+            )
+            if summary is not None
+            else None
+        )
+        if summary is not None and replacement is None:
+            logger.info("daily summary for %s on %s skipped: too little stored data", system.household_id, day)
+        kept = [d for d in drafts if d.kind != DAILY_SUMMARY_KIND]
+        return [*kept, replacement] if replacement is not None else kept
 
     async def _live(self, system: SolarSystem) -> LiveEnergyOut | None:
         try:

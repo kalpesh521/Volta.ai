@@ -158,9 +158,16 @@ class AISettings(BaseSettings):
     # attempts share the agent's one deadline; a retry never extends it. Device Action is never retried: it proposes.
     AI_PLANNING_AGENT_MAX_ATTEMPTS: int = 2
     AI_AGENT_RETRY_BACKOFF_SECONDS: float = 0.2
+    # Paid plan tiers (free / plus). Off until the product decides on plans (tracker Y-07): every user gets every agent
+    # and feature, one token budget applies to everyone (the `_FREE` limits below, so the LLM spend stays capped), no
+    # response names a tier and the admin tier endpoints answer 404 and are left out of the API schema. On: the
+    # Plus-only rules and per-tier budgets below apply exactly as configured. The stored `users.plan_tier` is kept.
+    PLAN_TIERS_ENABLED: bool = False
     # Agents only a `plus` user may use (comma-separated agent names). Checked at startup against the closed agent set.
+    # Only applies when PLAN_TIERS_ENABLED.
     AI_PLUS_ONLY_AGENTS: str = "optimizer"
-    # Bill what-if scenarios (add solar, add battery, shift load) need `plus`; a plain bill estimate does not.
+    # Bill what-if scenarios (add solar, add battery, shift load) need `plus`; a plain bill estimate does not. Only applies
+    # when PLAN_TIERS_ENABLED.
     AI_PLUS_ONLY_WHAT_IF: bool = True
     # Automation rules (Phase 4): how many a home may hold, how many may wait for approval, and how long the rule
     # worker trusts a cached list of a home's active rules before reading it again.

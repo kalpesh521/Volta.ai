@@ -365,7 +365,7 @@ describe('small helpers', () => {
   })
 
   it('puts the array share in context', () => {
-    expect(solarShareText(62.4, 4)).toBe('62% of your 4.0 kWp array (a clear-sky peak is typically 75–80%)')
+    expect(solarShareText(62.4, 4)).toBe('62% of your 4.0 kWp array (a clear-sky peak is typically 75 to 80%)')
   })
 
   it('flags grid voltage outside 207–253 V and frequency outside 49.5–50.5 Hz', () => {

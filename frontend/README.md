@@ -25,6 +25,7 @@ The backend must be running on :8000 (see the repo README Quick start).
 | Setting | Default | What it does |
 |---|---|---|
 | `VITE_API_BASE_URL` | `/api` | Prefix for every API call and the live WebSocket (`src/api/http.ts`) |
+| `VITE_PLAN_TIERS_ENABLED` | unset (off) | `true` shows paid plan tiers: the `/pricing` page and its nav link. Off until plans are decided (tracker Y-07); pair with the backend's `PLAN_TIERS_ENABLED` (`src/lib/features.ts`) |
 | `API_PROXY_TARGET` | `http://localhost:8000` | Where the dev and preview servers send `/api` (prefix stripped, WebSocket included) |
 
 There is no frontend container yet. In development the app runs only through `npm run dev`.

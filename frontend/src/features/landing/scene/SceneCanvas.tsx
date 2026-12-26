@@ -4,8 +4,10 @@ import { Bloom, EffectComposer } from '@react-three/postprocessing'
 import type { MotionValue } from 'motion/react'
 import { useMemo, useRef, type RefObject } from 'react'
 import type { ResolvedTheme } from '@/features/theme/themeSlice'
+import { AiApps } from './AiApps'
 import { Backdrop } from './Backdrop'
 import { Battery } from './Battery'
+import { Connectors } from './Connectors'
 import { Devices } from './Devices'
 import { Flows } from './Flows'
 import { ForecastArc } from './ForecastArc'
@@ -90,6 +92,7 @@ export default function SceneCanvas({
             <Battery />
             <GridLine />
             <SafetyHex />
+            <Connectors />
             <Twin />
             <ForecastArc />
             <HeroBeam />
@@ -100,6 +103,7 @@ export default function SceneCanvas({
             <SunRay />
             <Sun />
             <SuryaaPrompts />
+            <AiApps />
             <HeroChips />
             <LabelProjector />
           </Stage>

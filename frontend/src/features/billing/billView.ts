@@ -40,7 +40,7 @@ export function keyTodWindow(grid: GridConfig): { title: string; window: string;
   const sign = pick.adjust_inr_per_kwh > 0 ? '+' : '−'
   return {
     title: pick.adjust_inr_per_kwh > 0 ? 'Peak window' : 'Discount window',
-    window: `${pick.start} – ${pick.end}`,
+    window: `${pick.start} to ${pick.end}`,
     footer: `${pick.label}: ${sign}₹${Math.abs(pick.adjust_inr_per_kwh).toFixed(2)}/unit`,
   }
 }

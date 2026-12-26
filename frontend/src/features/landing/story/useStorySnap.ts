@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from 'react'
-import { snapTo } from '@/lib/scroller'
+import { cancelSnap, snapTo } from '@/lib/scroller'
 import { STOP_COUNT } from '../scene/sceneTimeline'
 
 const STEP_SECONDS = 0.9
@@ -114,6 +114,7 @@ export function useStorySnap(section: RefObject<HTMLElement | null>) {
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       window.clearTimeout(settle)
+      cancelSnap()
       window.removeEventListener('wheel', onWheel, capture)
       window.removeEventListener('touchstart', onTouchStart)
       window.removeEventListener('touchmove', onTouchMove, capture)

@@ -1,11 +1,20 @@
 import { useMemo, type ReactNode, type RefObject } from 'react'
-import { CheckIcon } from '@/components/ui/icons'
+import {
+  BatteryIcon,
+  CheckIcon,
+  ChartIcon,
+  FileIcon,
+  LockIcon,
+  PowerIcon,
+  SparkleIcon,
+  SunIcon,
+} from '@/components/ui/icons'
 import { sceneContent, storyCardsContent, type ApplianceKey, type Channel } from '@/content/landing'
 import { cn } from '@/lib/cn'
 import { BillScanCard } from './BillScanCard'
-import type { LabelRegistry } from './labels'
+import type { LabelRegistry, LabelSide } from './labels'
 import type { SceneParams } from './sceneTimeline'
-import { HERO_CHIPS, linkedToSideHouse } from './sceneData'
+import { CONNECTOR_NODE_ANGLES, HERO_CHIPS, linkedToSideHouse } from './sceneData'
 
 /** `when` is a clock time; critical appliances show the localized "locked" label instead. */
 const APPLIANCE_CHIPS: readonly { key: ApplianceKey; when: string | null; critical: boolean }[] = [
@@ -20,7 +29,12 @@ type LabelDef = {
   visibility: (p: SceneParams) => number
   content: ReactNode
   desktopOnly?: boolean
+  side?: LabelSide
 }
+
+/** A source's name goes on the outer side of its dot, so the names spread with the fan instead of stacking. */
+const sideForAngle = (degrees: number): LabelSide =>
+  degrees > 104 ? 'left' : degrees < 76 ? 'right' : 'above'
 
 const mono = 'font-mono text-[11px] whitespace-nowrap'
 const chip =
@@ -34,6 +48,9 @@ function CheckChip({ label }: { label: string }) {
     </span>
   )
 }
+
+/** Icons for `sceneContent.aiApps.sources`, in the same order. */
+const MCP_SOURCE_ICONS = [SunIcon, BatteryIcon, FileIcon, ChartIcon, PowerIcon]
 
 type SceneCopy = typeof sceneContent
 
@@ -51,6 +68,28 @@ const buildLabels = (t: SceneCopy, channels: readonly Channel[]): readonly Label
       </span>
     ),
   })),
+  ...[...t.connectors.brands, t.connectors.webhook].map((name, i, all) => ({
+    id: `connector-${i}`,
+    desktopOnly: true,
+    side: sideForAngle(CONNECTOR_NODE_ANGLES[i]!),
+    visibility: (p: SceneParams) => p.connect * 2.2 - 1.2 - i * 0.08,
+    content: (
+      <span
+        className={cn(
+          'flex items-center gap-1.5 rounded-full border bg-chip px-2.5 py-1 font-mono text-[11px] whitespace-nowrap text-ink backdrop-blur-md',
+          i === all.length - 1 ? 'border-dashed border-volta/50' : 'border-line',
+        )}
+      >
+        <span className={cn('size-1.5 rounded-full', i === all.length - 1 ? 'bg-volta' : 'bg-solar')} />
+        {name}
+      </span>
+    ),
+  })),
+  {
+    id: 'connector-hub',
+    visibility: (p) => p.connect * 1.6 - 0.6,
+    content: <p className={cn(mono, 'text-mute')}>{t.connectors.hub}</p>,
+  },
   {
     id: 'twin-label',
     visibility: (p) => p.twin * 1.6 - 0.6,
@@ -80,7 +119,7 @@ const buildLabels = (t: SceneCopy, channels: readonly Channel[]): readonly Label
   },
   ...t.prompts.map((prompt, i) => ({
     id: `prompt-${i}`,
-    visibility: (p: SceneParams) => p.orb * 1.6 - 0.5 - i * 0.15,
+    visibility: (p: SceneParams) => p.orb * 1.6 - 0.5 - i * 0.15 - p.apps * 2,
     desktopOnly: i > 0,
     content: <span className={chip}>{prompt}</span>,
   })),
@@ -109,6 +148,72 @@ const buildLabels = (t: SceneCopy, channels: readonly Channel[]): readonly Label
     id: 'hex-conflict',
     visibility: (p) => p.hex * 1.6 - 0.7,
     content: <CheckChip label={t.conflictCheck} />,
+  },
+  {
+    id: 'apps-ask',
+    side: 'above',
+    visibility: (p) => p.apps * 1.6 - 0.5,
+    content: (
+      <span className="block rounded-[14px] rounded-br-[4px] bg-sunrise px-3 py-1.5 text-[12px] font-medium whitespace-nowrap text-obsidian shadow-[0_0_24px_-6px_rgba(255,106,19,0.8)]">
+        {t.aiApps.ask}
+      </span>
+    ),
+  },
+  ...t.aiApps.sources.map((name, i, all) => {
+    const gated = i === all.length - 1
+    const Icon = MCP_SOURCE_ICONS[i] ?? SunIcon
+    return {
+      id: `mcp-source-${i}`,
+      desktopOnly: true,
+      side: 'above' as const,
+      visibility: (p: SceneParams) => p.apps * 1.8 - 0.6 - i * 0.08,
+      content: (
+        <span
+          className={cn(
+            'flex items-center gap-1.5 rounded-full border bg-chip px-2.5 py-1 text-[11px] whitespace-nowrap text-ink backdrop-blur-md',
+            gated ? 'border-volta/50' : 'border-solar/35',
+          )}
+        >
+          <Icon size={12} className={gated ? 'text-volta-ink' : 'text-solar-ink'} />
+          {name}
+        </span>
+      ),
+    }
+  }),
+  {
+    id: 'mcp-hub',
+    visibility: (p) => p.apps * 1.6 - 0.4,
+    content: (
+      <span className="flex items-center gap-2 rounded-full border border-[#7FE7FF]/50 bg-chip px-3 py-1 whitespace-nowrap backdrop-blur-md shadow-[0_0_24px_-6px_rgba(127,231,255,0.7)]">
+        <span className="font-display text-[13px] font-semibold tracking-[0.08em] text-ink">
+          {t.aiApps.hub}
+        </span>
+        <span className="font-mono text-[10px] text-mute">{t.aiApps.hubNote}</span>
+      </span>
+    ),
+  },
+  {
+    id: 'mcp-agent',
+    desktopOnly: true,
+    visibility: (p) => p.apps * 1.6 - 0.6,
+    content: (
+      <span className="flex items-center gap-1.5 rounded-full border border-[#7FE7FF]/50 bg-chip px-2.5 py-1 text-[11px] whitespace-nowrap text-ink backdrop-blur-md">
+        <SparkleIcon size={12} className="text-[#7FE7FF]" />
+        {t.aiApps.agent}
+      </span>
+    ),
+  },
+  {
+    id: 'apps-waits',
+    desktopOnly: true,
+    side: 'right',
+    visibility: (p) => p.apps * 1.6 - 0.7,
+    content: (
+      <span className="flex items-center gap-1.5 rounded-full border border-volta/50 bg-chip px-3 py-1 text-[12px] whitespace-nowrap text-ink backdrop-blur-md">
+        <LockIcon size={12} className="text-volta-ink" />
+        {t.aiApps.waits}
+      </span>
+    ),
   },
   {
     id: 'grid-cut',
@@ -176,14 +281,14 @@ export function SceneOverlay({ registryRef }: { registryRef: RefObject<LabelRegi
   const labels = useMemo(() => buildLabels(t, channels), [t, channels])
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-      {labels.map(({ id, visibility, content, desktopOnly }) => (
+      {labels.map(({ id, visibility, content, desktopOnly, side }) => (
         <div
           key={id}
-          className={cn('absolute top-0 left-0 will-change-transform', desktopOnly && 'max-lg:hidden')}
+          className={cn('absolute top-0 left-0 will-change-transform', desktopOnly && 'max-xl:hidden')}
           style={{ opacity: 0, visibility: 'hidden' }}
           ref={(element) => {
             if (!element) return
-            registryRef.current.slots.set(id, { element, visibility })
+            registryRef.current.slots.set(id, { element, visibility, side })
             return () => {
               registryRef.current.slots.delete(id)
             }

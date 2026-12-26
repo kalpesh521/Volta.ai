@@ -204,7 +204,7 @@ describe('todayTimeline', () => {
       '16:00 Battery began powering the home',
     ])
     expect(events.find((e) => e.title === 'Best solar hour so far')!.detail).toBe(
-      '2.90 kWh between 11:00–12:00',
+      '2.90 kWh between 11:00 and 12:00',
     )
   })
 

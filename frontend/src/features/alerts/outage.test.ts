@@ -151,6 +151,18 @@ describe('dataSources', () => {
     expect(state(old, 'Grid meter')).toBe('stale')
   })
 
+  it('gives a real inverter two poll intervals, never under an hour, before calling it stale', () => {
+    const halfHour = { timestamp: '2026-12-04T06:00:00Z', data_source: 'solaredge' }
+    const ninetyMin = { timestamp: '2026-12-04T05:00:00Z', data_source: 'solaredge' }
+    const opts = { batteryPresent: true, gridConnected: true, now }
+    expect(state(dataSources(reading(halfHour), { ...opts, pollIntervalS: 600 }), 'Inverter')).toBe('ok')
+    expect(state(dataSources(reading(ninetyMin), { ...opts, pollIntervalS: 900 }), 'Inverter')).toBe('stale')
+    expect(state(dataSources(reading(ninetyMin), { ...opts, pollIntervalS: 3600 }), 'Inverter')).toBe('ok')
+    expect(state(dataSources(reading({ ...halfHour, data_source: 'webhook' }), opts), 'Inverter')).toBe('ok')
+    expect(state(dataSources(reading({ ...ninetyMin, data_source: 'webhook' }), opts), 'Inverter')).toBe('stale')
+    expect(state(dataSources(reading({ ...halfHour, data_source: 'simulator' }), opts), 'Inverter')).toBe('stale')
+  })
+
   it('treats degraded or disconnected data as an inverter fault, and a fault code as a battery fault', () => {
     const sources = dataSources(reading({ data_quality: 'degraded', battery: { status: 'idle', fault_code: 'E12' } as LiveEnergy['battery'] }), {
       batteryPresent: true,

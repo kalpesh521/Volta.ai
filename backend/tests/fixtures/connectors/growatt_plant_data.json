@@ -1,0 +1,15 @@
+{
+  "data": {
+    "peak_power_actual": 6.0,
+    "last_update_time": "2026-12-19 10:10:12",
+    "current_power": 2.75,
+    "today_energy": "11.3",
+    "monthly_energy": "250.1",
+    "yearly_energy": "3100.4",
+    "total_energy": "15234.5",
+    "carbon_offset": "15.2",
+    "timezone": "GMT+5:30"
+  },
+  "error_code": 0,
+  "error_msg": ""
+}

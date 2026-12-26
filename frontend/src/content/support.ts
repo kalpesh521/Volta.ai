@@ -3,7 +3,7 @@ import type { SupportTopic } from '@/api/endpoints/support'
 /** Public support details. Keep in sync with backend SUPPORT_INBOX_EMAIL and SUPPORT_REPLY_TIME. */
 export const SUPPORT_EMAIL = 'support@volta.ai'
 export const SUPPORT_REPLY_TIME = 'within one business day'
-export const SUPPORT_HOURS = 'Mon–Sat, 9:00–18:00 IST'
+export const SUPPORT_HOURS = 'Mon to Sat, 9:00 to 18:00 IST'
 
 export type HelpTopic = { topic: SupportTopic; title: string; body: string }
 

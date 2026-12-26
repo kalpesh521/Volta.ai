@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents_platform.agents.forecast.solar import solar_position
-from app.modules.assistant.domain.freshness import stale_threshold_seconds
+from app.modules.assistant.domain.freshness import is_connector_source, stale_threshold_seconds
 
 Priority = Literal["critical", "warning", "info"]
 Category = Literal["alert", "update"]
@@ -79,6 +79,13 @@ MAX_INTEGRATION_GAP_SECONDS = 900  # a longer daytime gap makes the day's expect
 
 SENSOR_OFFLINE_SUSTAIN_SECONDS = 300
 DAILY_SUMMARY_HOUR = 20  # local time; once per day
+# The daily summary is built from the day's stored ticks (`daily_summary_draft`), never from the reading's "today"
+# counters alone, which the producer keeps in memory and resets when it restarts. Below this much covered time there is
+# nothing honest to summarise; below `SUMMARY_COMPLETE_COVERAGE` of the elapsed day the summary says it is incomplete.
+SUMMARY_MIN_COVERED_MINUTES = 60
+SUMMARY_COMPLETE_COVERAGE = 0.9  # the same bar as `energy.daily_aggregate.PARTIAL_COVERAGE_THRESHOLD`
+# A "today" counter that drops by more than this within one local day was reset (producer restart), not consumed.
+COUNTER_RESET_TOLERANCE_KWH = 0.05
 
 PRIORITY_BY_KIND: dict[str, Priority] = {
     "low_battery": "critical",
@@ -211,6 +218,7 @@ class AlertState(BaseModel):
     day_unreliable: bool = False
     prev_expected_kw: float | None = None
     prev_curtailed_kw: float = 0.0
+    prev_solar_today_kwh: float | None = None  # to notice a "today" counter that was reset mid-day
     underperformance_day: date | None = None
     summary_day: date | None = None
 
@@ -409,7 +417,9 @@ def _grid_checks(p: HomeAlertProfile, o: Observation, fresh: bool, at: datetime)
     return checks
 
 
-def _health_checks(p: HomeAlertProfile, o: Observation, fresh: bool, at: datetime, now: datetime) -> list[_Check]:
+def _health_checks(
+    p: HomeAlertProfile, o: Observation, fresh: bool, at: datetime, now: datetime, judge_gaps: bool = True
+) -> list[_Check]:
     quality = (o.data_quality or "").strip().lower()
     unhealthy = quality in UNHEALTHY_DATA_QUALITY
     checks = [
@@ -438,11 +448,22 @@ def _health_checks(p: HomeAlertProfile, o: Observation, fresh: bool, at: datetim
         age = (now - o.reading_at).total_seconds()
         daylight = sun_elevation_deg(now, p) >= INVERTER_AWAKE_ELEVATION_DEG
         stale_after = _stale_after(o)
+        # A connector's normal polling gap is not an offline inverter.
+        silent = age > max(INVERTER_OFFLINE_AFTER_SECONDS, stale_after) and daylight
+        if not is_connector_source(o.data_source):
+            # Simulator (demo) data has no inverter behind it: a gap there means our own pipeline was down, and
+            # telling the customer to check their inverter's Wi-Fi would be wrong. Never active; an old latch clears.
+            active: bool | None = False
+        elif silent and not judge_gaps:
+            # The caller cannot vouch that our own side was up for the whole gap (worker just started, or every home
+            # went silent at once): "cannot tell now", which neither fires nor clears.
+            active = None
+        else:
+            active = silent
         checks.append(
             _Check(
                 "inverter_offline",
-                # A connector's normal polling gap is not an offline inverter.
-                active=age > max(INVERTER_OFFLINE_AFTER_SECONDS, stale_after) and daylight,
+                active=active,
                 clear=age <= stale_after,
                 at=now,
                 title="Inverter is not sending data",
@@ -492,6 +513,7 @@ def _integrate_day(p: HomeAlertProfile, o: Observation, state: AlertState, now: 
     if state.day != day:
         state.day, state.expected_kwh, state.curtailed_kwh = day, 0.0, 0.0
         state.day_unreliable, state.prev_expected_kw, state.prev_curtailed_kw = False, None, 0.0
+        state.prev_solar_today_kwh = None
     is_new = state.last_reading_at is None or at > state.last_reading_at
     expected_now = expected_solar_kw(o.radiation_wm2, p)
     grid_down = is_grid_down(o.grid_status)
@@ -514,6 +536,15 @@ def _integrate_day(p: HomeAlertProfile, o: Observation, state: AlertState, now: 
             state.day_unreliable = True
         if (expected_now is None and sun_elevation_deg(at, p) > 0) or o.solar_today_kwh is None:
             state.day_unreliable = True
+        if (
+            o.solar_today_kwh is not None
+            and state.prev_solar_today_kwh is not None
+            and o.solar_today_kwh < state.prev_solar_today_kwh - COUNTER_RESET_TOLERANCE_KWH
+        ):
+            # The producer restarted and its "today" counter began again at zero: the day's actual kWh is unknown.
+            state.day_unreliable = True
+        if o.solar_today_kwh is not None:
+            state.prev_solar_today_kwh = o.solar_today_kwh
         # An outage stops on-grid PV by design: neither side of the comparison counts that time.
         state.prev_expected_kw = 0.0 if grid_down else (expected_now or 0.0)
         state.prev_curtailed_kw = 0.0 if grid_down else o.curtailed_kw
@@ -545,6 +576,8 @@ def _integrate_day(p: HomeAlertProfile, o: Observation, state: AlertState, now: 
             )
     if local.hour >= DAILY_SUMMARY_HOUR and state.summary_day != day and o.solar_today_kwh is not None:
         state.summary_day = day
+        # A placeholder from the reading's counters: `ops/alerting.AlertEvaluator` replaces it with
+        # `daily_summary_draft` over the day's stored ticks (or drops it), because the counters reset with the producer.
         used = f", the home used {o.home_today_kwh:.1f} kWh" if o.home_today_kwh is not None else ""
         drafts.append(
             _draft(
@@ -557,10 +590,52 @@ def _integrate_day(p: HomeAlertProfile, o: Observation, state: AlertState, now: 
     return drafts
 
 
+def daily_summary_draft(
+    *,
+    solar_kwh: float,
+    home_kwh: float,
+    reading_count: int,
+    covered_minutes: int,
+    expected_minutes: int,
+) -> AlertDraft | None:
+    """
+    The daily summary from the day's stored ticks, or None when they cover too little of the day to say anything.
+
+    It never claims "0 kWh" for time with no data: a day the ticks cover only partly is called incomplete and its totals
+    are "at least" figures.
+    """
+    if reading_count <= 0 or covered_minutes < SUMMARY_MIN_COVERED_MINUTES:
+        return None
+    coverage = covered_minutes / expected_minutes if expected_minutes > 0 else 1.0
+    if coverage >= SUMMARY_COMPLETE_COVERAGE:
+        body = (
+            f"Solar made {solar_kwh:.1f} kWh today, the home used {home_kwh:.1f} kWh. "
+            "The full breakdown is on your dashboard."
+        )
+    else:
+        body = (
+            f"Readings cover only {_fmt_duration(covered_minutes * 60)} of today, so these totals are incomplete: "
+            f"solar made at least {solar_kwh:.1f} kWh and the home used at least {home_kwh:.1f} kWh. "
+            "The full breakdown is on your dashboard."
+        )
+    return _draft("daily_energy_summary_ready", "Today's energy summary", body, dedupe="today")
+
+
 def evaluate_home(
-    profile: HomeAlertProfile, observation: Observation, state: AlertState, now: datetime
+    profile: HomeAlertProfile,
+    observation: Observation,
+    state: AlertState,
+    now: datetime,
+    *,
+    judge_gaps: bool = True,
 ) -> tuple[list[AlertDraft], AlertState]:
-    """One evaluation step: the alerts that start now, and the state to keep. Pure; `state` is not modified."""
+    """
+    One evaluation step: the alerts that start now, and the state to keep. Pure; `state` is not modified.
+
+    `judge_gaps=False` means the caller cannot vouch that its own pipeline was up while the home was silent (the alert
+    worker has just started after an outage of our stack, or every home went silent at once): rules about *missing*
+    data (inverter_offline) then hold their state instead of firing.
+    """
     nxt = state.model_copy(deep=True)
     o = observation
     fresh = o.reading_at is not None and (now - o.reading_at).total_seconds() <= _stale_after(o)
@@ -571,7 +646,7 @@ def evaluate_home(
     checks = [
         *_grid_checks(profile, o, fresh, at),
         *_battery_checks(profile, o, fresh, at),
-        *_health_checks(profile, o, fresh, at, now),
+        *_health_checks(profile, o, fresh, at, now, judge_gaps),
         *_solar_check(profile, o, fresh, at),
     ]
     for check in checks:
@@ -608,6 +683,7 @@ __all__ = [
     "HomeAlertProfile",
     "Observation",
     "evaluate_home",
+    "daily_summary_draft",
     "category_for",
     "priority_for",
     "is_grid_down",

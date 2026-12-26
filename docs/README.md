@@ -7,6 +7,7 @@ Open the [visual docs hub](./index.html) in a browser for the designed UI, or re
 ```
 docs/
 ├── index.html                 Visual hub (dark teal / sun-gold)
+├── PROJECT_TRACKER.md         Project status: done, in progress, bugs, backlog, decisions
 ├── auth.md                    Password + Google OAuth
 ├── onboarding.md              Post-signup solar wizard
 ├── simulator.md               Tick physics + live dashboard

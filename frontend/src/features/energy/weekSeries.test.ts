@@ -94,7 +94,7 @@ describe('buildWeekSeries', () => {
     const oneDay = week.map((day) => (day.date === '2026-11-28' ? { ...day, summary: empty(day.date) } : day))
     const series = buildWeekSeries(oneDay, '2026-11-29')
     expect(series.daysWithData).toBe(1)
-    expect(series.helper).toBe('Your 7-day history fills in as Volta collects data — 1 day so far')
+    expect(series.helper).toBe('Your 7-day history fills in as Volta collects data (1 day so far)')
   })
 
   it('keeps loading and failed days distinct from no-data days', () => {
@@ -125,7 +125,7 @@ describe('helpers', () => {
     )
     expect(coverageNote(summary({ covered_minutes: undefined }))).toBeNull()
     expect(coverageNote(empty('2026-11-27'))).toBeNull()
-    expect(historyHelper(0, 7)).toBe('Your 7-day history fills in as Volta collects data — no days yet')
+    expect(historyHelper(0, 7)).toBe('Your 7-day history fills in as Volta collects data (no days yet)')
     expect(historyHelper(3, 7)).toBeNull()
   })
 

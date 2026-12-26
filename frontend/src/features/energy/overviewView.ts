@@ -347,7 +347,7 @@ export function todayTimeline({
   if (buckets.length) {
     const byHour = new Set(buckets.map((b) => b.at))
     const knownBefore = (b: Bucket) => byHour.has(b.at - HOUR_MS)
-    const range = (b: Bucket) => `${clockInZone(b.at, tz)}–${clockInZone(b.at + HOUR_MS, tz)}`
+    const range = (b: Bucket) => `${clockInZone(b.at, tz)} and ${clockInZone(b.at + HOUR_MS, tz)}`
 
     // Data gaps.
     const first = buckets[0]!

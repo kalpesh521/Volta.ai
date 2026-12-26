@@ -324,7 +324,7 @@ export default function TariffSettings() {
               <Field
                 label="Year-end surplus rate"
                 error={errors.surplus_settlement_inr_per_kwh?.message}
-                hint="Units still banked at the end of the year are usually paid at about ₹2.5–3.5. Blank uses ₹3."
+                hint="Units still banked at the end of the year are usually paid at about ₹2.5 to ₹3.5. Blank uses ₹3."
               >
                 {(id, d) => <Rupees id={id} d={d} {...register('surplus_settlement_inr_per_kwh')} />}
               </Field>

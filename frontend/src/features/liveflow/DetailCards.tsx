@@ -2,6 +2,7 @@ import { memo, type ReactNode } from 'react'
 import type { EnergyProfile, LiveEnergy } from '@/api/endpoints/energy'
 import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
+import { Estimated } from '@/components/app/Estimated'
 import { NotReported } from '@/components/app/NotReported'
 import { Skeleton } from '@/components/app/States'
 import { LockIcon } from '@/components/ui/icons'
@@ -30,6 +31,7 @@ import {
   storedKwh,
 } from '@/features/energy/systemView'
 import { NOT_REPORTED, NOT_REPORTED_DASH, isReported } from '@/features/energy/reported'
+import type { EstimatedFlags } from '@/features/energy/estimated'
 import { cn } from '@/lib/cn'
 
 type Peak = ReturnType<typeof peakHour>
@@ -57,12 +59,23 @@ function Row({ label, value, tone }: { label: string; value: ReactNode; tone?: '
   )
 }
 
-function Headline({ value, unit, caption }: { value: string; unit?: string; caption?: ReactNode }) {
+function Headline({
+  value,
+  unit,
+  caption,
+  estimated = false,
+}: {
+  value: string
+  unit?: string
+  caption?: ReactNode
+  estimated?: boolean
+}) {
   return (
     <div>
       <p className="font-mono text-[28px] leading-none tracking-[-0.5px] text-ink">
         {value}
         {unit && <span className="ml-1 text-[13px] text-mute">{unit}</span>}
+        <Estimated show={estimated} />
       </p>
       {caption && <p className="mt-2 text-[12px] text-ink-2">{caption}</p>}
     </div>
@@ -70,10 +83,19 @@ function Headline({ value, unit, caption }: { value: string; unit?: string; capt
 }
 
 const peakText = (peak: Peak) =>
-  peak ? `${peak.label}${peak.endLabel ? `–${peak.endLabel}` : ''} · ${formatKw(peak.kw)}` : 'None yet'
+  peak ? `${peak.label}${peak.endLabel ? `-${peak.endLabel}` : ''} · ${formatKw(peak.kw)}` : 'None yet'
 
-const todayKwh = (today: Today, key: 'solar' | 'home' | 'gridImport' | 'gridExport') =>
-  today === undefined ? <Skeleton className="inline-block h-3 w-14" /> : today ? formatKwh(today[key]) : '—'
+const todayKwh = (today: Today, key: 'solar' | 'home' | 'gridImport' | 'gridExport', estimated = false) =>
+  today === undefined ? (
+    <Skeleton className="inline-block h-3 w-14" />
+  ) : today ? (
+    <>
+      {formatKwh(today[key])}
+      <Estimated show={estimated} />
+    </>
+  ) : (
+    '—'
+  )
 
 export function BatteryCard({
   live,
@@ -81,12 +103,14 @@ export function BatteryCard({
   profile,
   timeZone,
   now,
+  estimated,
 }: {
   live: LiveEnergy
   model: NetworkModel
   profile: EnergyProfile | undefined
   timeZone: string
   now: Date
+  estimated: EstimatedFlags
 }) {
   const flow = model.battery!
   const reservePct = profile?.battery_minimum_soc_percent ?? null
@@ -112,7 +136,7 @@ export function BatteryCard({
         </>
       )
   } else if (atReserve) {
-    timing = 'At the reserve level — the battery keeps this charge for backup'
+    timing = 'At the reserve level. The battery keeps this charge for backup'
   } else if (backup !== null && (flow.state === 'discharging' || model.grid?.state === 'outage')) {
     timing = (
       <>
@@ -144,11 +168,17 @@ export function BatteryCard({
       <Headline
         value={isReported(soc) ? `${Math.round(soc)}` : NOT_REPORTED_DASH}
         unit={isReported(soc) ? '% charged' : undefined}
+        estimated={isReported(soc) && estimated.batteryLevel}
         caption={
           <>
-            {flow.state === 'idle'
-              ? 'Idle — not charging or discharging'
-              : `${BATTERY_STATE_LABEL[flow.state]} · ${formatKw(flow.powerKw)}`}
+            {flow.state === 'idle' ? (
+              'Idle, not charging or discharging'
+            ) : (
+              <>
+                {BATTERY_STATE_LABEL[flow.state]} · {formatKw(flow.powerKw)}
+                <Estimated show={estimated.batteryPower} />
+              </>
+            )}
             {!isReported(soc) && (
               <span className="mt-0.5 block text-[11px] text-mute">
                 Battery level: {NOT_REPORTED.toLowerCase()}
@@ -174,10 +204,11 @@ export function BatteryCard({
           value={
             stored === null ? (
               <NotReported />
-            ) : capacity > 0 ? (
-              `${formatKwh(stored)} of ${formatKwh(capacity)}`
             ) : (
-              formatKwh(stored)
+              <>
+                {capacity > 0 ? `${formatKwh(stored)} of ${formatKwh(capacity)}` : formatKwh(stored)}
+                <Estimated show={estimated.batteryStored} />
+              </>
             )
           }
         />
@@ -219,18 +250,21 @@ export function SolarCard({
   solarPercent,
   today,
   peak,
+  estimated,
 }: {
   model: NetworkModel
   profile: EnergyProfile | undefined
   solarPercent: number | null
   today: Today
   peak: Peak
+  estimated: EstimatedFlags
 }) {
   return (
     <Card title="Solar">
       <Headline
         value={model.solarKw.toFixed(2)}
         unit="kW now"
+        estimated={estimated.solarPower}
         caption={
           model.solarKw === 0
             ? 'Not producing right now'
@@ -240,7 +274,7 @@ export function SolarCard({
         }
       />
       <Rows>
-        <Row label="Generated today" value={todayKwh(today, 'solar')} />
+        <Row label="Generated today" value={todayKwh(today, 'solar', estimated.solarToday)} />
         {model.curtailedKw > 0 && <Row label="Held back now" value={formatKw(model.curtailedKw)} />}
         <Row
           label="Best hour (avg)"
@@ -268,12 +302,14 @@ export function GridCard({
   model,
   today,
   exports,
+  estimated,
 }: {
   live: LiveEnergy
   model: NetworkModel
   today: Today
   /** False for a "No export" meter: export figures are hidden. */
   exports: boolean
+  estimated: EstimatedFlags
 }) {
   const grid = model.grid!
   const flowing = grid.state === 'importing' || grid.state === 'exporting'
@@ -294,21 +330,24 @@ export function GridCard({
       <Headline
         value={flowing ? grid.powerKw.toFixed(2) : grid.state === 'idle' ? '0.00' : '—'}
         unit={flowing || grid.state === 'idle' ? 'kW' : undefined}
+        estimated={flowing && estimated.gridPower}
         caption={
           grid.state === 'importing'
             ? 'Importing from the grid now'
             : grid.state === 'exporting'
               ? 'Exporting to the grid now'
               : grid.state === 'outage'
-                ? 'Grid outage — no supply from the grid'
+                ? 'Grid outage. No supply from the grid'
                 : grid.state === 'not_connected'
                   ? 'Not connected to the grid'
                   : 'Nothing flowing to or from the grid'
         }
       />
       <Rows>
-        <Row label="Imported today" value={todayKwh(today, 'gridImport')} />
-        {exports && <Row label="Exported today" value={todayKwh(today, 'gridExport')} />}
+        <Row label="Imported today" value={todayKwh(today, 'gridImport', estimated.gridImportToday)} />
+        {exports && (
+          <Row label="Exported today" value={todayKwh(today, 'gridExport', estimated.gridExportToday)} />
+        )}
         <Row
           label="Voltage"
           value={
@@ -330,12 +369,27 @@ export function GridCard({
   )
 }
 
-export function HomeCard({ model, today, peak }: { model: NetworkModel; today: Today; peak: Peak }) {
+export function HomeCard({
+  model,
+  today,
+  peak,
+  estimated,
+}: {
+  model: NetworkModel
+  today: Today
+  peak: Peak
+  estimated: EstimatedFlags
+}) {
   return (
     <Card title="Home">
-      <Headline value={model.homeKw.toFixed(2)} unit="kW now" caption="Whole-home use right now" />
+      <Headline
+        value={model.homeKw.toFixed(2)}
+        unit="kW now"
+        caption="Whole-home use right now"
+        estimated={estimated.homePower}
+      />
       <Rows>
-        <Row label="Used today" value={todayKwh(today, 'home')} />
+        <Row label="Used today" value={todayKwh(today, 'home', estimated.homeToday)} />
         <Row
           label="Busiest hour (avg)"
           value={today === undefined ? <Skeleton className="inline-block h-3 w-20" /> : peakText(peak)}
@@ -431,7 +485,7 @@ export const AppliancesCard = memo(function AppliancesCard({
           </ul>
           {rows.some((row) => row.critical) && (
             <p className="mt-2 flex items-center gap-1.5 text-[11px] text-mute">
-              <LockIcon size={11} className="text-volta-ink" /> Essential — Volta never switches these off
+              <LockIcon size={11} className="text-volta-ink" /> Essential. Volta never switches these off
             </p>
           )}
         </>

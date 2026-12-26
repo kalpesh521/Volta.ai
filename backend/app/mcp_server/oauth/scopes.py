@@ -38,7 +38,7 @@ SCOPE_CATALOGUE: dict[str, ScopeInfo] = {
     ),
     SCOPE_ACTIONS_PROPOSE: ScopeInfo(
         scope=SCOPE_ACTIONS_PROPOSE,
-        label="Ask to switch devices — you confirm each action in Volta",
+        label="Ask to switch devices. You confirm each action in Volta",
         description="Propose turning a device on or off. Nothing happens until you confirm it in the Volta app.",
         default_selected=False,
         sensitive=True,

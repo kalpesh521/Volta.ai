@@ -31,7 +31,14 @@ CONVERSATIONS = "/v2/assistant/conversations"
 
 
 def history_settings(**overrides) -> AISettings:
-    return AISettings(_env_file=None, **{"AI_HISTORY_STORE_ANSWERS": True, **overrides})
+    # Every value the tests depend on is passed in, so neither backend/.env (skipped by _env_file=None) nor an
+    # exported AI_HISTORY_* / AI_CONVERSATION_RETENTION_DAYS can change the outcome.
+    pinned = {"AI_HISTORY_STORE_ANSWERS": True, "AI_HISTORY_RETENTION_DAYS": 30, "AI_CONVERSATION_RETENTION_DAYS": 30}
+    return AISettings(_env_file=None, **{**pinned, **overrides})
+
+
+def history_off() -> AISettings:
+    return history_settings(AI_HISTORY_STORE_ANSWERS=False)
 
 
 @pytest.fixture
@@ -369,7 +376,7 @@ async def test_when_the_feature_is_off_the_sweep_removes_everything_left_over(db
     await _message(db_session, ref, age_days=0.01, now=now)
     await _message(db_session, ref, age_days=1, now=now)
 
-    assert await purge_history(db_session, AISettings(_env_file=None), now=now) == 2
+    assert await purge_history(db_session, history_off(), now=now) == 2
     assert await stored(db_session) == []
 
 
@@ -419,7 +426,7 @@ async def test_the_maintenance_run_calls_the_history_sweep(db_session, monkeypat
 
 
 async def test_the_store_raises_history_disabled_for_every_read_when_off(db_session):
-    store = HistoryStore(db_session, AISettings(_env_file=None))
+    store = HistoryStore(db_session, history_off())
     user = uuid.uuid4()
     for call in (
         store.list_conversations(user),
@@ -437,12 +444,32 @@ async def test_record_turn_writes_nothing_when_off_or_blocked(db_session):
     answer = {"observation": "o", "explanation": "e", "recommendation": "r", "estimated_impact": "i", "data_time": "t"}
     common = dict(question="q", answer=answer, route="single", confidence="high", fallback_reason=None, request_id="r")
 
-    assert await HistoryStore(db_session, AISettings(_env_file=None)).record_turn(ref, guard_decision="allow", **common) is False
+    assert await HistoryStore(db_session, history_off()).record_turn(ref, guard_decision="allow", **common) is False
     on = HistoryStore(db_session, history_settings())
     assert await on.record_turn(ref, guard_decision="block", **common) is False
     assert await stored(db_session) == []
     assert await on.record_turn(ref, guard_decision="review", **common) is True  # grey-zone answers are answers
     assert len(await stored(db_session)) == 1
+
+
+async def test_turns_keep_the_order_they_were_asked_in_when_the_clock_steps_backwards(db_session, monkeypatch):
+    # WSL, VMs and NTP corrections can move the wall clock back between two turns; the read order must not change.
+    start = datetime.now(timezone.utc)
+    clock = iter([start, start - timedelta(seconds=1), start - timedelta(seconds=1)])
+    monkeypatch.setattr(history_service, "utcnow", lambda: next(clock))
+    ref = await _conversation(db_session, uuid.uuid4())
+    answer = {"observation": "o", "explanation": "e", "recommendation": "r", "estimated_impact": "i", "data_time": "t"}
+    store = HistoryStore(db_session, history_settings())
+    for question in ("first", "second", "third"):
+        assert await store.record_turn(
+            ref, question=question, answer=answer, route="single", confidence="high", fallback_reason=None,
+            request_id=question, guard_decision="allow",
+        ) is True
+
+    everything = await store.messages(ref.user_id, ref.id)
+    assert [m.content for m in everything.messages if m.role == "user"] == ["first", "second", "third"]
+    page = await store.messages(ref.user_id, ref.id, limit=1, offset=1)
+    assert [m.content for m in page.messages if m.role == "user"] == ["second"]
 
 
 # --- the list title ----------------------------------------------------------------------------------

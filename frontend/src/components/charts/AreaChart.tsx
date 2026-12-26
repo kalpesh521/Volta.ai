@@ -98,8 +98,8 @@ export function AreaChart({
       </svg>
       {(xLabels || threshold) && (
         <figcaption className="mt-2 flex justify-between font-mono text-[10px] text-mute">
-          {xLabels?.map((label) => (
-            <span key={label}>{label}</span>
+          {xLabels?.map((label, i) => (
+            <span key={`${i}-${label}`}>{label}</span>
           ))}
           {!xLabels && threshold && <span>{threshold.label}</span>}
         </figcaption>

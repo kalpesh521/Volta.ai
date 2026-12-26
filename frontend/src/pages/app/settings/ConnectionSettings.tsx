@@ -9,7 +9,8 @@ import { errorMessage } from '@/api/errors'
 import { Badge } from '@/components/app/Badge'
 import { Card } from '@/components/app/Card'
 import { ConfirmDialog } from '@/components/app/ConfirmDialog'
-import { Field, Input, PasswordInput, Select } from '@/components/app/Field'
+import { Field, Input, PasswordInput } from '@/components/app/Field'
+import { ProviderPicker } from '@/features/connection/ProviderPicker'
 import { ErrorState, Skeleton, Spinner } from '@/components/app/States'
 import { Button } from '@/components/ui/Button'
 import { AlertIcon, CheckIcon, CloseIcon } from '@/components/ui/icons'
@@ -20,14 +21,17 @@ import {
   useSolarConnection,
 } from '@/features/connection/queries'
 import {
+  CAPABILITY_NOTE,
   STATUS_VIEW,
   capabilityRows,
   connectionRequest,
   isDemoConnection,
   needsReconnect,
   providerForBrand,
+  testSuccessText,
   updatedAgo,
 } from '@/features/connection/view'
+import { ESTIMATED_TEXT } from '@/features/energy/estimated'
 import { NOT_REPORTED } from '@/features/energy/reported'
 import { formatKw } from '@/features/energy/systemView'
 import { useOnboardingSummary } from '@/features/onboarding/queries'
@@ -87,8 +91,8 @@ function DemoNotice() {
         real solar, home use, grid and battery figures.
       </p>
       <p className="mt-2 text-[12px] text-mute">
-        Some inverters don’t report every value (often the battery level or health). Volta shows those as “—”
-        rather than guessing.
+        Some inverters don’t report every value (often the battery level or health). Volta marks those as “not
+        reported” rather than guessing.
       </p>
     </Card>
   )
@@ -200,14 +204,23 @@ function CapabilityList({ capabilities }: { capabilities: ConnectorCapabilities 
     <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-[12px]" aria-label="What your inverter reports">
       {capabilityRows(capabilities).map((row) => (
         <li key={row.key} className="flex items-center gap-1.5">
-          {row.reported ? (
+          {row.status === 'reported' ? (
             <CheckIcon size={13} className="text-success-ink" aria-hidden />
+          ) : row.status === 'estimated' ? (
+            <span aria-hidden className="w-[13px] text-center text-[13px] leading-none text-ink-2">
+              ≈
+            </span>
           ) : (
             <CloseIcon size={13} className="text-mute" aria-hidden />
           )}
-          <span className={row.reported ? 'text-ink' : 'text-mute'}>
+          <span
+            className={
+              row.status === 'reported' ? 'text-ink' : row.status === 'estimated' ? 'text-ink-2' : 'text-mute'
+            }
+            title={row.status === 'estimated' ? ESTIMATED_TEXT : undefined}
+          >
             {row.label}
-            {!row.reported && ' — not reported'}
+            {row.status !== 'reported' && `: ${CAPABILITY_NOTE[row.status]}`}
           </span>
           <span className="sr-only">{row.reported ? ': reported' : ''}</span>
         </li>
@@ -330,23 +343,12 @@ function ConnectForm({
       }
     >
       <form noValidate onSubmit={submit} className="flex flex-col gap-4" autoComplete="off">
-        <Field label="Inverter or data source" hint={provider?.note ?? undefined}>
-          {(id, describedBy) => (
-            <Select
-              id={id}
-              aria-describedby={describedBy}
-              value={provider?.provider ?? ''}
-              onChange={(e) => pick(e.target.value)}
-            >
-              {!provider && <option value="">Choose…</option>}
-              {list.map((p) => (
-                <option key={p.provider} value={p.provider} disabled={!p.available}>
-                  {p.available ? p.label : `${p.label} (not supported yet)`}
-                </option>
-              ))}
-            </Select>
+        <div>
+          <ProviderPicker providers={list} value={provider?.provider ?? null} onChange={pick} />
+          {provider?.available && provider.note && (
+            <p className="mt-2.5 text-[12px] text-mute">{provider.note}</p>
           )}
-        </Field>
+        </div>
 
         {provider && !provider.available && (
           <p className="rounded-lg bg-surface-2/60 px-3 py-2 text-[12px] text-ink-2">
@@ -372,7 +374,7 @@ function ConnectForm({
                 ))}
               </div>
             )}
-            {tested && <TestResult result={tested} />}
+            {tested && <TestResult result={tested} provider={provider.provider} />}
             {test.isError && (
               <p role="alert" className="text-[12px] text-danger-ink">
                 {errorMessage(test.error, 'We couldn’t test the connection.')}
@@ -423,7 +425,10 @@ function CredentialField({
   onChange: (value: string) => void
 }) {
   return (
-    <Field label={field.label} hint={field.help ?? undefined}>
+    <Field
+      label={field.required === false ? `${field.label} (optional)` : field.label}
+      hint={field.help ?? undefined}
+    >
       {(id, describedBy) =>
         field.secret ? (
           <PasswordInput
@@ -449,7 +454,7 @@ function CredentialField({
   )
 }
 
-function TestResult({ result }: { result: ConnectionTestResult }) {
+function TestResult({ result, provider }: { result: ConnectionTestResult; provider: string }) {
   if (!result.ok)
     return (
       <div
@@ -469,7 +474,7 @@ function TestResult({ result }: { result: ConnectionTestResult }) {
       className="flex flex-col gap-3 rounded-[12px] border border-success/35 bg-success/10 p-3"
     >
       <p className="flex items-center gap-2 text-[12px] font-medium text-success-ink">
-        <CheckIcon size={13} aria-hidden /> Connected — here is what your inverter reports
+        <CheckIcon size={13} aria-hidden /> {testSuccessText(provider, result.capabilities)}
       </p>
       {result.capabilities && <CapabilityList capabilities={result.capabilities} />}
       {sample && (

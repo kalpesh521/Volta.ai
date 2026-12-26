@@ -110,6 +110,10 @@ async def lifespan(app: FastAPI):
         from app.connectors.secrets import connector_key
 
         connector_key(settings)  # raises without a valid CONNECTOR_SECRET_KEY (inverter credentials at rest)
+        if settings.EMAIL_CONSOLE_SHOW_LINKS:
+            raise RuntimeError(
+                "EMAIL_CONSOLE_SHOW_LINKS must be false when ENVIRONMENT=production (it would log password-reset links)"
+            )
 
     configure_tracing(ai_settings)
 

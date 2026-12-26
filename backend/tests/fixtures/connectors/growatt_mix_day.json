@@ -1,0 +1,23 @@
+{
+  "data": {
+    "mix_sn": "SPH0012345",
+    "time": "2026-12-19 10:10:12",
+    "ppv": 3800.0,
+    "ppv1": 1900.0,
+    "ppv2": 1900.0,
+    "pcharge1": 600.0,
+    "pdischarge1": 0.0,
+    "bmsSOC": 77.0,
+    "pacToUserTotal": 0.0,
+    "pacToGridTotal": 1200.0,
+    "epvTotal": 9100.5,
+    "elocalLoadTotal": 5200.0,
+    "etogridTotal": 3100.2,
+    "vac1": 238.4,
+    "fac": 50.02,
+    "pacToUserR": 0.0,
+    "echarge1Total": 900.0
+  },
+  "error_code": 0,
+  "error_msg": ""
+}

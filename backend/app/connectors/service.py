@@ -10,7 +10,7 @@ import hashlib
 import hmac
 import logging
 import secrets as token_secrets
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,7 +30,10 @@ from app.connectors.models import (
 from app.connectors.normalizer import CounterState, NormalizeOutcome, normalize
 from app.connectors.publisher import TelemetryPublisher
 from app.connectors.secrets import encrypt_credentials
+from app.connectors.timezones import resolve_timezone, valid_timezone, zone_or_default
+from app.core.config import settings
 from app.core.exceptions import AppError
+from app.core.metrics import CONNECTOR_READINGS_PUBLISHED, CONNECTOR_SAMPLES_SKIPPED
 from app.modules.energy.profile import battery_usable_kwh
 from app.modules.energy.schemas import TelemetryRecord
 from app.modules.onboarding.enums import SystemType
@@ -38,7 +41,7 @@ from app.modules.onboarding.models import SolarSystem
 
 logger = logging.getLogger("volta.connectors")
 
-DEFAULT_TIMEZONE = "Asia/Kolkata"
+DEFAULT_TIMEZONE = "Asia/Kolkata"  # the code default of CONNECTOR_DEFAULT_TIMEZONE
 DEMO_LABEL = "Demo data"
 WEBHOOK_PATH = "/energy/connectors/webhook/"
 _MAX_CREDENTIAL_CHARS = 256
@@ -47,6 +50,10 @@ _SAMPLE_FIELDS = (
 )
 
 AdapterFactory = Callable[[str], InverterAdapter]
+# Place name (onboarding `location`) -> IANA zone, or None when it cannot be told.
+TimezoneResolver = Callable[[str | None], Awaitable[str | None]]
+
+_SKIP_REASONS = frozenset({"stale_or_duplicate", "insufficient_fields", "invalid_record"})
 
 
 class ConnectionTestFailed(AppError):
@@ -75,8 +82,33 @@ def short_error(message: str) -> str:
     return message.strip().replace("\n", " ")[:200]
 
 
-def home_facts(system: SolarSystem, provider: str) -> HomeFacts:
-    """What the normalizer needs from onboarding. Timezone: onboarding stores a free-text location, not a zone."""
+async def default_timezone_resolver(location: str | None) -> str | None:
+    """Open-Meteo geocoding with the configured URL and timeout; None on any failure."""
+    return await resolve_timezone(
+        location, base_url=settings.CONNECTOR_GEOCODING_URL, timeout_s=settings.CONNECTOR_GEOCODING_TIMEOUT_SECONDS
+    )
+
+
+def skip_reason_label(reason: str) -> str:
+    """A bounded metric label for a normalizer skip reason: its prefix (`insufficient_fields:solar` -> `insufficient_fields`)."""
+    prefix = (reason or "").split(":", 1)[0]
+    return prefix if prefix in _SKIP_REASONS else "other"
+
+
+def count_skipped(provider: str, reason: str) -> None:
+    CONNECTOR_SAMPLES_SKIPPED.labels(provider=provider, reason=skip_reason_label(reason)).inc()
+
+
+def count_published(provider: str, count: int) -> None:
+    if count:
+        CONNECTOR_READINGS_PUBLISHED.labels(provider=provider).inc(count)
+
+
+def home_facts(system: SolarSystem, provider: str, timezone: str | None = None) -> HomeFacts:
+    """
+    What the normalizer needs from onboarding. `timezone` is the zone stored on the connection (looked up from the
+    onboarding location when it was saved); missing or unknown: `CONNECTOR_DEFAULT_TIMEZONE`.
+    """
     battery = system.battery_config
     has_battery = system.system_type != SystemType.ON_GRID.value and battery is not None
     usable = None
@@ -85,7 +117,7 @@ def home_facts(system: SolarSystem, provider: str) -> HomeFacts:
     return HomeFacts(
         household_id=system.household_id,
         provider=provider,
-        timezone=DEFAULT_TIMEZONE,
+        timezone=zone_or_default(timezone, settings.CONNECTOR_DEFAULT_TIMEZONE),
         has_battery=has_battery,
         battery_usable_kwh=usable,
     )
@@ -158,10 +190,26 @@ def _clean_credentials(provider: str, credentials: dict[str, Any]) -> dict[str, 
 
 
 class ConnectorService:
-    def __init__(self, db: AsyncSession, *, adapters: AdapterFactory = get_adapter, publisher: TelemetryPublisher | None = None) -> None:
+    def __init__(
+        self,
+        db: AsyncSession,
+        *,
+        adapters: AdapterFactory = get_adapter,
+        publisher: TelemetryPublisher | None = None,
+        timezones: TimezoneResolver | None = None,
+    ) -> None:
         self.db = db
         self.adapters = adapters
         self.publisher = publisher
+        self.timezones = timezones or default_timezone_resolver
+
+    async def _home_timezone(self, system: SolarSystem) -> str | None:
+        """The home's zone from its onboarding location, or None. Never raises: a save must not fail on it."""
+        try:
+            return valid_timezone(await self.timezones(getattr(system, "location", None)))
+        except Exception:  # noqa: BLE001 - an injected resolver's surprise must not fail the save either
+            logger.warning("timezone lookup raised household=%s; using the default zone", system.household_id)
+            return None
 
     async def get_row(self, household_id: str) -> HomeDataConnection | None:
         return (
@@ -183,7 +231,7 @@ class ConnectorService:
         clean = _clean_credentials(provider, credentials)
         if not info.supports_polling:
             return {"ok": True, "capabilities": None, "sample": None, "error": None}
-        missing = [spec.label for spec in info.fields if not clean.get(spec.name)]
+        missing = [spec.label for spec in info.fields if spec.required and not clean.get(spec.name)]
         if missing:
             return {"ok": False, "capabilities": None, "sample": None, "error": f"Missing: {', '.join(missing)}"}
         try:
@@ -213,6 +261,7 @@ class ConnectorService:
         result = await self.test(system, provider, credentials)
         if not result["ok"]:
             raise ConnectionTestFailed(f"Could not connect: {result['error']}")
+        zone = await self._home_timezone(system)
         row = await self.get_row(system.household_id)
         if row is None:
             row = HomeDataConnection(household_id=system.household_id, provider=provider)
@@ -226,6 +275,7 @@ class ConnectorService:
         row.consecutive_failures = 0
         row.last_success_at = None
         row.last_attempt_at = None
+        row.timezone = zone
         out_extra: dict[str, Any] = {}
         if info.supports_polling:
             row.encrypted_credentials = encrypt_credentials(
@@ -242,7 +292,9 @@ class ConnectorService:
             row.next_attempt_at = None
             out_extra["webhook_url"] = base_url.rstrip("/") + WEBHOOK_PATH + token
         await self.db.flush()
-        logger.info("connection saved household=%s provider=%s", system.household_id, provider)
+        logger.info(
+            "connection saved household=%s provider=%s timezone=%s", system.household_id, provider, zone or "default"
+        )
         return {**connection_out(row), **out_extra}
 
     async def remove(self, system: SolarSystem) -> None:
@@ -274,7 +326,7 @@ class ConnectorService:
         ).scalar_one_or_none()
         if system is None:
             raise ConnectorNotFound("Unknown webhook")
-        facts = home_facts(system, "webhook")
+        facts = home_facts(system, "webhook", row.timezone)
         state = load_state(row)
         payloads: list[dict[str, Any]] = []
         skipped: list[dict[str, Any]] = []
@@ -292,6 +344,9 @@ class ConnectorService:
         except Exception:  # noqa: BLE001 - broker down: keep the old state so the sender can retry the same push
             logger.warning("webhook publish failed household=%s", row.household_id, exc_info=True)
             raise ConnectorUnavailable("Could not queue the readings; retry shortly") from None
+        count_published("webhook", len(payloads))
+        for item in skipped:
+            count_skipped("webhook", item["reason"])
         row.counter_state = state.model_dump(mode="json")
         if payloads:
             row.last_success_at = utcnow()

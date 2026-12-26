@@ -1,0 +1,20 @@
+{
+  "data": {
+    "count": 1,
+    "devices": [
+      {
+        "device_sn": "SPH0012345",
+        "last_update_time": "2026-12-19 10:10:12",
+        "model": "SPH 5000",
+        "lost": false,
+        "status": 1,
+        "manufacturer": "Growatt",
+        "device_id": 116,
+        "datalogger_sn": "XGD1234567",
+        "type": 5
+      }
+    ]
+  },
+  "error_code": 0,
+  "error_msg": ""
+}

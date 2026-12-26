@@ -154,7 +154,8 @@ def test_the_api_key_never_appears_in_an_error():
 def test_the_console_provider_logs_the_message_and_sends_nothing(caplog):
     with caplog.at_level(logging.WARNING, logger="volta.mail.console"):
         assert ConsoleProvider().send(MESSAGE) == "console"
-    assert "plain body" in caplog.text and "meera@example.com" in caplog.text and "nothing was sent" in caplog.text
+    assert "plain body" in caplog.text and "m***@example.com" in caplog.text and "nothing was sent" in caplog.text
+    assert "meera@example.com" not in caplog.text, "the recipient is masked"
 
 
 # ---------------------------------------------------------------------------------------------- picking a provider

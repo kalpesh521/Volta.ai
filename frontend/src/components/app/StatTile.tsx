@@ -6,6 +6,8 @@ type StatTileProps = {
   label: string
   value: ReactNode
   unit?: string
+  /** Shown after the value and unit, e.g. an "est." marker. */
+  badge?: ReactNode
   footer?: ReactNode
   footerTone?: 'green' | 'muted' | 'orange' | 'red'
   icon?: ReactNode
@@ -24,6 +26,7 @@ export function StatTile({
   label,
   value,
   unit,
+  badge,
   footer,
   footerTone = 'green',
   icon,
@@ -42,6 +45,7 @@ export function StatTile({
         <p className="mt-2 font-mono text-[26px] leading-none font-semibold tracking-[-0.4px] text-ink tabular">
           {value}
           {unit && <span className="ml-1.5 text-[12px] font-normal text-mute">{unit}</span>}
+          {badge}
         </p>
       )}
       {footer && <p className={cn('mt-auto pt-3 text-[10px]', footerTones[footerTone])}>{footer}</p>}

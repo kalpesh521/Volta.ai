@@ -1,0 +1,24 @@
+{
+  "success": true,
+  "failCode": 0,
+  "data": {
+    "list": [
+      {
+        "plantCode": "NE=33554792",
+        "plantName": "Home",
+        "plantAddress": "Pune",
+        "capacity": 6.0,
+        "contactPerson": "",
+        "gridConnectionDate": "2024-03-02T10:00:00+05:30"
+      }
+    ],
+    "pageCount": 1,
+    "pageNo": 1,
+    "pageSize": 100,
+    "total": 1
+  },
+  "params": {
+    "currentTime": 1797835500000
+  },
+  "message": null
+}

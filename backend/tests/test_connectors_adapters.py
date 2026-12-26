@@ -251,11 +251,12 @@ def test_webhook_parse_rejects_bad_bodies(body):
 def test_catalogue_and_registry():
     names = [p.provider for p in PROVIDERS]
     assert names == ["solaredge", "fronius", "webhook", "growatt", "huawei"]
-    assert provider_info("growatt").available is False and "webhook" in provider_info("growatt").note.lower()
+    assert provider_info("growatt").available is True
+    assert provider_info("huawei").available is False and "webhook" in provider_info("huawei").note.lower()
     assert provider_info("solaredge").min_poll_interval_s == 600
     assert provider_info("fronius").min_poll_interval_s == 60
     assert [f.name for f in provider_info("solaredge").fields if f.secret] == ["api_key"]
-    for name in ("growatt", "huawei", "simulator", "nope"):
+    for name in ("simulator", "nope"):
         with pytest.raises(KeyError):
             get_adapter(name)
 

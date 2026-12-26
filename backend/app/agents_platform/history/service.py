@@ -36,7 +36,7 @@ from app.agents_platform.conversations import (
 )
 from app.agents_platform.guardrails.input_guard import Decision
 from app.agents_platform.guardrails.pii.masker import redact_leaks, restore
-from app.agents_platform.history.models import AssistantFeedback, AssistantMessage
+from app.agents_platform.history.models import AssistantFeedback, AssistantMessage, utcnow
 from app.agents_platform.history.schemas import (
     AnswerFieldsOut,
     ConversationSummaryOut,
@@ -162,6 +162,7 @@ class HistoryStore:
             return False  # the user switched "Save my Suryaa chats" off
         try:
             async with self._db.begin_nested():
+                created_at = await self._next_turn_time(ref.id)
                 self._db.add(
                     AssistantMessage(
                         conversation_id=ref.id,
@@ -173,12 +174,31 @@ class HistoryStore:
                         confidence=confidence,
                         fallback_reason=fallback_reason,
                         request_id=request_id,
+                        created_at=created_at,
                     )
                 )
         except Exception:
             logger.exception("history: could not store a turn request_id=%s", request_id)
             return False
         return True
+
+    async def _next_turn_time(self, conversation_id: str) -> datetime:
+        """
+        The stored time for a new turn: now, but never at or before the conversation's latest turn.
+
+        Turns are read back ordered by `created_at` (then the random id), so a wall clock that steps backwards between
+        two turns (NTP corrections, WSL and VM clock drift) would otherwise put a later turn before an earlier one and
+        make pages repeat or skip a turn. Bumping by a microsecond keeps the order the turns were asked in.
+        """
+        now = utcnow()
+        latest = await self._db.scalar(
+            select(func.max(AssistantMessage.created_at)).where(AssistantMessage.conversation_id == conversation_id)
+        )
+        if latest is None:
+            return now
+        if latest.tzinfo is None:  # SQLite hands timestamps back without a zone; they are stored in UTC
+            latest = latest.replace(tzinfo=timezone.utc)
+        return max(now, latest + timedelta(microseconds=1))
 
     # --- read --------------------------------------------------------------------------------
 

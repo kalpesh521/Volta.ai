@@ -1,4 +1,10 @@
-"""Plan tiers. The tier is stored on the user (`users.plan_tier`); the limits live in settings."""
+"""
+Plan tiers. The tier is stored on the user (`users.plan_tier`); the limits live in settings.
+
+Tiers are switched off by default (`PLAN_TIERS_ENABLED`, tracker Y-07): then `user_tier` gives every user the same tier
+(`free`, so the one budget everyone shares is the conservative `_FREE` limits) and `EntitlementRules` restricts nothing,
+so no feature differs between users. The stored column is kept untouched for when tiers are switched back on.
+"""
 from __future__ import annotations
 
 from enum import StrEnum
@@ -17,6 +23,15 @@ class Tier(StrEnum):
             return cls(value) if value else cls.FREE
         except ValueError:
             return cls.FREE
+
+
+def tiers_enabled(settings: AISettings) -> bool:
+    return bool(getattr(settings, "PLAN_TIERS_ENABLED", False))
+
+
+def user_tier(stored: str | None, settings: AISettings) -> Tier:
+    """The tier a request runs under: the stored one when tiers are on, otherwise the same tier for everyone."""
+    return Tier.parse(stored) if tiers_enabled(settings) else Tier.FREE
 
 
 def daily_token_limit(tier: Tier, settings: AISettings) -> int:

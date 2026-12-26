@@ -269,8 +269,14 @@ def test_an_unknown_tier_is_the_free_tier_so_it_can_never_unlock_a_paid_feature(
     assert not rules.for_tier(Tier.parse(None)).allows(AgentName.OPTIMIZER)
 
 
-def test_the_default_settings_hold_the_optimizer_for_plus():
-    assert EntitlementRules.from_settings(AISettings(_env_file=None)).plus_only == {AgentName.OPTIMIZER}
+def test_the_default_settings_hold_the_optimizer_for_plus_once_plan_tiers_are_on():
+    assert EntitlementRules.from_settings(AISettings(_env_file=None, PLAN_TIERS_ENABLED=True)).plus_only == {AgentName.OPTIMIZER}
+
+
+def test_with_plan_tiers_off_by_default_nothing_is_held_back():
+    rules = EntitlementRules.from_settings(AISettings(_env_file=None))
+    assert rules.plus_only == frozenset() and not rules.what_if_plus_only
+    assert rules.for_tier(Tier.FREE).allows(AgentName.OPTIMIZER) and rules.for_tier(Tier.FREE).what_if_allowed
 
 
 # --- the graph ------------------------------------------------------------------------------------

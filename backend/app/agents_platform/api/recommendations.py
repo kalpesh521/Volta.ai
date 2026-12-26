@@ -36,7 +36,7 @@ from app.agents_platform.ambient.recommender.schemas import (
     RecommendationOut,
 )
 from app.agents_platform.ambient.recommender.service import RecommendationService
-from app.agents_platform.budgets.tiers import Tier
+from app.agents_platform.budgets.tiers import user_tier
 from app.agents_platform.contracts import AgentName
 from app.agents_platform.registry.entitlements import EntitlementRules
 from app.ai.config import ai_settings
@@ -56,7 +56,7 @@ def get_recommendation_service(db: AsyncSession = Depends(get_db)) -> Recommenda
 def optimizer_allowed(user: User) -> bool:
     """The plan-tier rule for the optimizer agent, applied to what the user may read."""
     rules = EntitlementRules.from_settings(ai_settings)
-    return rules.for_tier(Tier.parse(user.plan_tier)).allows(AgentName.OPTIMIZER)
+    return rules.for_tier(user_tier(user.plan_tier, ai_settings)).allows(AgentName.OPTIMIZER)
 
 
 @router.get("", response_model=RecommendationListOut, summary="Recommendations for a home")

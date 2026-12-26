@@ -1,0 +1,22 @@
+{
+  "data": {
+    "serialNum": "NHB1234567",
+    "status": 1,
+    "time": "2026-12-19 10:10:12",
+    "pac": "3270.4",
+    "vacr": 236.1,
+    "temp1": 41.2,
+    "epv1Total": 7810.2,
+    "eacTotal": 15020.1,
+    "ppv": "3000",
+    "pacToLocalLoad": "1200",
+    "pacToUserTotal": "0",
+    "pacToGridTotal": "1800",
+    "epvTotal": "8000.0",
+    "etoUserTotal": "100.0",
+    "etoGridTotal": "5000.0",
+    "fac": "50.0"
+  },
+  "error_code": 0,
+  "error_msg": ""
+}

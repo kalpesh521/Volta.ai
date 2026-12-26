@@ -1,0 +1,20 @@
+{
+  "data": {
+    "count": 1,
+    "plants": [
+      {
+        "plant_id": 1356789,
+        "name": "Home",
+        "country": "India",
+        "peak_power": 6.0,
+        "current_power": 4.1,
+        "total_energy": "15234.5",
+        "status": 1,
+        "create_date": "2024-03-02",
+        "city": "Pune"
+      }
+    ]
+  },
+  "error_code": 0,
+  "error_msg": ""
+}

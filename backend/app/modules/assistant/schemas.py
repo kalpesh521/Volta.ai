@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.ai.config import ai_settings
+from app.core.text import plain_dashes
 from app.modules.assistant.domain.answer_format import LEGACY_FORMAT, AnswerFormat
 
 
@@ -35,6 +36,12 @@ class AssistantAnswer(BaseModel):
     recommendation: str = ""
     estimated_impact: str = ""
     data_time: str
+
+    @field_validator("summary", "observation", "explanation", "recommendation", "estimated_impact")
+    @classmethod
+    def _plain_punctuation(cls, value: str) -> str:
+        """Model-written text often leans on em dashes; the user reads plain punctuation instead."""
+        return plain_dashes(value)
 
 
 class EvidenceOut(BaseModel):

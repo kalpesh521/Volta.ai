@@ -141,10 +141,14 @@ async def _run_turn(
 
 
 def _entitlements(turn: TurnExpectation, settings: AISettings):
-    """The plan rules of this deployment for the turn's asker. No `tier` means no plan rules (everything allowed)."""
+    """
+    The plan rules of this deployment for the turn's asker. No `tier` means no plan rules (everything allowed). A turn
+    that names a tier exercises the plan rule itself, so it runs as if plan tiers were switched on (PLAN_TIERS_ENABLED).
+    """
     if turn.tier is None:
         return None
-    return EntitlementRules.from_settings(settings).for_tier(Tier(turn.tier))
+    tiered = settings.model_copy(update={"PLAN_TIERS_ENABLED": True})
+    return EntitlementRules.from_settings(tiered).for_tier(Tier(turn.tier))
 
 
 def _all_blocked(turn: TurnExpectation, settings: AISettings) -> bool:

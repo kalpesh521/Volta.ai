@@ -1,0 +1,7 @@
+{
+  "success": false,
+  "failCode": 305,
+  "data": null,
+  "params": null,
+  "message": "USER_MUST_RELOGIN"
+}

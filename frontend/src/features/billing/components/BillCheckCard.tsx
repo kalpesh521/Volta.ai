@@ -24,7 +24,7 @@ function BillCheckBody({ check }: { check: BillCheck }) {
       {check.period_from && check.period_to && (
         <DetailRow
           label="Bill period"
-          value={`${formatDay(check.period_from)} – ${formatDay(check.period_to)}`}
+          value={`${formatDay(check.period_from)} to ${formatDay(check.period_to)}`}
         />
       )}
       {check.expected_amount_inr != null && (

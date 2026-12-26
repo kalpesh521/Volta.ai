@@ -109,7 +109,7 @@ async def test_a_free_home_never_gets_optimizer_advice_and_the_optimizer_is_not_
     monkeypatch.setattr(signals_module, "OptimizerAgent", Spy)
     user = await make_user(db_session, tier="free")
 
-    result = await runner_for(await make_gateway()).run(db_session, target(user, Tier.FREE))
+    result = await runner_for(await make_gateway(), PLAN_TIERS_ENABLED=True).run(db_session, target(user, Tier.FREE))
 
     rows = await rows_of(db_session)
     assert result.outcome == "generated" and rows, "forecast and history advice still reach a free home"

@@ -40,6 +40,30 @@ describe('liveContextRows', () => {
     expect(rows.Grid).toBe('Idle')
   })
 
+  it('says "(estimated)" for values a connected inverter does not report directly', () => {
+    const reading = {
+      ...live({ discharge: 0.5, imp: 0.3 }),
+      data_source: 'solaredge',
+      field_quality: {
+        solar_power_kw: 'measured',
+        home_load_power_kw: 'derived',
+        grid_import_power_kw: 'measured',
+        grid_export_power_kw: 'measured',
+        battery_charge_power_kw: 'derived',
+        battery_discharge_power_kw: 'derived',
+      },
+    } as LiveEnergy
+    const rows = byLabel(liveContextRows(reading, 'hybrid'))
+    expect(rows['Home load']).toBe('0.84 kW (estimated)')
+    expect(rows.Battery).toBe('76% · Discharging 0.50 kW (estimated)')
+    expect(rows.Solar).toBe('2.50 kW')
+    expect(rows.Grid).toBe('Importing 0.30 kW')
+    // The same tags from the simulator are never shown.
+    expect(byLabel(liveContextRows({ ...reading, data_source: 'simulator' }, 'hybrid'))['Home load']).toBe(
+      '0.84 kW',
+    )
+  })
+
   it('shows nothing before the first live reading', () => {
     expect(liveContextRows(undefined, 'hybrid')).toEqual([])
   })

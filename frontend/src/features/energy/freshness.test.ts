@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { LIVE_MAX_AGE_MS, OFFLINE_AFTER_MS, ageInWords, freshness, readingTime } from './freshness'
+import {
+  CONNECTOR_FRESH_FALLBACK_MS,
+  LIVE_MAX_AGE_MS,
+  OFFLINE_AFTER_MS,
+  ageInWords,
+  freshForMs,
+  freshness,
+  readingTime,
+} from './freshness'
 
 const TZ = 'Asia/Kolkata'
 // 2026-11-29 09:14:00 IST
@@ -91,5 +99,71 @@ describe('readingTime', () => {
     expect(readingTime(undefined, received)).toBeNull()
     expect(readingTime('garbage', received)).toBeNull()
     expect(readingTime('2026-11-29T07:00:00Z', 0)).toBe(Date.parse('2026-11-29T07:00:00Z'))
+  })
+})
+
+describe('freshForMs (source-aware staleness)', () => {
+  it('keeps the short limit for demo data and gives a real inverter two poll intervals, never under an hour', () => {
+    expect(freshForMs('simulator', 300)).toBe(LIVE_MAX_AGE_MS)
+    expect(freshForMs(undefined, null)).toBe(LIVE_MAX_AGE_MS)
+    expect(freshForMs('simulator', null, 5 * 60_000)).toBe(5 * 60_000)
+    // Same floor as the backend (max(base, 2 x CONNECTOR_STALE_AFTER_SECONDS) = 1 h): the screen never calls stale
+    // what alerts, rules and Suryaa still treat as current.
+    expect(freshForMs('solaredge', 900)).toBe(60 * 60_000)
+    expect(freshForMs('fronius', 300, 5 * 60_000)).toBe(60 * 60_000)
+    expect(freshForMs('solaredge', 3600)).toBe(120 * 60_000)
+  })
+
+  it('falls back to an hour for a webhook or an unknown interval', () => {
+    expect(freshForMs('webhook', null)).toBe(CONNECTOR_FRESH_FALLBACK_MS)
+    expect(freshForMs('solaredge', undefined)).toBe(60 * 60_000)
+    expect(freshForMs('solaredge', 0)).toBe(60 * 60_000)
+  })
+})
+
+describe('freshness for a connected inverter', () => {
+  const c = (ageMs: number, pollIntervalS: number | null = 900) =>
+    freshness({
+      lastDataAt: AT,
+      now: AT + ageMs,
+      socketStatus: 'live',
+      timeZone: TZ,
+      source: 'solaredge',
+      pollIntervalS,
+    })
+
+  it('stays current and neutral within two poll intervals, saying the age plainly', () => {
+    expect(c(20_000)).toMatchObject({ state: 'live', label: 'Updated just now' })
+    expect(c(6 * 60_000 + 10_000)).toMatchObject({
+      state: 'live',
+      label: 'Updated 6 min ago',
+      description: 'Updated 6 minutes ago, last reading at 09:14',
+      nextChangeInMs: 50_000,
+    })
+    expect(c(30 * 60_000).state).toBe('live')
+  })
+
+  it('goes stale after the window and offline after twice that', () => {
+    expect(c(60 * 60_000).state).toBe('live')
+    expect(c(60 * 60_000 + 1).state).toBe('stale')
+    expect(c(120 * 60_000).state).toBe('stale')
+    expect(c(120 * 60_000 + 1).state).toBe('offline')
+  })
+
+  it('uses an hour for a webhook (no poll interval)', () => {
+    expect(c(45 * 60_000, null)).toMatchObject({ state: 'live', label: 'Updated 45 min ago' })
+    expect(c(61 * 60_000, null).state).toBe('stale')
+  })
+
+  it('still goes offline at once when the socket drops', () => {
+    expect(
+      freshness({
+        lastDataAt: AT,
+        now: AT + 60_000,
+        socketStatus: 'offline',
+        timeZone: TZ,
+        source: 'webhook',
+      }).state,
+    ).toBe('offline')
   })
 })

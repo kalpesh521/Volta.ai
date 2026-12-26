@@ -10,11 +10,20 @@ let snapFrame = 0
 
 const jumpTo = (top: number) => window.scrollTo({ top, behavior: 'instant' })
 
+/** Stops a running snap without finishing it, e.g. when the page it belongs to goes away. */
+export function cancelSnap() {
+  if (!snapFrame) return
+  cancelAnimationFrame(snapFrame)
+  snapFrame = 0
+  instance?.start()
+}
+
 export function snapTo(top: number, duration: number, onComplete: () => void) {
   cancelAnimationFrame(snapFrame)
   instance?.stop()
   const from = window.scrollY
   const finish = () => {
+    snapFrame = 0
     jumpTo(top)
     instance?.start()
     onComplete()
@@ -47,4 +56,11 @@ export function scrollToTarget(target: string | number | HTMLElement, offset = 0
   }
   const el = typeof target === 'string' ? document.querySelector<HTMLElement>(target) : target
   if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY + offset, behavior: smooth })
+}
+
+/** Jumps to the top of the page at once, also resetting the smooth scroller if one is running. */
+export function scrollToTop() {
+  cancelSnap()
+  instance?.scrollTo(0, { immediate: true, force: true })
+  jumpTo(0)
 }

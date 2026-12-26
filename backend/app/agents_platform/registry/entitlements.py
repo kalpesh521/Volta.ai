@@ -7,14 +7,15 @@ names are checked against the closed agent set at startup, so a typo stops the p
 expensive agent open to everyone.
 
 A tier the system does not recognise is `free` (see `Tier.parse`), so a bad value in the database can never grant a
-paid feature. The check runs inside the supervisor's agent node, so every route (ask, stream, a follow-up that
+paid feature. With plan tiers switched off (`PLAN_TIERS_ENABLED`, the default) the rules restrict nothing, so every
+user may use every agent and the what-if simulator. The check runs inside the supervisor's agent node, so every route (ask, stream, a follow-up that
 inherits a planning topic) goes through it.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.agents_platform.budgets.tiers import Tier
+from app.agents_platform.budgets.tiers import Tier, tiers_enabled
 from app.agents_platform.contracts import AgentName
 from app.ai.config import AISettings
 
@@ -38,7 +39,10 @@ class EntitlementRules:
 
     @classmethod
     def from_settings(cls, settings: AISettings) -> EntitlementRules:
-        return cls(parse_plus_only(settings.AI_PLUS_ONLY_AGENTS), settings.AI_PLUS_ONLY_WHAT_IF)
+        plus_only = parse_plus_only(settings.AI_PLUS_ONLY_AGENTS)  # validated either way: a typo still stops startup
+        if not tiers_enabled(settings):
+            return cls()
+        return cls(plus_only, settings.AI_PLUS_ONLY_WHAT_IF)
 
     def for_tier(self, tier: Tier) -> Entitlements:
         return Entitlements(tier=tier, rules=self)

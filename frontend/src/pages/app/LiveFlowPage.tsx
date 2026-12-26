@@ -25,6 +25,7 @@ import {
   useHourly,
   useLiveEnergy,
 } from '@/features/energy/queries'
+import { FLOWS_ESTIMATED_TEXT, estimatedFlags } from '@/features/energy/estimated'
 import { SYSTEM_KIND_LABEL, exportsToGrid, systemKind } from '@/features/energy/systemView'
 import { useLiveFreshness } from '@/features/energy/useLiveFreshness'
 import { DataSourceChip, ReconnectAlert } from '@/features/connection/DataSource'
@@ -60,6 +61,7 @@ export default function LiveFlowPage() {
   // A failed profile leaves the kind unknown: battery and grid are hidden behind a notice, never guessed.
   const kind = systemKind(profile)
   const model = useMemo(() => (live ? networkModel(live, kind) : null), [live, kind])
+  const estimated = useMemo(() => estimatedFlags(live), [live])
   const points = useMemo(() => buildPowerCurve(hourly, now), [hourly, now])
   const today = dailyPending ? undefined : todayFromDaily(daily)
   const ratedKw = Math.max(profile?.inverter_capacity_kw ?? 0, profile?.solar_capacity_kwp ?? 0, 3)
@@ -127,7 +129,7 @@ export default function LiveFlowPage() {
               <div className="flex flex-col gap-2">
                 {old && (
                   <p role="status" className="rounded-lg bg-volta/10 px-3 py-2 text-[12px] text-accent-ink">
-                    {freshness.description} — these values may no longer be current.
+                    {freshness.description}. These values may no longer be current.
                   </p>
                 )}
                 {profileFailed && (
@@ -142,9 +144,13 @@ export default function LiveFlowPage() {
                   solarPercent={solarPercent}
                   ratedKw={ratedKw}
                 />
+                {/* Flows are always worked out for a connected inverter: one note, not a tag on every arrow. */}
+                {estimated.flows && (
+                  <p className="text-center text-[11px] text-mute">{FLOWS_ESTIMATED_TEXT}.</p>
+                )}
                 {model.grid?.state === 'outage' && (
                   <p role="status" className="text-center text-[12px] text-danger-ink">
-                    Grid outage — no power is coming from the grid
+                    Grid outage. No power is coming from the grid
                     {showBattery
                       ? '; your home runs on solar and the battery'
                       : '; an on-grid inverter shuts down for safety, so there is no backup'}
@@ -172,7 +178,14 @@ export default function LiveFlowPage() {
             }
           >
             {model.battery && (
-              <BatteryCard live={live} model={model} profile={profile} timeZone={timeZone} now={now} />
+              <BatteryCard
+                live={live}
+                model={model}
+                profile={profile}
+                timeZone={timeZone}
+                now={now}
+                estimated={estimated}
+              />
             )}
             <SolarCard
               model={model}
@@ -180,11 +193,18 @@ export default function LiveFlowPage() {
               solarPercent={solarPercent}
               today={today}
               peak={peakHour(points, 'solar')}
+              estimated={estimated}
             />
             {model.grid && (
-              <GridCard live={live} model={model} today={today} exports={exportsToGrid(profile)} />
+              <GridCard
+                live={live}
+                model={model}
+                today={today}
+                exports={exportsToGrid(profile)}
+                estimated={estimated}
+              />
             )}
-            <HomeCard model={model} today={today} peak={peakHour(points, 'home')} />
+            <HomeCard model={model} today={today} peak={peakHour(points, 'home')} estimated={estimated} />
           </div>
         )}
 

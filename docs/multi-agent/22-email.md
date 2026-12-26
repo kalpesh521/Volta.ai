@@ -71,8 +71,10 @@ Then run, from `backend/`: `python -m app.modules.mail status` (shows what is se
 `python -m app.modules.mail send-test --to you@yourdomain.com` (sends one real message without the queue). The deployment check
 `python -m app.agents_platform.preflight` includes an "Email" row.
 
-For development without a provider set `EMAIL_PROVIDER=console`: the worker prints each message, links included, to its log and sends
-nothing. Production refuses it (the preflight fails).
+For development without a provider set `EMAIL_PROVIDER=console`: the worker writes each message to its log and sends nothing. The
+recipient is masked and every link token is replaced by `[redacted]`, because a reset or verification token in a log is an account
+takeover for anyone who reads it. To see working links on your own machine set `EMAIL_CONSOLE_SHOW_LINKS=true` (default false).
+Production refuses the console provider (the preflight fails) and the API refuses to start with `EMAIL_CONSOLE_SHOW_LINKS=true`.
 
 ## 4. Security decisions
 

@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+import time
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -33,7 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -49,11 +50,23 @@ from app.connectors.models import (
 from app.connectors.normalizer import CounterState
 from app.connectors.publisher import TelemetryPublisher, default_publisher
 from app.connectors.secrets import CredentialsError, connector_key, decrypt_credentials
-from app.connectors.service import AdapterFactory, home_facts, normalize_checked, short_error
+from app.connectors.service import (
+    AdapterFactory,
+    count_published,
+    count_skipped,
+    home_facts,
+    normalize_checked,
+    short_error,
+)
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.logging_config import configure_logging
-from app.core.metrics import start_worker_metrics_server
+from app.core.metrics import (
+    CONNECTOR_CONNECTIONS,
+    CONNECTOR_POLL_SECONDS,
+    CONNECTOR_POLLS,
+    start_worker_metrics_server,
+)
 from app.modules.onboarding.models import SolarSystem
 
 logger = logging.getLogger("volta.connectors.worker")
@@ -86,6 +99,7 @@ class Claim:
     counter_state: dict[str, Any] | None
     poll_interval_s: int
     consecutive_failures: int
+    timezone: str | None = None
 
 
 @dataclass
@@ -122,6 +136,7 @@ async def claim_due(session_factory: SessionFactory, *, now: datetime, limit: in
                     id=row.id, household_id=row.household_id, provider=row.provider,
                     encrypted_credentials=row.encrypted_credentials, counter_state=row.counter_state,
                     poll_interval_s=interval, consecutive_failures=int(row.consecutive_failures or 0),
+                    timezone=row.timezone,
                 )
             )
         await session.commit()
@@ -153,7 +168,34 @@ async def poll_one(
     key: bytes | None = None,
 ) -> tuple[bool, int]:
     """Poll one connection and record the outcome. Returns (succeeded, payloads published)."""
+    started = time.perf_counter()
+    outcome = "error"
+    try:
+        ok, published, outcome = await _poll(
+            claim, session_factory=session_factory, adapters=adapters, publisher=publisher, now=now, key=key
+        )
+        return ok, published
+    finally:
+        CONNECTOR_POLLS.labels(provider=claim.provider, outcome=outcome).inc()
+        CONNECTOR_POLL_SECONDS.labels(provider=claim.provider).observe(time.perf_counter() - started)
+
+
+async def _poll(
+    claim: Claim,
+    *,
+    session_factory: SessionFactory,
+    adapters: AdapterFactory,
+    publisher: TelemetryPublisher,
+    now: datetime,
+    key: bytes | None,
+) -> tuple[bool, int, str]:
+    """(succeeded, payloads published, metric outcome). Outcome `skipped`: the connection changed while it was
+    polled, so nothing was recorded."""
     failures = claim.consecutive_failures + 1
+
+    async def record(apply: Callable[[HomeDataConnection], None], outcome: str) -> tuple[bool, int, str]:
+        kept = await _record(session_factory, claim, now=now, apply=apply)
+        return False, 0, outcome if kept else "skipped"
 
     def fail(message: str, *, auth: bool = False, retryable: bool = True) -> Callable[[HomeDataConnection], None]:
         def apply(row: HomeDataConnection) -> None:
@@ -178,50 +220,49 @@ async def poll_one(
                 .options(selectinload(SolarSystem.battery_config))
             )
         ).scalar_one_or_none()
-        facts = home_facts(system, claim.provider) if system is not None else None
+        facts = home_facts(system, claim.provider, claim.timezone) if system is not None else None
     if facts is None:
-        await _record(session_factory, claim, now=now, apply=fail("Home not found", retryable=False))
-        return False, 0
+        return await record(fail("Home not found", retryable=False), "error")
 
     try:
         credentials = decrypt_credentials(claim.encrypted_credentials, household_id=claim.household_id, key=key)
         readings = await adapters(claim.provider).fetch_latest(credentials)
     except CredentialsError:
         logger.warning("stored credentials do not decrypt household=%s", claim.household_id)
-        await _record(session_factory, claim, now=now, apply=fail("Stored credentials can't be read; please reconnect", auth=True))
-        return False, 0
+        return await record(fail("Stored credentials can't be read; please reconnect", auth=True), "decrypt_failed")
     except AdapterError as exc:
         logger.info(
             "poll failed household=%s provider=%s auth=%s retryable=%s failures=%d",
             claim.household_id, claim.provider, exc.auth, exc.retryable, failures,
         )
-        await _record(session_factory, claim, now=now, apply=fail(str(exc), auth=exc.auth, retryable=exc.retryable))
-        return False, 0
+        outcome = "auth_failed" if exc.auth else "retryable_error" if exc.retryable else "error"
+        return await record(fail(str(exc), auth=exc.auth, retryable=exc.retryable), outcome)
     except Exception:  # noqa: BLE001 - one vendor's surprise must not stop the others
         logger.exception("poll crashed household=%s provider=%s", claim.household_id, claim.provider)
-        await _record(session_factory, claim, now=now, apply=fail("Unexpected error reading the inverter"))
-        return False, 0
+        return await record(fail("Unexpected error reading the inverter"), "retryable_error")
 
     try:
         state = CounterState.model_validate(claim.counter_state or {})
     except ValueError:
         state = CounterState()
     payloads: list[dict[str, Any]] = []
+    skip_reasons: list[str] = []
     for reading in readings:
         outcome = normalize_checked(reading, facts, state)
         state = outcome.state
         if outcome.payload is not None:
             payloads.append(outcome.payload)
-        elif outcome.reason != "stale_or_duplicate":
-            logger.info("reading skipped household=%s reason=%s", claim.household_id, outcome.reason)
+        else:
+            skip_reasons.append(outcome.reason)
+            if outcome.reason != "stale_or_duplicate":
+                logger.info("reading skipped household=%s reason=%s", claim.household_id, outcome.reason)
 
     try:
         for payload in payloads:
             await publisher.publish(payload)
     except Exception:  # noqa: BLE001 - broker down: keep the old counter state so the readings are redone
         logger.warning("publish failed household=%s", claim.household_id, exc_info=True)
-        await _record(session_factory, claim, now=now, apply=fail("Could not queue readings; retrying"))
-        return False, 0
+        return await record(fail("Could not queue readings; retrying"), "retryable_error")
 
     capabilities = Capabilities.from_reading(readings[-1]).model_dump() if readings else None
 
@@ -236,8 +277,13 @@ async def poll_one(
         row.consecutive_failures = 0
         row.next_attempt_at = now + timedelta(seconds=claim.poll_interval_s)
 
-    await _record(session_factory, claim, now=now, apply=succeed)
-    return True, len(payloads)
+    # Counted once the readings are queued: a broker outage redoes the same readings and must not count them twice.
+    count_published(claim.provider, len(payloads))
+    for reason in skip_reasons:
+        count_skipped(claim.provider, reason)
+    if not await _record(session_factory, claim, now=now, apply=succeed):
+        return True, len(payloads), "skipped"
+    return True, len(payloads), "ok"
 
 
 async def run_cycle(
@@ -277,6 +323,27 @@ async def run_cycle(
     return result
 
 
+_gauge_labels: set[tuple[str, str]] = set()
+
+
+async def refresh_connection_gauge(session_factory: SessionFactory = AsyncSessionLocal) -> dict[tuple[str, str], int]:
+    """Set `volta_connector_connections` from one GROUP BY. Label pairs that disappeared are set to 0, not left stale."""
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                select(HomeDataConnection.provider, HomeDataConnection.status, func.count())
+                .group_by(HomeDataConnection.provider, HomeDataConnection.status)
+            )
+        ).all()
+    counts = {(str(provider), str(status)): int(n) for provider, status, n in rows}
+    for labels in _gauge_labels - counts.keys():
+        CONNECTOR_CONNECTIONS.labels(provider=labels[0], status=labels[1]).set(0)
+    for (provider, status), n in counts.items():
+        CONNECTOR_CONNECTIONS.labels(provider=provider, status=status).set(n)
+    _gauge_labels.update(counts.keys())
+    return counts
+
+
 async def run(stop: asyncio.Event | None = None) -> None:
     stop = stop or asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -298,8 +365,16 @@ async def run(stop: asyncio.Event | None = None) -> None:
         "connector worker started providers=%s tick=%.1fs concurrency=%d",
         ",".join(POLLING_PROVIDERS), tick, settings.CONNECTOR_MAX_CONCURRENCY,
     )
+    gauge_every = max(5.0, float(settings.CONNECTOR_GAUGE_REFRESH_SECONDS))
+    gauge_due = 0.0
     try:
         while not stop.is_set():
+            if time.monotonic() >= gauge_due:
+                gauge_due = time.monotonic() + gauge_every
+                try:
+                    await refresh_connection_gauge()
+                except Exception:  # noqa: BLE001 - a metrics query must not stop polling
+                    logger.warning("connection gauge refresh failed", exc_info=True)
             try:
                 result = await run_cycle(publisher=publisher, key=key)
                 if result.claimed:

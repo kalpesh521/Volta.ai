@@ -10,7 +10,7 @@ import { StatTile } from '@/components/app/StatTile'
 import { Button } from '@/components/ui/Button'
 import { Toggle } from '@/components/ui/Toggle'
 import { type FlagChange, useFlagChange, usePlatform, usePlatformStats, useReadiness } from '@/features/admin/queries'
-import { flagLabel, formatValue, humanKey } from '@/features/admin/view'
+import { budgetEntries, flagLabel, formatValue, humanKey } from '@/features/admin/view'
 
 function KeyValues({ entries }: { entries: [string, unknown][] }) {
   return (
@@ -210,7 +210,7 @@ export default function AdminPage() {
           )}
         </div>
         <div className="grid gap-[14px] lg:grid-cols-2">
-          <Card title="AI budget">{platformBody((p) => <KeyValues entries={Object.entries(p.budget)} />)}</Card>
+          <Card title="AI budget">{platformBody((p) => <KeyValues entries={budgetEntries(p.budget)} />)}</Card>
           <Card title="Guardrails">{platformBody((p) => <KeyValues entries={Object.entries(p.guard)} />)}</Card>
           <Card title="Model routing">
             {platformBody((p) => <KeyValues entries={Object.entries(p.routing ?? {})} />)}

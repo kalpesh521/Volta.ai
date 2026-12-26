@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
 from app.agents_platform.contracts import AgentName, AgentStatus
 from app.agents_platform.agents.device_action.schemas import ActionResponse
@@ -46,7 +46,7 @@ class MonthlyBudgetOut(BaseModel):
 
 
 class BudgetOut(BaseModel):
-    tier: str
+    tier: str | None = Field(default=None, description="The user's plan tier; absent while plan tiers are switched off.")
     daily_limit: int
     remaining: int = Field(description="Tokens left today, after this request.")
     resets_in_seconds: int
@@ -56,6 +56,14 @@ class BudgetOut(BaseModel):
         description="Why: budget_exhausted (the day), budget_exhausted_monthly (the month) or llm_disabled (kill switch).",
     )
     monthly: MonthlyBudgetOut | None = Field(default=None, description="The tenant's monthly budget; absent when it is off.")
+
+    @model_serializer(mode="wrap")
+    def _drop_unset_tier(self, handler):  # type: ignore[no-untyped-def]
+        """No `tier` key at all while plan tiers are off, so no response ever names a plan."""
+        data = handler(self)
+        if isinstance(data, dict) and data.get("tier") is None:
+            data.pop("tier", None)
+        return data
 
 
 class CacheOut(BaseModel):

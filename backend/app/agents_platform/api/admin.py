@@ -12,6 +12,9 @@ Operator endpoints for the agent platform. Suryaa admins only.
 Flag names are a closed set (see `registry/flags.py`); an unknown name is a 400, so a typo cannot silently fail
 to switch anything off. Likewise an unknown tier is a 400: the tier column is free text, and a typo must never
 silently demote (or promote) a customer. Every change is logged with the admin's id and counted.
+
+While plan tiers are switched off (`PLAN_TIERS_ENABLED`, the default) both tier endpoints answer 404 and are left out of
+the API schema, and the platform status shows one budget for everyone instead of a limit per tier.
 """
 import logging
 import uuid
@@ -19,18 +22,19 @@ from datetime import datetime, time, timezone
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents_platform.api.deps import get_platform
-from app.agents_platform.budgets.tiers import Tier, daily_token_limit, monthly_token_limit
+from app.agents_platform.budgets.tiers import Tier, daily_token_limit, monthly_token_limit, tiers_enabled
 from app.agents_platform.history.models import AssistantMessage
 from app.agents_platform.model_routing import describe_routing
 from app.agents_platform.platform import Platform
 from app.agents_platform.registry.flags import FlagSnapshot, parse_disabled
 from app.agents_platform.registry.models import describe_models
+from app.ai.config import ai_settings
 from app.ai.llm.gateway import StructuredLLM
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -132,8 +136,14 @@ async def platform_status(
         budget={
             "enabled": s.AI_BUDGET_ENABLED,
             "exhausted_action": s.AI_BUDGET_EXHAUSTED_ACTION,
-            "daily_tokens": {"free": s.AI_BUDGET_DAILY_TOKENS_FREE, "plus": s.AI_BUDGET_DAILY_TOKENS_PLUS},
-            "monthly_tokens": {"free": s.AI_TENANT_MONTHLY_TOKENS_FREE, "plus": s.AI_TENANT_MONTHLY_TOKENS_PLUS},
+            **(
+                {
+                    "daily_tokens": {"free": s.AI_BUDGET_DAILY_TOKENS_FREE, "plus": s.AI_BUDGET_DAILY_TOKENS_PLUS},
+                    "monthly_tokens": {"free": s.AI_TENANT_MONTHLY_TOKENS_FREE, "plus": s.AI_TENANT_MONTHLY_TOKENS_PLUS},
+                }
+                if tiers_enabled(s)
+                else {"daily_tokens": s.AI_BUDGET_DAILY_TOKENS_FREE, "monthly_tokens": s.AI_TENANT_MONTHLY_TOKENS_FREE}
+            ),
             "reserve_tokens": s.AI_BUDGET_RESERVE_TOKENS,
         },
         online={
@@ -217,6 +227,16 @@ async def clear_flag(
 # --- plan tiers -----------------------------------------------------------------------------------
 
 
+def _tiers_on(platform: Platform = Depends(get_platform)) -> None:
+    """The tier endpoints exist only while plan tiers are switched on; otherwise they look like any unknown path."""
+    if not tiers_enabled(platform.settings):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+# Left out of the OpenAPI schema while tiers are off (read once at import, like the rest of the router's shape).
+_TIER_ROUTES_IN_SCHEMA = tiers_enabled(ai_settings)
+
+
 async def _user_tier(user: User, platform: Platform, previous: str | None = None) -> UserTier:
     tier = Tier.parse(user.plan_tier)
     status = await platform.budget.status(user.id, tier)
@@ -239,7 +259,13 @@ async def _target(db: AsyncSession, user_id: uuid.UUID) -> User:
     return user
 
 
-@router.get("/users/{user_id}/tier", response_model=UserTier, summary="A user's plan tier, limits and usage")
+@router.get(
+    "/users/{user_id}/tier",
+    response_model=UserTier,
+    summary="A user's plan tier, limits and usage",
+    dependencies=[Depends(_tiers_on)],
+    include_in_schema=_TIER_ROUTES_IN_SCHEMA,
+)
 async def get_user_tier(
     user_id: uuid.UUID,
     _: User = Depends(_admin),
@@ -249,7 +275,13 @@ async def get_user_tier(
     return await _user_tier(await _target(db, user_id), platform)
 
 
-@router.put("/users/{user_id}/tier", response_model=UserTier, summary="Move a user to another plan tier")
+@router.put(
+    "/users/{user_id}/tier",
+    response_model=UserTier,
+    summary="Move a user to another plan tier",
+    dependencies=[Depends(_tiers_on)],
+    include_in_schema=_TIER_ROUTES_IN_SCHEMA,
+)
 async def set_user_tier(
     user_id: uuid.UUID,
     change: Annotated[TierChange, Body()],

@@ -225,7 +225,7 @@ class AuthService:
             user_id=user.id, token_hash=hash_token(raw_token), expires_at=expires_at
         )
         if self.mailer is None:
-            logger.warning("password reset requested but no mailer is configured: the link was not delivered")
+            logger.warning("password reset requested but no mailer is configured: the link was not delivered user=%s", user.id)
             return
         self.mailer.send(
             "password_reset", user.email, name=user.name, reset_url=links.password_reset_url(raw_token),

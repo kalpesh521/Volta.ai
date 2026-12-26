@@ -57,9 +57,9 @@ function useWidth<T extends HTMLElement>() {
 function statusText(point: CurvePoint): string {
   if (point.status === 'gap') return 'No readings in this hour'
   if (point.status === 'future') return 'Not yet'
-  if (point.inProgress) return 'In progress — average so far'
+  if (point.inProgress) return 'In progress, average so far'
   if (point.status === 'partial' && point.coverage !== null)
-    return `Partial — readings for ${Math.round(point.coverage * 100)}% of the hour`
+    return `Partial: readings for ${Math.round(point.coverage * 100)}% of the hour`
   return 'Full hour'
 }
 
@@ -307,7 +307,7 @@ export const PowerCurve = memo(function PowerCurve({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <label htmlFor="lf-hour" className="text-[12px] font-medium text-ink">
               {point.label}
-              {points[index + 1] ? `–${points[index + 1]!.label}` : ''}
+              {points[index + 1] ? `-${points[index + 1]!.label}` : ''}
             </label>
             <span className="text-[11px] text-mute" aria-live="polite">
               {statusText(point)}

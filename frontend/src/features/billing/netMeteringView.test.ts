@@ -50,7 +50,7 @@ describe('netMeteringView', () => {
     expect(view.coverage).toBe(
       `Meter data for 88 of 90 days, counted from ${calendarDate('2026-09-10')}; units banked before that are not known.`,
     )
-    expect(view.cycleLabel).toContain('–')
+    expect(view.cycleLabel).toContain(' to ')
   })
 
   it('says units were drawn when import is larger and the opening is known', () => {

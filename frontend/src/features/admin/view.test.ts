@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/api/errors'
-import { adminAccessOnError, flagLabel, formatValue, humanKey } from './view'
+import { adminAccessOnError, budgetEntries, flagLabel, formatValue, humanKey } from './view'
 
 describe('adminAccessOnError', () => {
   it('redirects only when the server says not signed in or not an admin', () => {
@@ -39,5 +39,23 @@ describe('formatValue', () => {
 
   it('humanises keys', () => {
     expect(humanKey('daily_tokens')).toBe('Daily tokens')
+  })
+})
+
+describe('budgetEntries', () => {
+  const budget = { enabled: true, daily_tokens: { free: 30000, plus: 200000 }, monthly_tokens: 600000 }
+
+  it('shows one limit, never a plan name, while plan tiers are hidden', () => {
+    const rows = budgetEntries(budget, false)
+    expect(rows).toEqual([
+      ['enabled', true],
+      ['daily_tokens', 30000],
+      ['monthly_tokens', 600000],
+    ])
+    expect(JSON.stringify(rows)).not.toContain('plus')
+  })
+
+  it('keeps the per-tier limits when plan tiers are on', () => {
+    expect(budgetEntries(budget, true)).toEqual(Object.entries(budget))
   })
 })

@@ -13,7 +13,9 @@ import { isGridDown } from '@/features/alerts/grid'
 import { SOURCE_LABEL, dataSources, onlineCount, type SourceState } from '@/features/alerts/health'
 import { useAlertFeed, useMarkAllRead, useNotificationSummary } from '@/features/alerts/prefsQueries'
 import { useNotificationMutations } from '@/features/alerts/queries'
+import { useSolarConnection } from '@/features/connection/queries'
 import { useEnergyProfile, useLiveEnergy } from '@/features/energy/queries'
+import { isDemoSource } from '@/features/energy/reported'
 import { hasGrid, systemKind } from '@/features/energy/systemView'
 import { formatTime } from '@/lib/dates'
 import { cn } from '@/lib/cn'
@@ -34,10 +36,13 @@ export default function AlertsPage() {
   const { data: summary } = useNotificationSummary()
   const { data: live } = useLiveEnergy()
   const { data: profile } = useEnergyProfile()
+  // A real inverter is judged against its own poll interval, not the simulator's.
+  const { data: connection } = useSolarConnection(!!live && !isDemoSource(live.data_source))
   const kind = systemKind(profile)
   const sources = dataSources(live, {
     batteryPresent: profile ? profile.battery_present : null,
     gridConnected: kind ? hasGrid(kind) : null,
+    pollIntervalS: connection?.poll_interval_s ?? null,
   })
   const { online, total } = onlineCount(sources)
   const unread = summary?.unread_alerts ?? 0
@@ -66,7 +71,7 @@ export default function AlertsPage() {
             to="/app/alerts/outage"
             className="rounded-[12px] border border-danger/40 bg-danger/10 px-4 py-3 text-[13px] text-ink hover:border-danger"
           >
-            Power cut in progress — see what your system can run →
+            Power cut in progress. See what your system can run →
           </Link>
         )}
         <div className="grid gap-[14px] sm:grid-cols-3">

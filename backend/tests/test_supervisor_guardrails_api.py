@@ -196,8 +196,8 @@ async def test_every_answer_reports_the_budget_and_is_charged_for_what_it_used(c
 
     used = first["meta"]["usage"]["total_tokens"]
     assert used == 180
-    assert first["budget"] == {
-        "tier": "free", "daily_limit": 1000, "remaining": 1000 - used,
+    assert first["budget"] == {  # no tier named: plan tiers are off by default
+        "daily_limit": 1000, "remaining": 1000 - used,
         "resets_in_seconds": first["budget"]["resets_in_seconds"], "degraded": False, "degraded_reason": None,
         "monthly": {  # the tenant's monthly budget (default 600,000 for free) is charged with the same tokens
             "limit": 600_000, "remaining": 600_000 - used,
@@ -236,7 +236,12 @@ async def test_reject_mode_answers_429_with_the_time_until_the_budget_resets(cli
 
 
 async def test_the_plus_tier_has_a_bigger_budget_than_free(client, db_session, fake_llm):
-    use_platform(AI_BUDGET_DAILY_TOKENS_FREE=100, AI_BUDGET_DAILY_TOKENS_PLUS=10_000, AI_BUDGET_EXHAUSTED_ACTION="reject")
+    use_platform(
+        PLAN_TIERS_ENABLED=True,
+        AI_BUDGET_DAILY_TOKENS_FREE=100,
+        AI_BUDGET_DAILY_TOKENS_PLUS=10_000,
+        AI_BUDGET_EXHAUSTED_ACTION="reject",
+    )
     email = "budget-plus@example.com"
     headers, _, _ = await _home(client, email)
     user = (await db_session.execute(select(User).where(User.email == email))).scalar_one()
@@ -249,7 +254,7 @@ async def test_the_plus_tier_has_a_bigger_budget_than_free(client, db_session, f
 
 
 async def test_an_unknown_tier_in_the_database_is_treated_as_free(client, db_session, fake_llm):
-    use_platform(AI_BUDGET_DAILY_TOKENS_FREE=1234)
+    use_platform(PLAN_TIERS_ENABLED=True, AI_BUDGET_DAILY_TOKENS_FREE=1234)
     email = "budget-weirdtier@example.com"
     headers, _, _ = await _home(client, email)
     user = (await db_session.execute(select(User).where(User.email == email))).scalar_one()
@@ -363,7 +368,8 @@ async def test_the_platform_status_shows_what_is_on(client, db_session, fake_llm
     assert prompts.PROMPT_VERSION_V5 in status["prompts"]["answer"]["registered"]
     assert {m["role"] for m in status["models"]} == {r.value for r in LLMRole}
     assert status["guard"]["mode"] == "enforce" and status["guard"]["classifier_enabled"] is False
-    assert status["budget"]["daily_tokens"]["free"] > 0 and status["stores"]["platform"] == "memory"
+    # Plan tiers are off by default: one daily limit for everyone, not one per tier.
+    assert status["budget"]["daily_tokens"] > 0 and status["stores"]["platform"] == "memory"
 
 
 # --- prompt registry ------------------------------------------------------------------------------

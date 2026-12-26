@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ConnectorProvider } from '@/api/endpoints/connectors'
 import {
   capabilityRows,
+  testSuccessText,
   connectionRequest,
   isDemoConnection,
   needsReconnect,
@@ -49,6 +50,26 @@ describe('providerForBrand', () => {
 })
 
 describe('connectionRequest', () => {
+  it('leaves out an empty optional field without calling it missing', () => {
+    const growatt = {
+      provider: 'growatt',
+      label: 'Growatt',
+      min_poll_interval_s: 360,
+      supports_polling: true,
+      available: true,
+      note: null,
+      fields: [
+        { name: 'token', label: 'API token', secret: true, help: null, required: true },
+        { name: 'plant_id', label: 'Plant ID', secret: false, help: null, required: false },
+      ],
+    }
+    expect(connectionRequest(growatt, { token: 't', plant_id: ' ' })).toEqual({
+      ok: true,
+      body: { provider: 'growatt', credentials: { token: 't' } },
+    })
+    expect(connectionRequest(growatt, { plant_id: '7' })).toEqual({ ok: false, missing: ['API token'] })
+  })
+
   it('sends only the chosen provider’s fields, trimmed', () => {
     const result = connectionRequest(PROVIDERS[0]!, { site_id: ' 123 ', api_key: 'k', other: 'leak' })
     expect(result).toEqual({
@@ -95,6 +116,39 @@ describe('capabilityRows', () => {
       'Grid voltage:false',
     ])
     expect(capabilityRows(null)).toEqual([])
+  })
+
+  it('calls a missing load, grid or battery power estimated, and the rest not reported', () => {
+    const rows = capabilityRows({
+      solar: true,
+      load: false,
+      grid: false,
+      battery_power: false,
+      battery_soc: false,
+      battery_soh: false,
+      lifetime_counters: false,
+      grid_voltage: false,
+    })
+    expect(Object.fromEntries(rows.map((r) => [r.key, r.status]))).toEqual({
+      solar: 'reported',
+      load: 'estimated',
+      grid: 'estimated',
+      battery_power: 'estimated',
+      battery_soc: 'missing',
+      battery_soh: 'missing',
+      lifetime_counters: 'missing',
+      grid_voltage: 'missing',
+    })
+  })
+})
+
+describe('testSuccessText', () => {
+  it('only claims to list what the inverter reports when there are capabilities', () => {
+    expect(testSuccessText('solaredge', { solar: true })).toBe(
+      'Connected. Here is what your inverter reports',
+    )
+    expect(testSuccessText('webhook', null)).toMatch(/^Ready\. Save to get your private webhook address/)
+    expect(testSuccessText('fronius', null)).not.toMatch(/here is what/)
   })
 })
 

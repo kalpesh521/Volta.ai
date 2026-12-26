@@ -9,10 +9,12 @@
 export type CardKind =
   | 'forecast'
   | 'capture'
+  | 'inverter'
   | 'twin'
   | 'battery'
   | 'bill'
   | 'suryaa'
+  | 'aiApps'
   | 'schedule'
   | 'rule'
   | 'alert'
@@ -58,6 +60,12 @@ export const storyContent: StoryCopy = {
       body: 'Volta reads your panels, inverter, battery and meter every few seconds, and shows you how fresh the data is.',
     },
     {
+      id: 'inverter',
+      label: 'Connect your inverter',
+      headline: 'Works with your inverter.',
+      body: 'Connect SolarEdge, Fronius or Growatt, or send readings from any device through a private webhook. Huawei FusionSolar is coming soon. No inverter linked yet? Start on demo data.',
+    },
+    {
       id: 'twin',
       label: 'Digital twin',
       headline: 'A living copy of your home.',
@@ -80,6 +88,12 @@ export const storyContent: StoryCopy = {
       label: 'Ask Suryaa',
       headline: 'Ask anything. Get the numbers.',
       body: 'Suryaa answers from your own data and your own documents. It explains the numbers and shows where they came from.',
+    },
+    {
+      id: 'aiApps',
+      label: 'Use from your AI apps',
+      headline: 'Ask Volta from your AI apps.',
+      body: 'Ask your favourite AI assistant about your home, the way you ask a friend. Through MCP it reads your live solar, battery and bills, and anything it wants to switch waits for your yes in Volta.',
     },
     {
       id: 'schedule',
@@ -127,10 +141,21 @@ export const storyContent: StoryCopy = {
 export type ConsentKey = 'installer' | 'memory' | 'share'
 export type RuleBlockKey = 'when' | 'if' | 'then' | 'limits'
 export type Channel = { name: string; live: boolean }
+/** How a value reached the screen: read from the inverter, calculated from other readings, or not sent at all. */
+export type ReadingQuality = 'measured' | 'estimated' | 'missing'
+export type AiAppScope = 'energy' | 'documents' | 'actions'
 
 type StoryCardsCopy = {
   forecast: { title: string; place: string; tomorrow: string; battery: string }
   capture: { title: string; live: string; solar: string; home: string; export: string; footnote: string }
+  inverter: {
+    title: string
+    status: string
+    brands: string[]
+    webhook: string
+    readings: { label: string; value: string; quality: ReadingQuality; note: string }[]
+    footnote: string
+  }
   twin: {
     title: string
     balanceTitle: string
@@ -149,6 +174,24 @@ type StoryCardsCopy = {
     headline: string
     rows: { label: string; text: string; accent: boolean }[]
     sources: string[]
+  }
+  aiApps: {
+    appName: string
+    linked: string
+    question: string
+    thinking: string
+    toolDone: string
+    answer: string
+    answerStats: { label: string; value: string }[]
+    scopes: { key: AiAppScope; label: string }[]
+    pendingLabel: string
+    pendingText: string
+    pendingFrom: string
+    confirm: string
+    decline: string
+    confirmed: string
+    declined: string
+    footnote: string
   }
   schedule: {
     title: string
@@ -195,6 +238,18 @@ export const storyCardsContent: StoryCardsCopy = {
     export: 'Export',
     footnote: 'Inverter, battery, meter and 6 smart plugs',
   },
+  inverter: {
+    title: 'Your solar system',
+    status: 'Connected',
+    brands: ['SolarEdge', 'Fronius', 'Growatt', 'Huawei FusionSolar · soon'],
+    webhook: 'Any device · private webhook',
+    readings: [
+      { label: 'Solar', value: '4.82 kW', quality: 'measured', note: 'from your inverter' },
+      { label: 'Home', value: '2.10 kW', quality: 'estimated', note: 'estimated' },
+      { label: 'Battery level', value: '—', quality: 'missing', note: 'not reported' },
+    ],
+    footnote: 'Volta never fills in a number your inverter didn’t send.',
+  },
   twin: {
     title: 'Your digital twin',
     balanceTitle: 'Energy balance',
@@ -216,7 +271,7 @@ export const storyCardsContent: StoryCardsCopy = {
     fields: [
       { label: 'Imported', amount: '64 kWh', confidence: 99 },
       { label: 'Exported', amount: '182 kWh', confidence: 97 },
-      { label: 'Billing period', amount: 'Oct 12 – Nov 11', confidence: 64 },
+      { label: 'Billing period', amount: 'Oct 12 to Nov 11', confidence: 64 },
     ],
     confirm: 'confirm',
     matches: 'Bill matches your meter',
@@ -230,6 +285,32 @@ export const storyCardsContent: StoryCardsCopy = {
       { label: 'Worth', text: '~₹18 a day', accent: true },
     ],
     sources: ['Bill · Nov · p.1', 'Data 14:32 · high'],
+  },
+  aiApps: {
+    appName: 'Your AI app',
+    linked: 'Linked to Volta · My home',
+    question: 'Should I run the washer now?',
+    thinking: 'Checking your Volta home…',
+    toolDone: 'Read live energy from Volta',
+    answer: 'Yes. Your panels are making more than the house uses, so the washer runs on free sunshine.',
+    answerStats: [
+      { label: 'Solar', value: '4.8 kW' },
+      { label: 'Spare', value: '2.1 kW' },
+      { label: 'Battery', value: '72%' },
+    ],
+    scopes: [
+      { key: 'energy', label: 'Reads energy' },
+      { key: 'documents', label: 'Reads your bills' },
+      { key: 'actions', label: 'Switching asks you first' },
+    ],
+    pendingLabel: 'Waiting for you in Volta',
+    pendingText: 'Start the washer now?',
+    pendingFrom: 'Asked by your AI app',
+    confirm: 'Confirm',
+    decline: 'Decline',
+    confirmed: 'Confirmed by you. Washer started.',
+    declined: 'Declined. Nothing switched.',
+    footnote: 'Disconnect an app any time. It loses access immediately.',
   },
   schedule: {
     title: 'Best time to run',
@@ -302,6 +383,8 @@ export type ApplianceKey = 'geyser' | 'washer' | 'ev' | 'fridge'
 
 type SceneCopy = {
   heroChips: { forecast: string; battery: string }
+  connectors: { brands: string[]; webhook: string; hub: string }
+  aiApps: { ask: string; waits: string; hub: string; hubNote: string; agent: string; sources: string[] }
   twinLabel: string
   homeLabel: string
   charging: string
@@ -324,6 +407,26 @@ type SceneCopy = {
 
 export const sceneContent: SceneCopy = {
   heroChips: { forecast: 'Tomorrow', battery: 'Battery' },
+  connectors: {
+    brands: ['SolarEdge', 'Fronius', 'Growatt', 'Huawei · soon'],
+    webhook: 'Webhook',
+    hub: 'Live readings',
+  },
+  aiApps: {
+    ask: '“How much solar today?”',
+    waits: 'Device actions wait for you',
+    hub: 'MCP',
+    hubNote: 'Volta connector',
+    agent: 'Your AI assistant',
+    // One chip per group of tools Volta's MCP server really offers (backend/app/mcp_server/server.py).
+    sources: [
+      'Live solar & grid',
+      'Battery',
+      'Bills & documents',
+      'Daily & hourly kWh',
+      'Devices · you confirm',
+    ],
+  },
   twinLabel: 'Your digital twin',
   homeLabel: 'Your home',
   charging: 'charging +1.2 kW',
@@ -341,7 +444,7 @@ export const sceneContent: SceneCopy = {
     fields: [
       { label: 'Units imported', amount: '64 kWh' },
       { label: 'Units exported', amount: '182 kWh' },
-      { label: 'Billing period', amount: 'Oct 12 – Nov 11' },
+      { label: 'Billing period', amount: 'Oct 12 to Nov 11' },
     ],
     extracting: 'Extracting fields',
     found: '3 found',
@@ -369,7 +472,8 @@ export const numbersContent: NumbersCopy = {
   note: 'Example figures, illustrative.',
 }
 
-export type FeatureKey = 'flow' | 'suryaa' | 'forecast' | 'bills' | 'automation' | 'alerts'
+export type FeatureKey =
+  'flow' | 'suryaa' | 'forecast' | 'bills' | 'automation' | 'alerts' | 'inverters' | 'aiApps'
 export type Feature = {
   key: FeatureKey
   title: string
@@ -430,6 +534,18 @@ export const featuresContent: FeaturesCopy = {
       body: 'Under-performing panels, inverter faults and quiet sensors, explained.',
       span: 'wide',
     },
+    {
+      key: 'inverters',
+      title: 'Works with your inverter.',
+      body: 'SolarEdge, Fronius, Growatt, or any device through a private webhook, with Huawei FusionSolar coming soon. Missing values say “not reported”, never a made-up number.',
+      span: 'wide',
+    },
+    {
+      key: 'aiApps',
+      title: 'Ask from your AI apps.',
+      body: 'AI assistants that support MCP can read your home’s data. Device actions still wait for you in Volta.',
+      span: 'base',
+    },
   ],
   flowLabels: { solar: 'Solar', battery: 'Battery', home: 'Home', grid: 'Grid' },
   suryaaQuestions: [
@@ -476,7 +592,7 @@ export const faqContent: FaqCopy = {
     },
     {
       q: 'Which inverters are supported?',
-      a: 'Volta works with leading inverter brands sold in India and is adding more. During setup we check your model and tell you exactly what we can read.',
+      a: 'Volta connects to SolarEdge, Fronius and Growatt, and any other device can send readings through a private webhook. Huawei FusionSolar is coming soon. Until you connect one, your home runs on demo data. If your inverter doesn’t report a value, Volta shows “not reported” and marks calculated values as estimated, instead of guessing.',
     },
     {
       q: 'What if the internet goes down?',
@@ -489,6 +605,10 @@ export const faqContent: FaqCopy = {
     {
       q: 'Does it work without a battery?',
       a: 'Yes. On-grid homes get live monitoring, answers, forecasts, bill checks and appliance timing. Backup features appear when a battery is present.',
+    },
+    {
+      q: 'Can I use Volta from my own AI assistant?',
+      a: 'Yes. AI apps that support the Model Context Protocol (MCP) can sign in to Volta for one home you choose. Reading your energy data is on by default; asking to switch a device is a separate permission, and even then nothing switches until you confirm it in Volta. You can disconnect an app any time.',
     },
     {
       q: 'How accurate are the savings numbers?',
@@ -529,7 +649,6 @@ export const footerContent: FooterCopy = {
         { label: 'How it works', href: '/how-it-works' },
         { label: 'AI assistant (Suryaa)', href: '/suryaa' },
         { label: 'Safety & privacy', href: '/safety' },
-        { label: 'Pricing', href: '/pricing' },
       ],
     },
     {
@@ -541,9 +660,7 @@ export const footerContent: FooterCopy = {
     },
     {
       title: 'Your data',
-      links: [
-        { label: 'Data deletion', href: '/contact?topic=privacy' },
-      ],
+      links: [{ label: 'Data deletion', href: '/contact?topic=privacy' }],
     },
   ],
 }

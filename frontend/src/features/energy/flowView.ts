@@ -375,7 +375,7 @@ export function solarPercentOfCapacity(
  * "62% of your 4.0 kWp array" plus context: heat, dust and inverter losses keep a healthy array near 75–80% of its
  * nameplate even at a clear noon, so 62% is not a fault.
  */
-export const TYPICAL_PEAK_SHARE = '75–80%'
+export const TYPICAL_PEAK_SHARE = '75 to 80%'
 export function solarShareText(percent: number, capacityKwp: number): string {
   return `${Math.round(percent)}% of your ${capacityKwp.toFixed(1)} kWp array (a clear-sky peak is typically ${TYPICAL_PEAK_SHARE})`
 }

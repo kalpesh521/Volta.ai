@@ -7,8 +7,10 @@ more class with the same method and one more branch in `resolved_provider_name`.
 
 * The calls are synchronous: they run inside the Celery worker, never on the API's event loop.
 * A key is read from settings and sent only in the `Authorization` header. It is never logged and never put in an error.
-* The console provider prints the whole message, links included. That is the point in development (the password-reset link
-  appears in the worker log) and a leak anywhere else, so production refuses it: `resolved_provider_name` returns "" there.
+* The console provider logs the message with the recipient masked and every `token=` value in a link replaced by
+  `[redacted]`: a reset or verification token in a log lets anyone who reads the log take over the account. A developer who
+  really needs the working link locally sets `EMAIL_CONSOLE_SHOW_LINKS=true` (off by default). Production refuses both the
+  console provider (`resolved_provider_name` returns "" there) and that switch.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from app.modules.mail.message import (
     EmailMessage,
     PermanentEmailError,
     RecoverableEmailError,
+    mask_address,
     split_address,
 )
 
@@ -33,6 +36,14 @@ RESEND_URL = "https://api.resend.com/emails"
 SENDGRID_URL = "https://api.sendgrid.com/v3/mail/send"
 _RETRY_STATUSES = frozenset({408, 425, 429})
 _TAG_VALUE = re.compile(r"[^A-Za-z0-9_-]")
+# The one-time secret in a reset, verification or unsubscribe link travels as `?token=...`.
+_LINK_TOKEN = re.compile(r"([?&]token=)[^&\s\"'<>]+", re.IGNORECASE)
+REDACTED = "[redacted]"
+
+
+def redact_link_tokens(text: str) -> str:
+    """Replace the value of every `token=` query parameter, so a logged message carries no usable link."""
+    return _LINK_TOKEN.sub(lambda m: m.group(1) + REDACTED, text)
 
 
 class EmailProvider(Protocol):
@@ -121,16 +132,30 @@ class SendGridProvider:
 
 
 class ConsoleProvider:
-    """Development only: writes the message to the log instead of sending it."""
+    """
+    Development only: writes the message to the log instead of sending it.
+
+    The recipient is masked and link tokens are redacted unless `show_links` is set (EMAIL_CONSOLE_SHOW_LINKS, refused in
+    production).
+    """
 
     name = "console"
 
+    def __init__(self, *, show_links: bool = False) -> None:
+        self._show_links = show_links
+
     def send(self, message: EmailMessage) -> str:
+        body = message.text if self._show_links else redact_link_tokens(message.text)
         console_logger.warning(
             "EMAIL (console provider, nothing was sent)\nTo: %s\nSubject: %s\nCategory: %s\n\n%s",
-            message.to, message.subject, message.category, message.text,
+            mask_address(message.to), message.subject, message.category, body,
         )
         return "console"
+
+
+def console_links_allowed(config: Settings) -> bool:
+    """EMAIL_CONSOLE_SHOW_LINKS, never honoured in production."""
+    return bool(config.EMAIL_CONSOLE_SHOW_LINKS) and config.ENVIRONMENT.strip().lower() != "production"
 
 
 def resolved_provider_name(config: Settings | None = None) -> str:
@@ -170,5 +195,5 @@ def build_provider(config: Settings | None = None, *, client: httpx.Client | Non
     if name == "sendgrid":
         return SendGridProvider(config.SENDGRID_API_KEY, config.EMAIL_FROM, reply_to=config.EMAIL_REPLY_TO, timeout=config.EMAIL_TIMEOUT_SECONDS, client=client)
     if name == "console":
-        return ConsoleProvider()
+        return ConsoleProvider(show_links=console_links_allowed(config))
     return None

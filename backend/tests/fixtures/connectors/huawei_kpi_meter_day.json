@@ -1,0 +1,26 @@
+{
+  "success": true,
+  "failCode": 0,
+  "data": [
+    {
+      "devId": 1000000047,
+      "sn": "SN1000000047",
+      "dataItemMap": {
+        "meter_status": 1.0,
+        "meter_u": 236.4,
+        "meter_i": 6.4,
+        "active_power": 1500.0,
+        "reactive_power": 120.0,
+        "power_factor": 0.99,
+        "grid_frequency": 50.01,
+        "active_cap": 2345.6,
+        "reverse_active_cap": 6543.2,
+        "run_state": 1
+      }
+    }
+  ],
+  "params": {
+    "currentTime": 1797835500000
+  },
+  "message": null
+}

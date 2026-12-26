@@ -53,8 +53,8 @@ export function connectionRequest(
   const missing: string[] = []
   for (const field of provider.fields) {
     const value = (values[field.name] ?? '').trim()
-    if (!value) missing.push(field.label)
-    else credentials[field.name] = value
+    if (value) credentials[field.name] = value
+    else if (field.required !== false) missing.push(field.label)
   }
   if (missing.length) return { ok: false, missing }
   return { ok: true, body: { provider: provider.provider, credentials } }
@@ -73,16 +73,50 @@ const CAPABILITY_LABEL: Record<keyof ConnectorCapabilities, string> = {
   grid_voltage: 'Grid voltage',
 }
 
-export type CapabilityRow = { key: keyof ConnectorCapabilities; label: string; reported: boolean }
+/**
+ * Power values the connector works out when the inverter leaves one out (solar + import + discharge = load + export +
+ * charge): such a value is still shown, as an estimate. Everything else the inverter does not report stays empty.
+ */
+const DERIVABLE: ReadonlySet<keyof ConnectorCapabilities> = new Set(['load', 'grid', 'battery_power'])
 
-/** "Solar ✓ Grid ✓ Battery level ✗ — not reported": one row per capability, in a fixed order. */
+/** reported: read from the inverter; estimated: worked out from its other readings; missing: left empty. */
+export type CapabilityStatus = 'reported' | 'estimated' | 'missing'
+
+export type CapabilityRow = {
+  key: keyof ConnectorCapabilities
+  label: string
+  reported: boolean
+  status: CapabilityStatus
+}
+
+export const CAPABILITY_NOTE: Record<Exclude<CapabilityStatus, 'reported'>, string> = {
+  estimated: 'estimated from your other readings',
+  missing: 'not reported',
+}
+
+/** "Solar ✓ Home use ≈ estimated Battery level ✗ not reported": one row per capability, in a fixed order. */
 export function capabilityRows(capabilities: ConnectorCapabilities | null | undefined): CapabilityRow[] {
   if (!capabilities) return []
-  return (Object.keys(CAPABILITY_LABEL) as (keyof ConnectorCapabilities)[]).map((key) => ({
-    key,
-    label: CAPABILITY_LABEL[key],
-    reported: capabilities[key] === true,
-  }))
+  return (Object.keys(CAPABILITY_LABEL) as (keyof ConnectorCapabilities)[]).map((key) => {
+    const reported = capabilities[key] === true
+    return {
+      key,
+      label: CAPABILITY_LABEL[key],
+      reported,
+      status: reported ? 'reported' : DERIVABLE.has(key) ? 'estimated' : 'missing',
+    }
+  })
+}
+
+/**
+ * The heading of a successful "Test connection". Only claim to list what the inverter reports when the test returned
+ * capabilities: a webhook has no data until the device's first push.
+ */
+export function testSuccessText(provider: string | null | undefined, capabilities: unknown): string {
+  if (capabilities) return 'Connected. Here is what your inverter reports'
+  if (provider === 'webhook')
+    return 'Ready. Save to get your private webhook address; what your device reports appears here after its first reading.'
+  return 'Connected. What your inverter reports appears here after its first reading.'
 }
 
 // --- status ---------------------------------------------------------------------------------------------------------

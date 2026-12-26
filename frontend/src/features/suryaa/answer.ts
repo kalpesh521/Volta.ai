@@ -1,4 +1,5 @@
 import type { AnswerBody, SupervisorResponse } from '@/api/endpoints/assistant'
+import { plainDashes } from '@/lib/plainText'
 
 /**
  * The answer contract as the server sends it now. `api/endpoints/assistant.ts` still has the older shape, so the extra
@@ -23,10 +24,13 @@ export type SuryaaResponse = Omit<SupervisorResponse, 'answer' | 'route'> & {
 const FORMATS: AnswerFormat[] = ['chat', 'fact', 'advice', 'plan', 'action', 'document']
 
 /** Wording that says nothing: never shown as an impact chip. */
-const BOILERPLATE = /^(?:informational only|none|not enough data to estimate|no significant impact expected|n\/a)\b/i
+const BOILERPLATE =
+  /^(?:informational only|none|not enough data to estimate|no significant impact expected|n\/a)\b/i
 
-const clean = (text: string | null | undefined) => (text ?? '').trim()
-const same = (a: string, b: string) => a.replace(/\W+/g, ' ').trim().toLowerCase() === b.replace(/\W+/g, ' ').trim().toLowerCase()
+/** Trimmed, with em/en dashes from generated text rewritten as a person would write them. */
+const clean = (text: string | null | undefined) => plainDashes((text ?? '').trim())
+const same = (a: string, b: string) =>
+  a.replace(/\W+/g, ' ').trim().toLowerCase() === b.replace(/\W+/g, ' ').trim().toLowerCase()
 
 export type AnswerView = {
   format: AnswerFormat
@@ -46,7 +50,7 @@ export type AnswerView = {
 }
 
 const confidenceNote = (confidence: SupervisorResponse['confidence']) =>
-  confidence === 'low' ? 'Low confidence — check before acting' : confidence === 'medium' ? 'Estimate' : null
+  confidence === 'low' ? 'Low confidence, check before acting' : confidence === 'medium' ? 'Estimate' : null
 
 export function toView(response: SuryaaResponse): AnswerView {
   const answer = response.answer
@@ -81,7 +85,9 @@ export function toView(response: SuryaaResponse): AnswerView {
     if (format !== 'action') todo = notSummary(recommendation) ? recommendation : ''
   }
   const impact =
-    (format === 'advice' || format === 'plan') && impactText && !BOILERPLATE.test(impactText) ? impactText : ''
+    (format === 'advice' || format === 'plan') && impactText && !BOILERPLATE.test(impactText)
+      ? impactText
+      : ''
 
   return {
     format,

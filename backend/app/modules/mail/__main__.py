@@ -45,7 +45,7 @@ def status() -> int:
     if not name:
         problems.append("email is off: password reset, verification, alert and report emails will not be sent")
     if name == "console":
-        problems.append("console provider: messages are printed to the log, not sent")
+        problems.append("console provider: messages are written to the log (link tokens redacted), not sent")
     if sender.endswith("@localhost") or not sender:
         problems.append("EMAIL_FROM is still the placeholder: set an address on a domain verified with the provider")
     if settings.ENVIRONMENT.strip().lower() == "production":

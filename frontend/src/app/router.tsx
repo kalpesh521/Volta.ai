@@ -1,7 +1,9 @@
 import { createBrowserRouter, redirect, type RouteObject } from 'react-router'
 import { RedirectIfAuthed, RequireAdmin, RequireAuth, RequireOnboarded } from '@/features/auth/guards'
 import { LEGACY_BILLS_REDIRECT } from '@/features/documents/library'
+import { PLAN_TIERS_ENABLED } from '@/lib/features'
 import { RouteError } from './RouteError'
+import { scrollOnNavigate } from './scrollOnNavigate'
 
 const page = (load: () => Promise<{ default: React.ComponentType }>): Pick<RouteObject, 'lazy'> => ({
   lazy: async () => ({ Component: (await load()).default }),
@@ -30,11 +32,16 @@ export const router = createBrowserRouter([
     ...page(() => import('@/features/marketing/pages/InstallersPage')),
     errorElement: <RouteError />,
   },
-  {
-    path: '/pricing',
-    ...page(() => import('@/features/marketing/pages/PricingPage')),
-    errorElement: <RouteError />,
-  },
+  // Plan tiers are hidden until the plans are decided: without the flag /pricing is an unknown path (Not Found).
+  ...(PLAN_TIERS_ENABLED
+    ? [
+        {
+          path: '/pricing',
+          ...page(() => import('@/features/marketing/pages/PricingPage')),
+          errorElement: <RouteError />,
+        },
+      ]
+    : []),
   {
     errorElement: <RouteError />,
     children: [
@@ -112,3 +119,5 @@ export const router = createBrowserRouter([
     ],
   },
 ])
+
+scrollOnNavigate(router)

@@ -15,7 +15,7 @@ export const isReported = (value: number | null | undefined): value is number =>
 export const percentOrDash = (value: number | null | undefined) =>
   isReported(value) ? `${Math.round(value)}%` : NOT_REPORTED_DASH
 
-/** The quality of one dotted field ("battery.soc_percent"); a null value always counts as missing. */
+/** The quality of one field ("battery_soc_percent"); a null value always counts as missing. */
 export function fieldQuality(
   live: Pick<LiveEnergy, 'field_quality'> | null | undefined,
   path: string,

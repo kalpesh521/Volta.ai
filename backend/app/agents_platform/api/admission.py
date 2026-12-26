@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 
 from app.agents_platform.api.schemas import BudgetOut, MonthlyBudgetOut
 from app.agents_platform.budgets.service import MONTHLY, BudgetStatus, Reservation
-from app.agents_platform.budgets.tiers import Tier
+from app.agents_platform.budgets.tiers import Tier, tiers_enabled, user_tier
 from app.agents_platform.platform import Platform
 from app.agents_platform.registry.flags import LLM_FLAG, FlagSnapshot
 from app.core.exceptions import AppError
@@ -71,7 +71,7 @@ async def admit(user: User, platform: Platform) -> Admission:
             retry_after=wait,
         )
 
-    tier = Tier.parse(user.plan_tier)
+    tier = user_tier(user.plan_tier, settings)  # the same tier for everyone while plan tiers are off
     flags = await platform.flags.snapshot()
     degraded: str | None = None
     if not flags.llm_enabled:
@@ -142,7 +142,7 @@ async def settle_and_report(
         return None
     await platform.budget.settle(user_id, admission.tier, status.reservation, used_tokens)
     return BudgetOut(
-        tier=admission.tier.value,
+        tier=admission.tier.value if tiers_enabled(platform.settings) else None,  # no tier named while tiers are off
         daily_limit=status.limit,
         remaining=max(0, status.remaining - used_tokens),
         resets_in_seconds=status.seconds_until_reset,

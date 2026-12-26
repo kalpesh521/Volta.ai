@@ -1,0 +1,26 @@
+{
+  "data": {
+    "serialNum": "NHB1234567",
+    "status": 1,
+    "time": "2026-12-19 10:10:12",
+    "pac": "800.0",
+    "vacr": 236.1,
+    "temp1": 41.2,
+    "epv1Total": 7810.2,
+    "eacTotal": 15020.1,
+    "ppv": "0",
+    "pacToLocalLoad": "1300.0",
+    "pacToUserTotal": "500.0",
+    "pacToGridTotal": "0",
+    "bdc1ChargePower": "0",
+    "bdc1DischargePower": "800",
+    "bmsSoc": "41",
+    "epvTotal": "15240.0",
+    "elocalLoadTotal": "9880.1",
+    "etoUserTotal": "2346.0",
+    "etoGridTotal": "6543.2",
+    "fac": "49.98"
+  },
+  "error_code": 0,
+  "error_msg": ""
+}

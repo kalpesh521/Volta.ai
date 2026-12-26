@@ -58,7 +58,7 @@ export function netMeteringView(data: NetMetering): NetMeteringView {
   return {
     kind: 'bank',
     bankedNow: formatNumber(data.banked_kwh_now, 1),
-    cycleLabel: `This cycle: ${shortDate(data.cycle.start)} – ${shortDate(data.cycle.end)}`,
+    cycleLabel: `This cycle: ${shortDate(data.cycle.start)} to ${shortDate(data.cycle.end)}`,
     rows: [
       { label: 'Imported this cycle', value: formatUnits(cycle.import_kwh) },
       { label: 'Exported this cycle', value: formatUnits(cycle.export_kwh) },

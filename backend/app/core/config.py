@@ -236,9 +236,12 @@ class Settings(BaseSettings):
     # address verification, critical alerts, a rule's "email me" action and the weekly and monthly report.
     # Celery broker defaults to RABBITMQ_URL. Queue: suryaa.notifications.
     CELERY_BROKER_URL: str = ""
-    # "resend", "sendgrid" or "console" (development only: prints the message, links included, to the worker log).
+    # "resend", "sendgrid" or "console" (development only: logs the message to the worker log, link tokens redacted).
     # Empty picks whichever provider has a key; with no key, email is off and nothing is queued.
     EMAIL_PROVIDER: str = ""
+    # Console provider only: log reset/verification links with their token. Off by default (tokens are redacted); the
+    # API refuses to start with it on in production and the console provider is never used there.
+    EMAIL_CONSOLE_SHOW_LINKS: bool = False
     RESEND_API_KEY: str = ""
     SENDGRID_API_KEY: str = ""
     # The sender must belong to a domain verified with the provider (SPF and DKIM), or the provider rejects the message.
@@ -358,6 +361,17 @@ class Settings(BaseSettings):
     # Fronius is polled on an address the user types. Off: private (LAN) addresses are refused, so a user cannot point
     # the backend at its own network. On only when the backend itself runs on the customer's LAN (self-hosted).
     CONNECTOR_ALLOW_PRIVATE_HOSTS: bool = False
+    # Pushes accepted per webhook token (the per-IP RATE_LIMIT_INGEST applies as well). Keyed by a short hash of the
+    # token, never the token itself.
+    CONNECTOR_WEBHOOK_RATE_LIMIT: str = "60/minute"
+    # Saving a connection looks up the home's IANA timezone from its onboarding location (Open-Meteo geocoding, no
+    # key). Empty URL: no lookup, the home uses CONNECTOR_DEFAULT_TIMEZONE. The lookup never blocks a save: on a
+    # timeout or failure the default is stored.
+    CONNECTOR_GEOCODING_URL: str = "https://geocoding-api.open-meteo.com/v1/search"
+    CONNECTOR_GEOCODING_TIMEOUT_SECONDS: float = 3.0
+    CONNECTOR_DEFAULT_TIMEZONE: str = "Asia/Kolkata"
+    # How often the worker refreshes the volta_connector_connections gauge (one GROUP BY query).
+    CONNECTOR_GAUGE_REFRESH_SECONDS: float = 60.0
 
 
 @lru_cache

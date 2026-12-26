@@ -288,8 +288,10 @@ def test_prompt_versions_are_the_registry_defaults_unless_overridden_and_a_typo_
 
 
 def test_budgets_disabled_or_unreserved_warn_and_the_numbers_are_shown():
-    ok = check_budgets(ai())
-    assert ok.status is Status.PASS and "30,000" in ok.detail and "200,000" in ok.detail
+    ok = check_budgets(ai())  # plan tiers off by default: one budget for everyone, no plus limit shown
+    assert ok.status is Status.PASS and "30,000" in ok.detail and "200,000" not in ok.detail
+    tiered = check_budgets(ai(PLAN_TIERS_ENABLED=True))
+    assert "30,000" in tiered.detail and "200,000" in tiered.detail
     assert check_budgets(ai(AI_BUDGET_ENABLED=False)).status is Status.WARN
     assert check_budgets(ai(AI_BUDGET_RESERVE_TOKENS=0)).status is Status.WARN
 

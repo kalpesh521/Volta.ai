@@ -1,0 +1,17 @@
+{
+  "data": {
+    "count": 2,
+    "plants": [
+      {
+        "plant_id": 1356789,
+        "name": "Home"
+      },
+      {
+        "plant_id": 1356790,
+        "name": "Farm"
+      }
+    ]
+  },
+  "error_code": 0,
+  "error_msg": ""
+}

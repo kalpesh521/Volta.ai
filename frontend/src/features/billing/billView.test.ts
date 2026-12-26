@@ -34,7 +34,7 @@ describe('bill tiles', () => {
     expect(keyTodWindow(grid)).toBeNull()
     const solar = { label: 'Solar hours', start: '09:00', end: '17:00', adjust_inr_per_kwh: -0.8 }
     const peak = { label: 'Peak', start: '18:00', end: '22:00', adjust_inr_per_kwh: 1.5 }
-    expect(keyTodWindow({ ...grid, tod_windows: [solar, peak] })).toMatchObject({ title: 'Peak window', window: '18:00 – 22:00' })
+    expect(keyTodWindow({ ...grid, tod_windows: [solar, peak] })).toMatchObject({ title: 'Peak window', window: '18:00 to 22:00' })
     expect(keyTodWindow({ ...grid, tod_windows: [solar] })).toMatchObject({ title: 'Discount window', footer: 'Solar hours: −₹0.80/unit' })
   })
 

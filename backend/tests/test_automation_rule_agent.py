@@ -361,7 +361,8 @@ class GraphHarness:
     def __init__(self, *, tier: Tier = Tier.PLUS, plus_only: str = "") -> None:
         self.agents = default_stub_agents()
         self.llm = ScriptedLLM()
-        settings = AISettings(_env_file=None, AI_PLUS_ONLY_AGENTS=plus_only)
+        # Plan tiers on, so `plus_only` takes effect (with them off, the default, nothing is Plus-only).
+        settings = AISettings(_env_file=None, PLAN_TIERS_ENABLED=True, AI_PLUS_ONLY_AGENTS=plus_only)
         from app.agents_platform.registry.entitlements import Entitlements
 
         self.runtime = SupervisorRuntime(
@@ -427,7 +428,8 @@ async def test_when_configured_plus_only_a_free_user_gets_fixed_wording_and_the_
 
 
 def test_a_deployment_can_name_the_agent_in_the_plus_only_list():
-    assert EntitlementRules.from_settings(AISettings(_env_file=None, AI_PLUS_ONLY_AGENTS="optimizer,automation_rule")).plus_only == {
+    configured = AISettings(_env_file=None, PLAN_TIERS_ENABLED=True, AI_PLUS_ONLY_AGENTS="optimizer,automation_rule")
+    assert EntitlementRules.from_settings(configured).plus_only == {
         AgentName.OPTIMIZER, AgentName.AUTOMATION_RULE
     }
 
@@ -784,7 +786,7 @@ async def test_over_http_a_grey_zone_rule_request_is_refused_before_any_model_is
 async def test_over_http_the_plan_tier_rule_applies_when_the_deployment_configures_it(client, http_llm, db_session):
     fake = http_llm(draft(battery_rule()))
     app.dependency_overrides[get_platform] = lambda: build_platform(
-        AISettings(_env_file=None, AI_PLUS_ONLY_AGENTS="automation_rule")
+        AISettings(_env_file=None, PLAN_TIERS_ENABLED=True, AI_PLUS_ONLY_AGENTS="automation_rule")
     )
     free = await home_with_history(client, "rule-http-free@example.com")
     plus = await home_with_history(client, "rule-http-plus@example.com")

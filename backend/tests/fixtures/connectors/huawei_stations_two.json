@@ -1,0 +1,24 @@
+{
+  "success": true,
+  "failCode": 0,
+  "data": {
+    "list": [
+      {
+        "plantCode": "NE=33554792",
+        "plantName": "Home"
+      },
+      {
+        "plantCode": "NE=33554793",
+        "plantName": "Office"
+      }
+    ],
+    "pageCount": 1,
+    "pageNo": 1,
+    "pageSize": 100,
+    "total": 2
+  },
+  "params": {
+    "currentTime": 1797835500000
+  },
+  "message": null
+}

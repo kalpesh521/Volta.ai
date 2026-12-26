@@ -1,0 +1,27 @@
+{
+  "success": true,
+  "failCode": 0,
+  "data": [
+    {
+      "devId": 1000000039,
+      "sn": "SN1000000039",
+      "dataItemMap": {
+        "battery_status": 2.0,
+        "max_charge_power": 5000.0,
+        "max_discharge_power": 5000.0,
+        "ch_discharge_power": 1000.0,
+        "busbar_u": 410.2,
+        "battery_soc": 64.0,
+        "battery_soh": 0.0,
+        "ch_discharge_model": 4.0,
+        "charge_cap": 900.1,
+        "discharge_cap": 850.3,
+        "run_state": 1
+      }
+    }
+  ],
+  "params": {
+    "currentTime": 1797835500000
+  },
+  "message": null
+}

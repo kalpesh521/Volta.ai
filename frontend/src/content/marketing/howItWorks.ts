@@ -144,7 +144,7 @@ export const howItWorksContent: HowItWorksCopy = {
       { key: 'panels', label: 'Your solar panels', detail: '12 × Monocrystalline · Pune' },
       { key: 'inverter', label: 'Your inverter', detail: 'Growatt · 5 kW Hybrid' },
       { key: 'battery', label: 'Battery & backup', detail: '10 kWh · reserve 20%' },
-      { key: 'tariff', label: 'Grid & tariff', detail: '₹8.50/unit · ToD peak 18:00–22:00' },
+      { key: 'tariff', label: 'Grid & tariff', detail: '₹8.50/unit · ToD peak 18:00 to 22:00' },
     ],
     appliancesLabel: 'Your appliances',
     appliances: [
@@ -154,7 +154,7 @@ export const howItWorksContent: HowItWorksCopy = {
       { name: 'EV charger', critical: false },
       { name: 'Fridge', critical: true },
     ],
-    criticalLabel: 'Critical — never auto-off',
+    criticalLabel: 'Critical, never auto-off',
     editLabel: 'Edit',
     cta: 'Start monitoring',
   },
@@ -181,7 +181,7 @@ export const howItWorksContent: HowItWorksCopy = {
       key: 'battery',
       title: 'Battery & backup',
       onlyFor: 'Off-grid and Hybrid only',
-      fields: ['Battery capacity in kWh', 'Backup needed: ~2 h, ~4 h, 8 h+', 'Minimum reserve 5–50%'],
+      fields: ['Battery capacity in kWh', 'Backup needed: ~2 h, ~4 h, 8 h+', 'Minimum reserve 5 to 50%'],
       note: 'Never discharge below this.',
     },
     {
@@ -194,7 +194,7 @@ export const howItWorksContent: HowItWorksCopy = {
       key: 'appliances',
       title: 'Your appliances',
       fields: ['Washing machine', 'Water heater / geyser', 'EV charger', 'Water pump', 'AC', 'Refrigerator'],
-      note: 'Mark any as “Critical — never auto-off” with a lock toggle.',
+      note: 'Mark any as “Critical, never auto-off” with a lock toggle.',
     },
     {
       key: 'review',

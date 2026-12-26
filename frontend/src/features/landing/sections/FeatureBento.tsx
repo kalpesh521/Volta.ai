@@ -8,7 +8,9 @@ import {
   ChartIcon,
   ChatIcon,
   FileIcon,
+  GridIcon,
   ShieldIcon,
+  SparkleIcon,
 } from '@/components/ui/icons'
 import { featuresContent, type FeatureKey } from '@/content/landing'
 import { cn } from '@/lib/cn'
@@ -22,6 +24,8 @@ const ICONS: Record<FeatureKey, ComponentType<{ size?: number }>> = {
   bills: FileIcon,
   automation: ShieldIcon,
   alerts: BellIcon,
+  inverters: GridIcon,
+  aiApps: SparkleIcon,
 }
 
 const SPANS = { wide: 'lg:col-span-2', tall: 'lg:row-span-2', base: '' } as const

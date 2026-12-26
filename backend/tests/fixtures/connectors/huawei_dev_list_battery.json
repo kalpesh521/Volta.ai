@@ -1,0 +1,54 @@
+{
+  "success": true,
+  "failCode": 0,
+  "data": [
+    {
+      "id": 1000000038,
+      "devName": "SUN2000-6KTL-L1",
+      "stationCode": "NE=33554792",
+      "esnCode": "ESN1000000038",
+      "devTypeId": 38,
+      "invType": null,
+      "softwareVersion": "V100R001",
+      "latitude": null,
+      "longitude": null
+    },
+    {
+      "id": 1000000039,
+      "devName": "LUNA2000-10",
+      "stationCode": "NE=33554792",
+      "esnCode": "ESN1000000039",
+      "devTypeId": 39,
+      "invType": null,
+      "softwareVersion": "V100R001",
+      "latitude": null,
+      "longitude": null
+    },
+    {
+      "id": 1000000047,
+      "devName": "DTSU666-H",
+      "stationCode": "NE=33554792",
+      "esnCode": "ESN1000000047",
+      "devTypeId": 47,
+      "invType": null,
+      "softwareVersion": "V100R001",
+      "latitude": null,
+      "longitude": null
+    },
+    {
+      "id": 1000000062,
+      "devName": "SDongleA",
+      "stationCode": "NE=33554792",
+      "esnCode": "ESN1000000062",
+      "devTypeId": 62,
+      "invType": null,
+      "softwareVersion": "V100R001",
+      "latitude": null,
+      "longitude": null
+    }
+  ],
+  "params": {
+    "currentTime": 1797835500000
+  },
+  "message": null
+}

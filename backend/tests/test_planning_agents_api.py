@@ -31,7 +31,8 @@ LOCATION = {"name": "Pune", "latitude": 18.52, "longitude": 73.86, "timezone": "
 def fake_llm(client: AsyncClient) -> FakeStructuredLLM:
     fake = FakeStructuredLLM()
     app.dependency_overrides[get_structured_llm] = lambda: fake
-    app.dependency_overrides[get_platform] = lambda: build_platform(AISettings(_env_file=None))
+    # These tests pin the plan rules, which apply only with plan tiers switched on (test_plan_tiers_hidden.py: off).
+    app.dependency_overrides[get_platform] = lambda: build_platform(AISettings(_env_file=None, PLAN_TIERS_ENABLED=True))
     return fake
 
 

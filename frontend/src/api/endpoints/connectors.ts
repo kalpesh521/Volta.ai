@@ -13,6 +13,8 @@ export type ProviderField = {
   /** Rendered as a password input. */
   secret: boolean
   help: string | null
+  /** False for optional fields (e.g. a Growatt plant id when the token sees one plant). Absent on older APIs = required. */
+  required?: boolean
 }
 
 export type ConnectorProvider = {

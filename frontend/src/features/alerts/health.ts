@@ -1,7 +1,8 @@
 import type { LiveEnergy } from '@/api/endpoints/energy'
 import type { Notification } from '@/api/endpoints/notifications'
+import { freshForMs } from '@/features/energy/freshness'
 
-/** Same freshness limit as the backend alert rules (`STALE_AFTER_SECONDS`). */
+/** Same freshness limit as the backend alert rules (`STALE_AFTER_SECONDS`), for demo data; see `freshForMs`. */
 export const STALE_AFTER_MS = 5 * 60_000
 /** The weather feed updates hourly; older than this it is stale. */
 export const WEATHER_STALE_AFTER_MS = 2 * 60 * 60_000
@@ -31,10 +32,17 @@ const ageMs = (iso: string | null | undefined, now: Date) => {
  */
 export function dataSources(
   live: LiveEnergy | null | undefined,
-  opts: { batteryPresent: boolean | null; gridConnected: boolean | null; now?: Date },
+  opts: {
+    batteryPresent: boolean | null
+    gridConnected: boolean | null
+    now?: Date
+    /** The inverter connection's poll interval; a real inverter is fresh for two of them. */
+    pollIntervalS?: number | null
+  },
 ): DataSource[] {
   const now = opts.now ?? new Date()
-  const fresh = !!live && ageMs(live.timestamp, now) <= STALE_AFTER_MS
+  const fresh =
+    !!live && ageMs(live.timestamp, now) <= freshForMs(live.data_source, opts.pollIntervalS, STALE_AFTER_MS)
   const quality = (live?.data_quality ?? '').toLowerCase()
   const inverter: DataSource = !fresh
     ? { name: 'Inverter', state: 'stale', detail: 'No recent reading' }

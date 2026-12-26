@@ -25,10 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents_platform.agents.device_action.models import ActionProposal
 from app.agents_platform.ambient.recommender.tables import RecommendationRow
 from app.agents_platform.ambient.reporter.tables import ReportRow
+from app.agents_platform.budgets.tiers import tiers_enabled
 from app.agents_platform.automation.models import AutomationHomeSettings, AutomationRuleDef
 from app.agents_platform.conversations import AssistantConversation
 from app.agents_platform.history.models import AssistantFeedback, AssistantMessage
 from app.agents_platform.memory_store.models import UserMemoryItem
+from app.ai.config import ai_settings
 from app.mcp_server.audit_models import McpToolCall
 from app.mcp_server.oauth.models import McpOAuthClient, McpOAuthGrant
 from app.models.auth_provider import AuthProvider
@@ -180,7 +182,9 @@ class UserDataExporter:
 
     async def _profile(self, user: User) -> dict[str, Any]:
         providers = await self._rows(AuthProvider, AuthProvider.user_id == user.id)
-        profile = row_to_dict(user, drop=frozenset({"is_admin"}))
+        # The plan tier stays in the database but is not shown while plan tiers are switched off (PLAN_TIERS_ENABLED).
+        hidden = frozenset({"is_admin"}) if tiers_enabled(ai_settings) else frozenset({"is_admin", "plan_tier"})
+        profile = row_to_dict(user, drop=hidden)
         profile["email_verified"] = user.email_verified
         profile["sign_in_methods"] = (["password"] if user.hashed_password else []) + sorted(p.provider for p in providers)
         return profile

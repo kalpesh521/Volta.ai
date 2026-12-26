@@ -1,0 +1,26 @@
+{
+  "success": true,
+  "failCode": 0,
+  "data": [
+    {
+      "devId": 1000000038,
+      "sn": "SN1000000038",
+      "dataItemMap": {
+        "active_power": 3.5,
+        "mppt_power": 4.5,
+        "total_cap": 12345.6,
+        "day_cap": 18.2,
+        "inverter_state": 512.0,
+        "run_state": 1,
+        "efficiency": 98.1,
+        "temperature": 41.2,
+        "elec_freq": 50.01,
+        "power_factor": 1.0
+      }
+    }
+  ],
+  "params": {
+    "currentTime": 1797835500000
+  },
+  "message": null
+}

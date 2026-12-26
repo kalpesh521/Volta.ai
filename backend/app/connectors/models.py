@@ -62,6 +62,9 @@ class HomeDataConnection(Base):
     # Short, user-safe text. Never a secret, never a raw vendor body.
     last_error: Mapped[str | None] = mapped_column(String(LAST_ERROR_MAX), nullable=True)
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # IANA zone looked up from the home's onboarding location when the connection was saved ("today" sums reset at
+    # its midnight). NULL (rows saved before the lookup existed, or the lookup failed): CONNECTOR_DEFAULT_TIMEZONE.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

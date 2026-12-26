@@ -1,4 +1,5 @@
 import type { SocketStatus } from './liveSocket'
+import { isDemoSource } from './reported'
 
 /**
  * How old the newest reading may be and still be called "Live". Readings arrive every ~1–5 s, so 30 s is several
@@ -8,6 +9,28 @@ export const LIVE_MAX_AGE_MS = 30_000
 
 /** Beyond this the data is too old to act on and the badge says "Offline" (the socket closing says so at once). */
 export const OFFLINE_AFTER_MS = 15 * 60_000
+
+/**
+ * A connected inverter is fresh for at least this long, and this long exactly when its poll interval is unknown (a
+ * webhook pushes when it likes). Matches the backend's `max(base, 2 x CONNECTOR_STALE_AFTER_SECONDS)` = 1 h, so the
+ * screen never calls stale what alerts, rules and Suryaa still treat as current.
+ */
+export const CONNECTOR_FRESH_FALLBACK_MS = 60 * 60_000
+
+/**
+ * How long the newest reading counts as current: the one answer every "is it stale?" check uses. The simulator ticks
+ * every few seconds, so demo data keeps the caller's short limit (`demoMs`). A real inverter is polled every 5–15 min
+ * (or pushes on its own schedule), so it is fresh for two poll intervals and never less than an hour.
+ */
+export function freshForMs(
+  source: string | null | undefined,
+  pollIntervalS: number | null | undefined,
+  demoMs: number = LIVE_MAX_AGE_MS,
+): number {
+  if (isDemoSource(source)) return demoMs
+  const twoPolls = pollIntervalS && pollIntervalS > 0 ? 2 * pollIntervalS * 1000 : 0
+  return Math.max(twoPolls, CONNECTOR_FRESH_FALLBACK_MS)
+}
 
 export type FreshnessState = 'waiting' | 'live' | 'stale' | 'offline'
 
@@ -28,6 +51,10 @@ type Input = {
   socketStatus: SocketStatus
   /** Home's IANA zone, for "last data 09:14". */
   timeZone: string
+  /** The reading's `data_source`; demo data when absent. */
+  source?: string | null
+  /** The inverter connection's poll interval (GET /energy/me/connection); null for a webhook or unknown. */
+  pollIntervalS?: number | null
 }
 
 /**
@@ -85,7 +112,19 @@ function safeZone(timeZone: string) {
   }
 }
 
-export function freshness({ lastDataAt, now, socketStatus, timeZone }: Input): Freshness {
+export function freshness({
+  lastDataAt,
+  now,
+  socketStatus,
+  timeZone,
+  source,
+  pollIntervalS,
+}: Input): Freshness {
+  const demo = isDemoSource(source)
+  const liveMaxAge = freshForMs(source, pollIntervalS)
+  // A polled inverter is only "offline" well past its window; the simulator keeps the 15-minute limit.
+  const offlineAfter = demo ? OFFLINE_AFTER_MS : Math.max(OFFLINE_AFTER_MS, 2 * liveMaxAge)
+
   if (lastDataAt === null) {
     return socketStatus === 'offline'
       ? {
@@ -106,7 +145,7 @@ export function freshness({ lastDataAt, now, socketStatus, timeZone }: Input): F
   const age = Math.max(0, now - lastDataAt)
   const clock = clockLabel(lastDataAt, now, timeZone)
 
-  if (socketStatus === 'offline' || age > OFFLINE_AFTER_MS) {
+  if (socketStatus === 'offline' || age > offlineAfter) {
     return {
       state: 'offline',
       label: `Offline · last data ${clock}`,
@@ -115,12 +154,27 @@ export function freshness({ lastDataAt, now, socketStatus, timeZone }: Input): F
     }
   }
 
-  if (age <= LIVE_MAX_AGE_MS) {
+  if (!demo && age <= liveMaxAge) {
+    // Within the inverter's own reporting rhythm: current, so the age is said plainly, never as a warning.
+    const minutes = Math.floor(age / 60_000)
+    const nextMinute = (minutes + 1) * 60_000 - age
+    return {
+      state: 'live',
+      label: minutes < 1 ? 'Updated just now' : `Updated ${shortAge(age)} ago`,
+      description: `Updated ${ageInWords(age)} ago, last reading at ${clock}`,
+      nextChangeInMs: Math.min(
+        minutes < 60 ? nextMinute : 3_600_000 - (age % 3_600_000),
+        liveMaxAge - age + 1,
+      ),
+    }
+  }
+
+  if (age <= liveMaxAge) {
     return {
       state: 'live',
       label: 'Live',
       description: `Live, updated ${ageInWords(age)} ago`,
-      nextChangeInMs: LIVE_MAX_AGE_MS - age + 1,
+      nextChangeInMs: liveMaxAge - age + 1,
     }
   }
 
@@ -130,6 +184,6 @@ export function freshness({ lastDataAt, now, socketStatus, timeZone }: Input): F
     state: 'stale',
     label: `Data ${shortAge(age)} old`,
     description: `Data is ${ageInWords(age)} old, last reading at ${clock}`,
-    nextChangeInMs: Math.min(nextLabelAt, OFFLINE_AFTER_MS + 1) - age,
+    nextChangeInMs: Math.min(nextLabelAt, offlineAfter + 1) - age,
   }
 }

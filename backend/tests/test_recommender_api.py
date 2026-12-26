@@ -12,6 +12,7 @@ from app.agents_platform.ambient.recommender.models import OPTIMIZER_KINDS
 from app.agents_platform.ambient.recommender.service import RecommendationService
 from app.agents_platform.ambient.recommender.tables import RecommendationRow
 from app.agents_platform.budgets.tiers import Tier
+from app.ai.config import ai_settings
 from app.models.user import User
 from tests.assistant_helpers import auth_headers
 from tests.onboarding_helpers import complete_hybrid_onboarding
@@ -127,7 +128,8 @@ async def test_malformed_input_is_a_400_with_the_standard_error_shape(client, db
     assert (await client.post(f"{BASE}/not-a-uuid/dismiss", headers=headers)).status_code == 400
 
 
-async def test_a_free_user_never_sees_optimizer_backed_items_even_ones_made_while_on_plus(client, db_session):
+async def test_a_free_user_never_sees_optimizer_backed_items_even_ones_made_while_on_plus(client, db_session, monkeypatch):
+    monkeypatch.setattr(ai_settings, "PLAN_TIERS_ENABLED", True)
     headers, household_id, user_id = await home(client, db_session, "rec-downgrade@example.com", tier="plus")
     rows = await issue(db_session, user_id, household_id)
     optimizer_row = next(r for r in rows if r.kind in OPTIMIZER_VALUES)

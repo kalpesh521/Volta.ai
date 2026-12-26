@@ -27,6 +27,8 @@ After the email work (item 4.7, [22](./22-email.md)), 2026-11-21: **3,358 passed
 
 ## 1b. Session handoff (read this first when you resume)
 
+> **Since 2026-12-26 the whole-project status lives in [../PROJECT_TRACKER.md](../PROJECT_TRACKER.md).** This file keeps the detailed history of the AI assistant phases; the handoff below is as of 2026-11-21.
+
 **State at the end of the 2026-11-21 sessions.** Everything is committed up to `95733e7`; **two rounds of work are in the working tree and not committed** (commit before anything new): (1) the review of what the stopped agents built (section A of your list), and (2) section B (no real model) plus the preparation of section C. Real-model evals have still not been run; **no real model was called**, as agreed ("prep only, no calls").
 
 **Section A, reviewed and fixed** ([18 §12 and §13](./18-phase3-4-build-notes.md)): history and partial answers, plans and budgets, online judge and canary, red-team, erasure, push, preflight, `set_level`, "acted". Found and fixed: a committed failing test, the `set_level` mis-parse of "charge the EV to 80 %", a racy judge call cap, missing rate limits on history export and deletes, 15 settings missing from `.env.example`; the red-team gained 41 tests and measured four guard gaps (5.4f to 5.4i).

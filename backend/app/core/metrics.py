@@ -423,3 +423,40 @@ OCR_PAGE_SECONDS = Histogram(
     "Time to OCR one page (preprocessing, orientation and recognition).",
     buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120),
 )
+
+
+# --- Real inverter connectors (app/connectors, app/workers/connectors.py) ------------------------------------------
+# Labels are the provider (solaredge | fronius | webhook) and fixed outcome words: never a household id or a credential.
+CONNECTOR_POLLS = Counter(
+    "volta_connector_polls_total",
+    "Connector polls the worker finished, by provider and outcome.",
+    ["provider", "outcome"],  # ok | skipped | retryable_error | error | auth_failed | decrypt_failed
+)
+CONNECTOR_POLL_SECONDS = Histogram(
+    "volta_connector_poll_seconds",
+    "Time to poll one connection: vendor fetch, normalize, publish and record the outcome.",
+    ["provider"],
+    buckets=(0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60),
+)
+CONNECTOR_READINGS_PUBLISHED = Counter(
+    "volta_connector_readings_published_total",
+    "Normalized readings a connector (polled or webhook) put on the telemetry route.",
+    ["provider"],
+)
+CONNECTOR_SAMPLES_SKIPPED = Counter(
+    "volta_connector_samples_skipped_total",
+    "Vendor samples the normalizer did not turn into a reading, by provider and reason "
+    "(the reason's prefix only, e.g. insufficient_fields, stale_or_duplicate, invalid_record).",
+    ["provider", "reason"],
+)
+CONNECTOR_WEBHOOK_REQUESTS = Counter(
+    "volta_connector_webhook_requests_total",
+    "Webhook pushes handled, by outcome. Requests refused by the rate limiter answer 429 before this is counted.",
+    ["outcome"],  # accepted | unknown_token | invalid_body | too_large | unavailable | error
+)
+CONNECTOR_CONNECTIONS = Gauge(
+    "volta_connector_connections",
+    "Home data connections by provider and status, refreshed by the connector worker.",
+    ["provider", "status"],
+    multiprocess_mode="max",
+)

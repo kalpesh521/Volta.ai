@@ -127,7 +127,7 @@ function BatteryBackup({
         {plan.overRating && plan.ratingKw !== null && (
           <p className="mt-2 text-[12px] text-danger-ink">
             Your essential loads ({formatNumber(plan.loadKw, 1)} kW) are more than the inverter's{' '}
-            {formatNumber(plan.ratingKw, 1)} kW backup rating. It may trip during a cut — mark fewer essentials.
+            {formatNumber(plan.ratingKw, 1)} kW backup rating. It may trip during a cut, so mark fewer essentials.
           </p>
         )}
       </Card>

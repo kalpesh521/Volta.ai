@@ -67,7 +67,7 @@ _FALLBACK_NOTES: dict[FallbackReason, str] = {
 
 
 _VERDICT_ADVICE: dict[ApplianceVerdict, str] = {
-    ApplianceVerdict.RUN_NOW_ON_SOLAR: "Yes — now is a good time; solar can cover it.",
+    ApplianceVerdict.RUN_NOW_ON_SOLAR: "Yes, now is a good time. Solar can cover it.",
     ApplianceVerdict.RUN_WITH_BATTERY_SUPPORT: (
         "You can run it now; solar plus battery can cover it without grid import."
     ),
@@ -316,7 +316,7 @@ def compose_fallback_answer(
                 "Use the appliance's own switch or app. Ask “Should I run the washing machine now?” "
                 "and I will tell you whether it is a good time."
             ),
-            estimated_impact="None — no device was changed.",
+            estimated_impact="None. No device was changed.",
         )
     if reason is FallbackReason.SMALL_TALK:
         return small_talk_answer()

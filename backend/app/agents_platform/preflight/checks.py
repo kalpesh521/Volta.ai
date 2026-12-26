@@ -395,9 +395,15 @@ def check_budgets(ai: AISettings) -> Check:
     title = "Token budgets"
     if not ai.AI_BUDGET_ENABLED:
         return Check("budgets", title, Status.WARN, "AI_BUDGET_ENABLED=false: nothing limits what one user can spend", "set AI_BUDGET_ENABLED=true")
+    if ai.PLAN_TIERS_ENABLED:
+        daily = f"free {ai.AI_BUDGET_DAILY_TOKENS_FREE:,}, plus {ai.AI_BUDGET_DAILY_TOKENS_PLUS:,}"
+        monthly = f"free {ai.AI_TENANT_MONTHLY_TOKENS_FREE:,}, plus {ai.AI_TENANT_MONTHLY_TOKENS_PLUS:,}"
+    else:  # plan tiers off: everyone gets the _FREE limits
+        daily = f"{ai.AI_BUDGET_DAILY_TOKENS_FREE:,} (plan tiers off, same for everyone)"
+        monthly = f"{ai.AI_TENANT_MONTHLY_TOKENS_FREE:,}"
     detail = (
-        f"per user per day: free {ai.AI_BUDGET_DAILY_TOKENS_FREE:,}, plus {ai.AI_BUDGET_DAILY_TOKENS_PLUS:,}; exhausted -> {ai.AI_BUDGET_EXHAUSTED_ACTION}; "
-        f"reserve {ai.AI_BUDGET_RESERVE_TOKENS:,} per request; per tenant per month: free {ai.AI_TENANT_MONTHLY_TOKENS_FREE:,}, plus {ai.AI_TENANT_MONTHLY_TOKENS_PLUS:,}; "
+        f"per user per day: {daily}; exhausted -> {ai.AI_BUDGET_EXHAUSTED_ACTION}; "
+        f"reserve {ai.AI_BUDGET_RESERVE_TOKENS:,} per request; per tenant per month: {monthly}; "
         f"max output {ai.AI_LLM_MAX_OUTPUT_TOKENS} tokens per call"
     )
     if ai.AI_BUDGET_RESERVE_TOKENS == 0:

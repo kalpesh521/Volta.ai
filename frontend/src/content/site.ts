@@ -1,4 +1,5 @@
 /** Marketing-site navigation. Every entry is a real page (no in-page anchors in the global nav). */
+import { PLAN_TIERS_ENABLED } from '@/lib/features'
 
 export type NavItem = { label: string; href: string; description?: string }
 
@@ -40,7 +41,8 @@ export const siteContent: SiteCopy = {
   ],
   primaryNav: [
     { label: 'Installers', href: '/installers' },
-    { label: 'Pricing', href: '/pricing' },
+    // Plan tiers are hidden until the plans are decided (src/lib/features.ts).
+    ...(PLAN_TIERS_ENABLED ? [{ label: 'Pricing', href: '/pricing' }] : []),
     { label: 'Support', href: '/contact' },
   ],
   signIn: 'Sign in',

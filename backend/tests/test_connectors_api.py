@@ -10,10 +10,11 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.connectors.adapters.solaredge import SolarEdgeAdapter
 from app.connectors.adapters import get_adapter
 from app.connectors.models import HomeDataConnection
-from app.connectors.router import get_connector_adapters, get_telemetry_publisher
+from app.connectors.router import get_connector_adapters, get_telemetry_publisher, get_timezone_resolver
 from app.connectors.secrets import decrypt_credentials
 from app.connectors.service import token_digest
 from app.modules.energy.schemas import TelemetryRecord
@@ -50,6 +51,15 @@ def solaredge_adapters(status: int = 200, fixture: str = "solaredge_power_flow_d
     return lambda provider: adapter if provider == "solaredge" else get_adapter(provider)
 
 
+@pytest.fixture(autouse=True)
+def no_geocoding():
+    """Saving a connection looks up the home's timezone; never over the network in tests."""
+    async def resolver(location):
+        return None
+
+    app.dependency_overrides[get_timezone_resolver] = lambda: resolver
+
+
 @pytest.fixture
 def publisher():
     pub = RecordingPublisher()
@@ -73,9 +83,11 @@ async def test_providers_catalogue_requires_auth_and_lists_contract(client):
     body = (await client.get("/energy/connectors/providers", headers=headers)).json()
     first = body["providers"][0]
     assert set(first) == {"provider", "label", "fields", "min_poll_interval_s", "supports_polling", "available", "note"}
-    assert set(first["fields"][0]) == {"name", "label", "secret", "help"}
+    assert set(first["fields"][0]) == {"name", "label", "secret", "help", "required"}
     growatt = next(p for p in body["providers"] if p["provider"] == "growatt")
-    assert growatt["available"] is False and growatt["note"]
+    assert growatt["available"] is True and growatt["note"]
+    huawei = next(p for p in body["providers"] if p["provider"] == "huawei")
+    assert huawei["available"] is False and "webhook" in huawei["note"].lower()
 
 
 async def test_no_connection_is_demo_data(client):
@@ -137,7 +149,7 @@ async def test_put_failure_is_400_and_saves_nothing(client, db_session):
     assert (await db_session.execute(select(HomeDataConnection))).scalars().all() == []
 
 
-@pytest.mark.parametrize("provider", ["growatt", "huawei", "simulator", "made-up"])
+@pytest.mark.parametrize("provider", ["huawei", "simulator", "made-up"])
 async def test_unavailable_providers_are_400(client, provider):
     headers, _ = await home(client, f"un-{provider}@example.com")
     res = await client.put("/energy/me/connection", json={"provider": provider, "credentials": {}}, headers=headers)
@@ -184,7 +196,9 @@ async def test_webhook_connect_shows_url_once_and_stores_only_the_digest(client,
     assert res.status_code == 200, res.text
     url = res.json()["webhook_url"]
     token = url.rsplit("/", 1)[1]
-    assert url.startswith("http://test/energy/connectors/webhook/") and len(token) >= 40
+    # Built from API_PUBLIC_URL, never from the request (which is the web app's host through its /api proxy).
+    assert url.startswith(settings.API_PUBLIC_URL.rstrip("/") + "/energy/connectors/webhook/") and len(token) >= 40
+    assert not url.startswith("http://test/")
     row = (await db_session.execute(select(HomeDataConnection))).scalar_one()
     assert row.webhook_token_hash == token_digest(token) and token not in json.dumps(row.capabilities or {})
     assert "webhook_url" not in (await client.get("/energy/me/connection", headers=headers)).json()

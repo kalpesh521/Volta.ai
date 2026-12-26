@@ -1,0 +1,21 @@
+{
+  "success": true,
+  "failCode": 0,
+  "data": [
+    {
+      "id": 1000000047,
+      "devName": "DTSU666-H",
+      "stationCode": "NE=33554792",
+      "esnCode": "ESN1000000047",
+      "devTypeId": 47,
+      "invType": null,
+      "softwareVersion": "V100R001",
+      "latitude": null,
+      "longitude": null
+    }
+  ],
+  "params": {
+    "currentTime": 1797835500000
+  },
+  "message": null
+}

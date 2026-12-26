@@ -10,6 +10,10 @@ import {
   type SystemKind,
 } from '@/features/energy/systemView'
 import { isReported, percentOrDash } from '@/features/energy/reported'
+import { estimatedFlags } from '@/features/energy/estimated'
+
+/** Values the inverter does not report directly but the connector worked out from the others. */
+const est = (text: string, estimated: boolean) => (estimated ? `${text} (estimated)` : text)
 
 /** A home of unknown kind has a battery when the inverter reports one (stored energy or a level above zero). */
 const reportsBattery = (battery: LiveEnergy['battery']) =>
@@ -26,13 +30,18 @@ export type ContextRow = { label: string; value: string; detail?: string }
  */
 export function liveContextRows(live: LiveEnergy | undefined, kind: SystemKind | null): ContextRow[] {
   if (!live) return []
-  const rows: ContextRow[] = [{ label: 'Solar', value: formatKw(live.solar.power_kw) }]
+  const estimated = estimatedFlags(live)
+  const rows: ContextRow[] = [
+    { label: 'Solar', value: est(formatKw(live.solar.power_kw), estimated.solarPower) },
+  ]
   // Unknown kind: show the battery only when the inverter reports one.
   // A null level means the inverter does not report it: show a dash, never 0%.
   if (hasBattery(kind) || (kind === null && reportsBattery(live.battery))) {
     const flow = batteryFlow(live)
     const state =
-      flow.state === 'idle' ? 'Idle' : `${BATTERY_STATE_LABEL[flow.state]} ${formatKw(flow.powerKw)}`
+      flow.state === 'idle'
+        ? 'Idle'
+        : est(`${BATTERY_STATE_LABEL[flow.state]} ${formatKw(flow.powerKw)}`, estimated.batteryPower)
     const soc = live.battery.soc_percent
     rows.push({
       label: 'Battery',
@@ -40,13 +49,13 @@ export function liveContextRows(live: LiveEnergy | undefined, kind: SystemKind |
       detail: isReported(soc) ? state : `${state} · level not reported by your inverter`,
     })
   }
-  rows.push({ label: 'Home load', value: formatKw(live.load.power_kw) })
+  rows.push({ label: 'Home load', value: est(formatKw(live.load.power_kw), estimated.homePower) })
   if (hasGrid(kind) || kind === null) {
     const flow = gridFlow(live, kind)
     if (flow.state !== 'not_connected') {
       const value =
         flow.state === 'importing' || flow.state === 'exporting'
-          ? `${GRID_STATE_LABEL[flow.state]} ${formatKw(flow.powerKw)}`
+          ? est(`${GRID_STATE_LABEL[flow.state]} ${formatKw(flow.powerKw)}`, estimated.gridPower)
           : GRID_STATE_LABEL[flow.state]
       rows.push({ label: 'Grid', value })
     }

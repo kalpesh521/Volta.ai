@@ -13,6 +13,8 @@ volta.ai/
 
 Each package has its own README, dependencies, and virtualenv. They do not share a runtime.
 
+**Project status:** [docs/PROJECT_TRACKER.md](docs/PROJECT_TRACKER.md): what is done, in progress, open bugs, next tasks and decisions waiting on the owner.
+
 **Architecture and workflows:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers services, data stores, every end-to-end flow, the Suryaa AI pipeline and the known gaps.
 
 ## Quick start (local development)

@@ -174,9 +174,10 @@ def test_a_connector_polling_gap_is_not_stale_and_not_an_offline_inverter():
     kinds = [d.kind for d in drafts]
     assert "inverter_offline" not in kinds
     assert "grid_outage" in kinds  # 20 min old still counts as "now" for a polled connector
+    # A simulator reading that old is stale (no grid_outage from it) and, having no inverter behind it, never offline.
     sim = Observation(reading_at=reading, data_source="simulator", data_quality="good", grid_status="outage")
     sim_drafts, _ = evaluate_home(HYBRID, sim, AlertState(), noon)
-    assert "inverter_offline" in [d.kind for d in sim_drafts]
+    assert [d.kind for d in sim_drafts] == []
 
 
 def test_low_soc_automation_rule_does_not_fire_on_unknown_soc():

@@ -22,6 +22,12 @@ from app.core.config import settings
 SIMULATOR_SOURCE = "simulator"
 
 
+def is_connector_source(data_source: str | None) -> bool:
+    """True for a real inverter feed (a polled connector or a webhook); False for the simulator or an unknown source."""
+    source = (data_source or "").strip().lower()
+    return bool(source) and source != SIMULATOR_SOURCE
+
+
 def stale_threshold_seconds(
     data_source: str | None, base_seconds: int, *, connector_stale_after_seconds: int | None = None
 ) -> int:
@@ -31,8 +37,7 @@ def stale_threshold_seconds(
     The simulator, and a reading whose source is unknown, keep `base_seconds`. Any other source (a polled inverter
     connector or a webhook) may be up to 2 x `CONNECTOR_STALE_AFTER_SECONDS` old, and never less than `base_seconds`.
     """
-    source = (data_source or "").strip().lower()
-    if not source or source == SIMULATOR_SOURCE:
+    if not is_connector_source(data_source):
         return int(base_seconds)
     if connector_stale_after_seconds is None:
         connector_stale_after_seconds = settings.CONNECTOR_STALE_AFTER_SECONDS

@@ -203,7 +203,7 @@ def daily_summary_text(
         )
     if estimated_savings is None or not tariff.applicable:
         savings_clause = (
-            "Estimated savings unavailable — this home has no numeric tariff rates."
+            "Estimated savings unavailable. This home has no numeric tariff rates."
         )
     else:
         savings_clause = (

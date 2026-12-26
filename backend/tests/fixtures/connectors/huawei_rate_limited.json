@@ -1,0 +1,7 @@
+{
+  "success": false,
+  "failCode": 407,
+  "data": "ACCESS_FREQUENCY_IS_TOO_HIGH",
+  "params": null,
+  "message": null
+}

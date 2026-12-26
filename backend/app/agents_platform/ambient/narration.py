@@ -29,6 +29,7 @@ from typing import Any, Protocol
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from app.core.text import plain_dashes
 from app.agents_platform.guardrails.output_guard import check_answer
 from app.ai.config import AISettings, LLMRole
 from app.ai.llm.gateway import StructuredLLM
@@ -186,7 +187,7 @@ class LlmNarrator:
             candidate = polished.get(item.key)
             reason = "not_returned" if candidate is None else validate_polished(candidate, item, limit=self._max_chars)
             if reason is None:
-                narrated.append(NarratedText(item.key, str(candidate).strip(), NarrationSource.LLM))
+                narrated.append(NarratedText(item.key, plain_dashes(str(candidate).strip()), NarrationSource.LLM))
                 _count(purpose, "llm", 1)
             else:
                 narrated.append(NarratedText(item.key, item.text, NarrationSource.DETERMINISTIC, reason))

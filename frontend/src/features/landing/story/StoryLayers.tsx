@@ -21,6 +21,7 @@ function CopyLayer({ stop, index, progress, active }: LayerProps) {
       )}
       inert={!active}
       aria-hidden={!active}
+      data-label-avoid="text"
     >
       <motion.p
         style={eyebrow}
@@ -65,8 +66,9 @@ function CardLayer({ stop, index, progress, active }: LayerProps) {
       )}
       inert={!active}
       aria-hidden={!active}
+      data-label-avoid
     >
-      <Card />
+      <Card active={active} />
     </motion.div>
   )
 }
